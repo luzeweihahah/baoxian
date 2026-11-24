@@ -1,0 +1,205 @@
+{
+  "product_id": 1532,
+  "rule_key": "XYH-2025",
+  "product_name": "国寿鑫鸿运两全保险（分红型）",
+  "company": "中国人寿保险股份有限公司",
+  "profile": "endowment_sum_assured",
+  "documents": {
+    "clause": {
+      "filename": "100_国寿鑫鸿运两全保险(分红型)条款.pdf",
+      "path": "C:\\Users\\Zavid\\Documents\\Trae-CN\\temp_20261119_01\\baoxian\\新开发\\apps\\backend-python\\rules\\_probe\\1532\\source\\100_国寿鑫鸿运两全保险(分红型)条款.pdf"
+    },
+    "rate_table": {
+      "filename": "110_国寿鑫鸿运两全保险(分红型)基本保险金额表.pdf",
+      "path": "C:\\Users\\Zavid\\Documents\\Trae-CN\\temp_20261119_01\\baoxian\\新开发\\apps\\backend-python\\rules\\_probe\\1532\\source\\110_国寿鑫鸿运两全保险(分红型)基本保险金额表.pdf"
+    },
+    "cash_value_table": {
+      "filename": "121_国寿鑫鸿运两全保险(分红型)现金价值表.pdf",
+      "path": "C:\\Users\\Zavid\\Documents\\Trae-CN\\temp_20261119_01\\baoxian\\新开发\\apps\\backend-python\\rules\\_probe\\1532\\source\\121_国寿鑫鸿运两全保险(分红型)现金价值表.pdf"
+    },
+    "prospectus": {
+      "filename": "300_国寿鑫鸿运两全保险(分红型)产品说明书.pdf",
+      "path": "C:\\Users\\Zavid\\Documents\\Trae-CN\\temp_20261119_01\\baoxian\\新开发\\apps\\backend-python\\rules\\_probe\\1532\\source\\300_国寿鑫鸿运两全保险(分红型)产品说明书.pdf"
+    }
+  },
+  "sources": [
+    {
+      "kind": "clause",
+      "document_id": null,
+      "document": "100_国寿鑫鸿运两全保险(分红型)条款.pdf"
+    },
+    {
+      "kind": "rate_table",
+      "document_id": null,
+      "document": "110_国寿鑫鸿运两全保险(分红型)基本保险金额表.pdf"
+    },
+    {
+      "kind": "cash_value",
+      "document_id": null,
+      "document": "121_国寿鑫鸿运两全保险(分红型)现金价值表.pdf"
+    },
+    {
+      "kind": "prospectus",
+      "document_id": null,
+      "document": "300_国寿鑫鸿运两全保险(分红型)产品说明书.pdf"
+    }
+  ],
+  "periods": {
+    "10": {
+      "years": 10
+    },
+    "15": {
+      "years": 15
+    },
+    "20": {
+      "years": 20
+    },
+    "55": {
+      "to_age": 55
+    },
+    "60": {
+      "to_age": 60
+    },
+    "65": {
+      "to_age": 65
+    }
+  },
+  "payment_years": [
+    1,
+    3,
+    5,
+    6,
+    8,
+    10
+  ],
+  "payment_years_by_period": {
+    "10": [
+      1,
+      3,
+      5
+    ],
+    "15": [
+      1,
+      3,
+      5,
+      6,
+      8
+    ],
+    "20": [
+      1,
+      3,
+      5,
+      6,
+      8,
+      10
+    ],
+    "55": [
+      1,
+      3,
+      5,
+      6,
+      8,
+      10
+    ],
+    "60": [
+      1,
+      3,
+      5,
+      6,
+      8,
+      10
+    ],
+    "65": [
+      1,
+      3,
+      5,
+      6,
+      8,
+      10
+    ]
+  },
+  "entry_age": {
+    "min": 0,
+    "max": 60
+  },
+  "rate_basis": {
+    "amount": 10000,
+    "kind": "premium"
+  },
+  "cash_basis": {
+    "amount": 10000,
+    "kind": "premium"
+  },
+  "formula_params": {
+    "death": {
+      "bands": [
+        {
+          "lt": 18,
+          "mode": "max_cum_cv"
+        },
+        {
+          "lt": 41,
+          "rate": "1.6"
+        },
+        {
+          "lt": 61,
+          "rate": "1.4"
+        }
+      ],
+      "otherwise": "1.2",
+      "max_with_cv": true
+    },
+    "maturity": {
+      "type": "base"
+    },
+    "survival": {
+      "start_year": 5,
+      "rate_by_period": {
+        "10": "0.01"
+      },
+      "default_rate": "0.02"
+    },
+    "waiting_period_days": 180
+  },
+  "demo_cases": [
+    {
+      "inputs": {
+        "sex": "male",
+        "entry_age": 50,
+        "payment_years": 3,
+        "insurance_period": 15,
+        "annual_premium": "100000"
+      },
+      "tolerance": 0.5,
+      "expect": {
+        "annual_survival_benefit": {
+          "5": 2000,
+          "10": 2000,
+          "14": 2000,
+          "15": 0
+        },
+        "cash_value": {
+          "1": 55100,
+          "2": 131690,
+          "3": 218680,
+          "5": 231840,
+          "10": 263200,
+          "15": 304110
+        },
+        "death_benefit": {
+          "1": 140000,
+          "2": 280000,
+          "3": 420000,
+          "15": 360000
+        },
+        "maturity_benefit": {
+          "15": 304110
+        }
+      }
+    }
+  ],
+  "period_input": true,
+  "notes": [
+    "身故/满期/生存金按条款；红利未纳入，生存金按保证利益口径。"
+  ]
+}

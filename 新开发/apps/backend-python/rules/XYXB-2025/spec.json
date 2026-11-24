@@ -1,0 +1,70 @@
+{
+  "product_id": 2265,
+  "rule_key": "XYXB-2025",
+  "product_name": "国寿鑫耀相伴两全保险（2025版）",
+  "company": "中国人寿保险股份有限公司",
+  "profile": "endowment_sum_assured",
+  "period_input": true,
+  "documents": {
+    "clause": {"document_id": 106, "filename": "100_国寿鑫耀相伴两全保险(2025版)条款.pdf"},
+    "rate_table": {"document_id": 108, "filename": "110_国寿鑫耀相伴两全保险(2025版)费率表.pdf"},
+    "cash_value_table": {"document_id": 109, "filename": "121_国寿鑫耀相伴两全保险(2025版)现金价值表.pdf"},
+    "prospectus": {"document_id": 107, "filename": "300_国寿鑫耀相伴两全保险(2025版)产品说明书.pdf"}
+  },
+  "sources": [
+    {"kind": "clause", "document_id": 106, "document": "100_国寿鑫耀相伴两全保险(2025版)条款.pdf"},
+    {"kind": "rate_table", "document_id": 108, "document": "110_国寿鑫耀相伴两全保险(2025版)费率表.pdf"},
+    {"kind": "cash_value", "document_id": 109, "document": "121_国寿鑫耀相伴两全保险(2025版)现金价值表.pdf"},
+    {"kind": "prospectus", "document_id": 107, "document": "300_国寿鑫耀相伴两全保险(2025版)产品说明书.pdf"}
+  ],
+  "periods": {
+    "15": {"years": 15},
+    "20": {"years": 20},
+    "30": {"years": 30},
+    "60": {"to_age": 60},
+    "70": {"to_age": 70},
+    "80": {"to_age": 80}
+  },
+  "payment_years": [1, 3, 5, 6, 8, 10, 20],
+  "entry_age": {"min": 0, "max": 68},
+  "rate_basis": {"amount": 10000, "kind": "sum_assured"},
+  "cash_basis": {"amount": 10000, "kind": "sum_assured"},
+  "formula_params": {
+    "death": {
+      "bands": [
+        {"lt": 18, "mode": "max_cum_cv"},
+        {"lt": 41, "rate": "1.6"},
+        {"lt": 61, "rate": "1.4"}
+      ],
+      "otherwise": "1.2",
+      "max_with_cv": true
+    },
+    "maturity": {"type": "base_plus_cum"},
+    "waiting_period_days": 180,
+    "monthly_factor": "0.09"
+  },
+  "notes": [
+    "身故保险金：18 周岁前为已交保费与现价较大值；18 周岁后按 160%/140%/120% 与现价取较大值；180 日内疾病身故按已交保费。",
+    "满期保险金：基本保险金额 + 所交保险费（不计利息）。",
+    "仅支持年交；月交保费 = 年交保费 × 0.09，未纳入计算。"
+  ],
+  "baseline": "官方说明书 男/40 岁/10 年交/至 60 周岁/年交 14,112 元/基本保额 30,000 元",
+  "demo_cases": [
+    {
+      "inputs": {
+        "sex": "male",
+        "entry_age": 40,
+        "payment_years": 10,
+        "insurance_period": 60,
+        "annual_premium": "14112"
+      },
+      "tolerance": 0.5,
+      "expect": {
+        "cash_value": {"1": 5685, "2": 13893, "10": 117429, "11": 121896, "20": 171120},
+        "death_benefit": {"1": 22579, "2": 39514, "10": 197568, "11": 197568, "20": 197568},
+        "maturity_benefit": {"20": 171120}
+      }
+    }
+  ],
+  "extract": {"rate_title_row": 1, "rate_pay_row": 4}
+}

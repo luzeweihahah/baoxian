@@ -1,0 +1,100 @@
+{
+  "product_code": "RX-ZXB-2025",
+  "product_name": "国寿瑞鑫年金保险（分红型）（尊享版）",
+  "company": "中国人寿保险股份有限公司",
+  "currency": "CNY",
+  "version": 1,
+  "status": "verified",
+  "sources": [
+    {
+      "kind": "cash_value",
+      "title": "现金价值表",
+      "document": "layout(1).json",
+      "parser_version": "layout-ocr-0.5.1",
+      "source_sha256": "fb2ea96c66c482074ef41314a92944dfbd7c0e312a1018bab61a9f4f25049e7a"
+    },
+    {
+      "kind": "premium_rate",
+      "title": "费率表（每10000元基本保险金额）",
+      "document": "110_国寿瑞鑫年金保险(分红型)(尊享版)费率表.pdf"
+    },
+    {
+      "kind": "terms",
+      "title": "保险条款",
+      "document": "100_国寿瑞鑫年金保险(分红型)(尊享版)条款.pdf"
+    },
+    {
+      "kind": "brochure",
+      "title": "产品说明书（含保单利益演示）",
+      "document": "300_国寿瑞鑫年金保险(分红型)(尊享版)产品说明书.pdf"
+    }
+  ],
+  "inputs": {
+    "sex": {
+      "type": "enum",
+      "options": ["male", "female"],
+      "description": "被保险人性別"
+    },
+    "entry_age": {
+      "type": "integer",
+      "min": 0,
+      "max": 60,
+      "description": "投保年龄（条款：出生二十八日以上、六十周岁以下）"
+    },
+    "payment_years": {
+      "type": "enum",
+      "options": [1, 3, 5, 6, 8, 10, 20],
+      "description": "交费期间，1 表示一次性交付"
+    },
+    "annual_premium": {
+      "type": "money",
+      "min_exclusive": 0,
+      "description": "年交保险费；一次性交付时为趸交保费"
+    },
+    "policy_year": {
+      "type": "integer",
+      "min": 1,
+      "max": 80,
+      "description": "保单年度（年度末）"
+    }
+  },
+  "constraints": {
+    "coverage_end_age": 80,
+    "validity": "policy_year + entry_age <= coverage_end_age",
+    "max_policy_year": "coverage_end_age - entry_age",
+    "waiting_period": 0,
+    "annuity_start_year": 5,
+    "annuity_rate": "0.1",
+    "maturity_rate": "8",
+    "reduction_supported": false,
+    "dividend_included": false,
+    "notes": [
+      "年金自第 5 个保单年度后开始给付，给付至保险期间届满前。",
+      "满期保险金为基本保险金额的 800%，计算公式等于 8 倍基本保额。",
+      "身故保险金取「所交保险费（不计利息）」与「现金价值」的较大值。",
+      "本产品无减保条款；红利为非保证利益，未纳入本规则。"
+    ]
+  },
+  "tables": {
+    "cash_value": {
+      "file": "tables/cash_value.csv",
+      "value_column": "value",
+      "axes": ["sex", "payment_years", "entry_age", "policy_year"],
+      "basis_amount": 10000,
+      "basis_kind": "sum_assured",
+      "unit": "CNY",
+      "rows": 40010,
+      "description": "每 10000 元基本保险金额对应的年度末现金价值"
+    },
+    "premium_rate": {
+      "file": "tables/premium_rate.csv",
+      "value_column": "value",
+      "axes": ["sex", "payment_years", "entry_age"],
+      "basis_amount": 10000,
+      "basis_kind": "sum_assured",
+      "unit": "CNY",
+      "rows": 749,
+      "description": "每 10000 元基本保险金额对应的年交保险费"
+    }
+  }
+}

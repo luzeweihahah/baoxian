@@ -1,0 +1,337 @@
+{
+  "product_code": "JXB-2026",
+  "version": 1,
+  "dsl": "formula-dsl-v1",
+  "metrics": {
+    "base_amount": {
+      "title": "基本保险金额",
+      "unit": "CNY",
+      "mode": "lookup",
+      "expr": {
+        "op": "divide",
+        "args": [
+          {
+            "op": "multiply",
+            "args": [
+              {
+                "lookup": "base_amount"
+              },
+              {
+                "input": "annual_premium"
+              }
+            ]
+          },
+          {
+            "num": "1000"
+          }
+        ]
+      }
+    },
+    "cash_value": {
+      "title": "当年度末现金价值",
+      "unit": "CNY",
+      "mode": "lookup",
+      "expr": {
+        "op": "divide",
+        "args": [
+          {
+            "op": "multiply",
+            "args": [
+              {
+                "lookup": "cash_value"
+              },
+              {
+                "input": "annual_premium"
+              }
+            ]
+          },
+          {
+            "num": "1000"
+          }
+        ]
+      }
+    },
+    "cumulative_premium": {
+      "title": "累计保险费",
+      "unit": "CNY",
+      "mode": "expression",
+      "expr": {
+        "op": "multiply",
+        "args": [
+          {
+            "input": "annual_premium"
+          },
+          {
+            "op": "min",
+            "args": [
+              {
+                "input": "policy_year"
+              },
+              {
+                "input": "payment_years"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "death_benefit": {
+      "title": "身故保险金（非等待期疾病）",
+      "unit": "CNY",
+      "mode": "expression",
+      "expr": {
+        "op": "piecewise",
+        "branches": [
+          {
+            "when": {
+              "op": "lt",
+              "args": [
+                {
+                  "op": "add",
+                  "args": [
+                    {
+                      "input": "entry_age"
+                    },
+                    {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "input": "policy_year"
+                        },
+                        {
+                          "num": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "num": "41"
+                }
+              ]
+            },
+            "then": {
+              "op": "multiply",
+              "args": [
+                {
+                  "op": "multiply",
+                  "args": [
+                    {
+                      "input": "annual_premium"
+                    },
+                    {
+                      "op": "min",
+                      "args": [
+                        {
+                          "input": "policy_year"
+                        },
+                        {
+                          "input": "payment_years"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "num": "1.6"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "op": "lt",
+              "args": [
+                {
+                  "op": "add",
+                  "args": [
+                    {
+                      "input": "entry_age"
+                    },
+                    {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "input": "policy_year"
+                        },
+                        {
+                          "num": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "num": "61"
+                }
+              ]
+            },
+            "then": {
+              "op": "multiply",
+              "args": [
+                {
+                  "op": "multiply",
+                  "args": [
+                    {
+                      "input": "annual_premium"
+                    },
+                    {
+                      "op": "min",
+                      "args": [
+                        {
+                          "input": "policy_year"
+                        },
+                        {
+                          "input": "payment_years"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "num": "1.4"
+                }
+              ]
+            }
+          }
+        ],
+        "otherwise": {
+          "op": "multiply",
+          "args": [
+            {
+              "op": "multiply",
+              "args": [
+                {
+                  "input": "annual_premium"
+                },
+                {
+                  "op": "min",
+                  "args": [
+                    {
+                      "input": "policy_year"
+                    },
+                    {
+                      "input": "payment_years"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "num": "1.2"
+            }
+          ]
+        }
+      }
+    },
+    "accidental_death_benefit": {
+      "title": "意外伤害身故保险金合计",
+      "unit": "CNY",
+      "mode": "expression",
+      "expr": {
+        "op": "add",
+        "args": [
+          {
+            "ref": "death_benefit"
+          },
+          {
+            "op": "multiply",
+            "args": [
+              {
+                "ref": "base_amount"
+              },
+              {
+                "num": "5"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "major_disaster_death_benefit": {
+      "title": "重大自然灾害意外伤害身故保险金合计",
+      "unit": "CNY",
+      "mode": "expression",
+      "expr": {
+        "op": "add",
+        "args": [
+          {
+            "ref": "death_benefit"
+          },
+          {
+            "op": "multiply",
+            "args": [
+              {
+                "ref": "base_amount"
+              },
+              {
+                "num": "10"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "maturity_benefit": {
+      "title": "满期保险金",
+      "unit": "CNY",
+      "mode": "expression",
+      "expr": {
+        "op": "piecewise",
+        "branches": [
+          {
+            "when": {
+              "op": "eq",
+              "args": [
+                {
+                  "input": "policy_year"
+                },
+                {
+                  "num": "15"
+                }
+              ]
+            },
+            "then": {
+              "op": "multiply",
+              "args": [
+                {
+                  "op": "multiply",
+                  "args": [
+                    {
+                      "input": "annual_premium"
+                    },
+                    {
+                      "op": "min",
+                      "args": [
+                        {
+                          "input": "policy_year"
+                        },
+                        {
+                          "input": "payment_years"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "num": "1.05"
+                }
+              ]
+            }
+          }
+        ],
+        "otherwise": {
+          "num": "0"
+        }
+      }
+    },
+    "surrender_value": {
+      "title": "退保金",
+      "unit": "CNY",
+      "mode": "expression",
+      "expr": {
+        "ref": "cash_value"
+      }
+    }
+  }
+}

@@ -1,0 +1,200 @@
+{
+  "product_id": 1774,
+  "product_code": "XYB-2025",
+  "product_name": "国寿鑫颐宝两全保险（2025版）",
+  "company": "中国人寿保险股份有限公司",
+  "currency": "CNY",
+  "version": 1,
+  "status": "review",
+  "sources": [
+    {
+      "kind": "clause",
+      "document_id": null,
+      "document": "100_国寿鑫颐宝两全保险(2025版)条款.pdf"
+    },
+    {
+      "kind": "rate_table",
+      "document_id": null,
+      "document": "110_国寿鑫颐宝两全保险(2025版)基本保险金额表.pdf"
+    },
+    {
+      "kind": "cash_value",
+      "document_id": null,
+      "document": "121_国寿鑫颐宝两全保险(2025版)现金价值表.pdf"
+    },
+    {
+      "kind": "prospectus",
+      "document_id": null,
+      "document": "300_国寿鑫颐宝两全保险(2025版)产品说明书.pdf"
+    }
+  ],
+  "inputs": {
+    "sex": {
+      "type": "enum",
+      "options": [
+        "male",
+        "female"
+      ],
+      "description": "被保险人性別"
+    },
+    "entry_age": {
+      "type": "integer",
+      "min": 18,
+      "max": 60,
+      "description": "投保年龄"
+    },
+    "payment_years": {
+      "type": "enum",
+      "options": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "description": "交费期间，1 表示一次性交付"
+    },
+    "annual_premium": {
+      "type": "money",
+      "min_exclusive": 0,
+      "description": "年交保险费"
+    },
+    "policy_year": {
+      "type": "integer",
+      "min": 1,
+      "max": 80,
+      "description": "保单年度（年度末）"
+    },
+    "insurance_period": {
+      "type": "enum",
+      "options": [
+        15,
+        20,
+        55,
+        60,
+        65
+      ],
+      "description": "保险期间；固定年限与至指定周岁由 spec 定义"
+    }
+  },
+  "constraints": {
+    "insurance_periods": {
+      "15": {
+        "years": 15
+      },
+      "20": {
+        "years": 20
+      },
+      "55": {
+        "to_age": 55
+      },
+      "60": {
+        "to_age": 60
+      },
+      "65": {
+        "to_age": 65
+      }
+    },
+    "supported_payment_years": [
+      1,
+      3,
+      5,
+      6,
+      8,
+      10
+    ],
+    "waiting_period_days": 180,
+    "monthly_factor": null,
+    "notes": [
+      "身故保险金按条款年龄分段，并取与现金价值的较大值；180 日内疾病身故按已交保费。",
+      "满期保险金按条款约定；分红、减保、生存金等未纳入。"
+    ],
+    "payment_years_by_period": {
+      "15": [
+        1,
+        3,
+        5
+      ],
+      "20": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "55": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "60": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "65": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ]
+    },
+    "entry_age_by_sex": {
+      "female": {
+        "min": 18,
+        "max": 55
+      },
+      "male": {
+        "min": 18,
+        "max": 60
+      }
+    }
+  },
+  "tables": {
+    "premium_rate": {
+      "file": "tables/premium_rate.csv",
+      "value_column": "value",
+      "axes": [
+        "insurance_period",
+        "sex",
+        "entry_age",
+        "payment_years"
+      ],
+      "basis_amount": 1000,
+      "basis_kind": "premium",
+      "unit": "CNY",
+      "rows": 1648,
+      "description": "费率表"
+    },
+    "cash_value": {
+      "file": "tables/cash_value.csv",
+      "value_column": "value",
+      "axes": [
+        "insurance_period",
+        "sex",
+        "payment_years",
+        "entry_age",
+        "policy_year"
+      ],
+      "basis_amount": 1000,
+      "basis_kind": "premium",
+      "unit": "CNY",
+      "rows": 37368,
+      "description": "现金价值表"
+    }
+  },
+  "notes": [
+    "身故保险金按条款年龄分段，并取与现金价值的较大值；180 日内疾病身故按已交保费。",
+    "满期保险金按条款约定；分红、减保、生存金等未纳入。"
+  ]
+}

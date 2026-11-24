@@ -1,0 +1,163 @@
+{
+  "product_id": 331,
+  "rule_key": "FZET3-2025",
+  "product_name": "国寿福泽E泰3.0两全保险（互联网专属）",
+  "company": "中国人寿保险股份有限公司",
+  "profile": "endowment_premium",
+  "documents": {
+    "clause": {
+      "filename": "100_国寿福泽E泰3.0两全保险(互联网专属)条款.pdf",
+      "path": "C:\\Users\\Zavid\\Documents\\Trae-CN\\temp_20261119_01\\source\\331\\100_国寿福泽E泰3.0两全保险(互联网专属)条款.pdf"
+    },
+    "rate_table": {
+      "filename": "110_国寿福泽E泰3.0两全保险(互联网专属)基本保险金额表.pdf",
+      "path": "C:\\Users\\Zavid\\Documents\\Trae-CN\\temp_20261119_01\\source\\331\\110_国寿福泽E泰3.0两全保险(互联网专属)基本保险金额表.pdf"
+    },
+    "cash_value_table": {
+      "filename": "121_国寿福泽E泰3.0两全保险(互联网专属)现金价值表.pdf",
+      "path": "C:\\Users\\Zavid\\Documents\\Trae-CN\\temp_20261119_01\\source\\331\\121_国寿福泽E泰3.0两全保险(互联网专属)现金价值表.pdf"
+    },
+    "prospectus": {
+      "filename": "300_国寿福泽E泰3.0两全保险(互联网专属)产品说明书.pdf",
+      "path": "C:\\Users\\Zavid\\Documents\\Trae-CN\\temp_20261119_01\\source\\331\\300_国寿福泽E泰3.0两全保险(互联网专属)产品说明书.pdf"
+    }
+  },
+  "sources": [
+    {
+      "kind": "clause",
+      "document_id": null,
+      "document": "100_国寿福泽E泰3.0两全保险(互联网专属)条款.pdf"
+    },
+    {
+      "kind": "rate_table",
+      "document_id": null,
+      "document": "110_国寿福泽E泰3.0两全保险(互联网专属)基本保险金额表.pdf"
+    },
+    {
+      "kind": "cash_value",
+      "document_id": null,
+      "document": "121_国寿福泽E泰3.0两全保险(互联网专属)现金价值表.pdf"
+    },
+    {
+      "kind": "prospectus",
+      "document_id": null,
+      "document": "300_国寿福泽E泰3.0两全保险(互联网专属)产品说明书.pdf"
+    }
+  ],
+  "periods": {
+    "12": {
+      "years": 12
+    },
+    "18": {
+      "years": 18
+    },
+    "30": {
+      "years": 30
+    },
+    "58": {
+      "to_age": 58
+    },
+    "63": {
+      "to_age": 63
+    }
+  },
+  "payment_years": [
+    1,
+    3,
+    5,
+    10
+  ],
+  "payment_years_by_period": {
+    "12": [
+      1,
+      3,
+      5
+    ],
+    "18": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "30": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "58": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "63": [
+      1,
+      3,
+      5,
+      10
+    ]
+  },
+  "entry_age": {
+    "min": 18,
+    "max": 60
+  },
+  "rate_basis": {
+    "amount": 1000,
+    "kind": "premium"
+  },
+  "cash_basis": {
+    "amount": 1000,
+    "kind": "premium"
+  },
+  "formula_params": {
+    "death": {
+      "bands": [
+        {
+          "lt": 41,
+          "rate": "1.6"
+        },
+        {
+          "lt": 61,
+          "rate": "1.4"
+        }
+      ],
+      "otherwise": "1.2",
+      "max_with_cv": true
+    },
+    "maturity": {
+      "type": "base"
+    },
+    "waiting_period_days": 180
+  },
+  "demo_cases": [
+    {
+      "inputs": {
+        "sex": "female",
+        "entry_age": 40,
+        "payment_years": 1,
+        "insurance_period": 12,
+        "annual_premium": "100000"
+      },
+      "tolerance": 0.5,
+      "expect": {
+        "cash_value": {
+          "1": 80000,
+          "12": 122800
+        },
+        "death_benefit": {
+          "1": 160000,
+          "2": 140000
+        },
+        "maturity_benefit": {
+          "12": 122800
+        }
+      }
+    }
+  ],
+  "period_input": true,
+  "notes": [
+    "身故保险金按条款年龄分段，并取与现金价值的较大值；180 日内疾病身故按已交保费。",
+    "满期保险金按条款约定；分红、减保、生存金等未纳入。"
+  ]
+}

@@ -1,7 +1,7 @@
 # 项目当前状态
 
 > 状态：现行
-> 适用日期：2026-11-19
+> 适用日期：2026-11-24
 > 不要据此实施：否
 
 ## 项目目标与已确认范围
@@ -13,6 +13,17 @@
 当前适配器实施范围按用户最新确认收敛为友邦与中国人寿专用适配器及其任务链路；其余公司由通用适配器处理。发布目录移除了未注册的其他专用适配器及旧披露适配层。Docker 空库初始化提供当前产品库和运行库的表结构，以及对应的隔离测试库。结构基线来自现行 MySQL 的建表定义，本次整理不执行现有库迁移。
 
 2026-11-19 发布目录验证使用全新的 MySQL 8.4 实例、隔离 Redis 测试队列和 MinIO 测试桶。Python 后端 235 项测试、前端 20 项测试、TypeScript 类型检查、生产构建和 25 份 Markdown 的本地链接检查均通过。验证使用受控采集样本。
+
+## 产品计算规则与接入工具（2026-11-24）
+
+- 规则包位于 `新开发/apps/backend-python/rules/`。生产规则：`RX-ZXB-2025`（瑞鑫尊享）、`JXB-2026`（嘉享保 2026 版，15 年期 / 3、5 年交）、`XYXB-2025`（鑫耀相伴 2025 版）。候选规则：`candidates/FZET3-2025`、`candidates/XYB-2025`、`candidates/XYH-2025`，状态 `review`，未审批入库。
+- 规则目录说明、加载命令和验算摘要见 [rules/README.md](新开发/apps/backend-python/rules/README.md)。
+- 计算链路：规则文件 `product.json` + `formulas.json` + `tables/*.csv`；数据库镜像为 `product_calculation` / `product_formula` / `product_parameter_table` / `product_parameter_value`；接口为 `/api/calculation/products` 和 `/api/calculation/quote`；测算页在 Web「测算」。
+- 新增 `rules_onboard` 工具：`prefill`（从四类 PDF 生成 spec/layout）、`prepare`（抽表、生成公式、验算、输出 `mapping.json` / `review.md` / `issues.json`）、`approve`（写 `rule_review` 审批记录）、`commit`（校验审批、验算和文件 hash 后入库）。`prepare` 自动取费率表与现价表的期间/交费交集，缺现价数据的产品会阻塞而不是猜测。
+- 新增 `sql/004_rule_review.sql` 和 `scripts/apply_rule_review_schema.py`；Docker 空库 schema 同步包含 `rule_review`。
+- 本次 5 个产品的验算：`XYXB-2025` 4,515 组 / 150,915 年 / 905,490 项、官方演示 11/11；`JXB-2026` 172 组 / 2,580 格 / 15,480 项、无 15 年期官方演示；`FZET3-2025` 1,258 组 / 171,096 项、演示 5/5；`XYB-2025` 1,536 组 / 224,208 项、演示 41/41；`XYH-2025` 3,244 组 / 618,338 项、演示 15/15。全量差异为 0。
+- 已知边界：`JXB-2026` 的 20/30 年期和 10 年交缺官方现价表；`XYH-2025` 分红/累积红利未纳入；候选规则需人工 `approve` 后才能 `commit`；全表验算证明计算器与参数表一致，官方演示用于外部锚定，新增产品至少应录入一组演示。
+- 计算相关测试 54 项通过（含审批闸门、hash 失效、两套公式模板、期间/交费矩阵、性别年龄上限）；前端生产构建通过。
 
 ## Python 后端与运行状态
 

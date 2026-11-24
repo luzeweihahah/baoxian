@@ -1,0 +1,1102 @@
+{
+  "product": {
+    "product_id": 1532,
+    "rule_key": "XYH-2025",
+    "product_name": "国寿鑫鸿运两全保险（分红型）",
+    "company": "中国人寿保险股份有限公司",
+    "profile": "endowment_sum_assured",
+    "version": null
+  },
+  "status": "review",
+  "basis": {
+    "rate": {
+      "amount": 10000,
+      "kind": "premium"
+    },
+    "cash_value": {
+      "amount": 10000,
+      "kind": "premium"
+    }
+  },
+  "periods": {
+    "10": {
+      "years": 10
+    },
+    "15": {
+      "years": 15
+    },
+    "20": {
+      "years": 20
+    },
+    "55": {
+      "to_age": 55
+    },
+    "60": {
+      "to_age": 60
+    },
+    "65": {
+      "to_age": 65
+    }
+  },
+  "payment_years": [
+    1,
+    3,
+    5,
+    6,
+    8,
+    10
+  ],
+  "entry_age": {
+    "min": 0,
+    "max": 60
+  },
+  "rate_tables": [
+    {
+      "period": 10,
+      "title": "（保险期间10年，每年交10000元保险费） -1",
+      "ages": [
+        0,
+        55
+      ],
+      "pay_years": [
+        1,
+        3,
+        5
+      ],
+      "columns": 6
+    },
+    {
+      "period": 15,
+      "title": "（保险期间15年，每年交10000元保险费） -1",
+      "ages": [
+        0,
+        55
+      ],
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8
+      ],
+      "columns": 10
+    },
+    {
+      "period": 20,
+      "title": "（保险期间20年，每年交10000元保险费） -1",
+      "ages": [
+        0,
+        60
+      ],
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "columns": 12
+    },
+    {
+      "period": 55,
+      "title": "（保险期间至55周岁，每年交10000元保险费） -1",
+      "ages": [
+        0,
+        40
+      ],
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "columns": 12
+    },
+    {
+      "period": 60,
+      "title": "（保险期间至60周岁，每年交10000元保险费） -1",
+      "ages": [
+        0,
+        45
+      ],
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "columns": 12
+    },
+    {
+      "period": 65,
+      "title": "（保险期间至65周岁，每年交10000元保险费） -1",
+      "ages": [
+        0,
+        50
+      ],
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "columns": 12
+    }
+  ],
+  "cash_tables": [
+    {
+      "period": 10,
+      "sex": "male",
+      "pay_years": 1,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 10,
+      "cells": 560
+    },
+    {
+      "period": 10,
+      "sex": "male",
+      "pay_years": 3,
+      "ages": [
+        0,
+        42
+      ],
+      "years": 10,
+      "cells": 430
+    },
+    {
+      "period": 10,
+      "sex": "male",
+      "pay_years": 5,
+      "ages": [
+        0,
+        42
+      ],
+      "years": 10,
+      "cells": 430
+    },
+    {
+      "period": 10,
+      "sex": "female",
+      "pay_years": 1,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 10,
+      "cells": 560
+    },
+    {
+      "period": 10,
+      "sex": "female",
+      "pay_years": 3,
+      "ages": [
+        0,
+        54
+      ],
+      "years": 10,
+      "cells": 550
+    },
+    {
+      "period": 10,
+      "sex": "female",
+      "pay_years": 5,
+      "ages": [
+        0,
+        54
+      ],
+      "years": 10,
+      "cells": 550
+    },
+    {
+      "period": 15,
+      "sex": "male",
+      "pay_years": 1,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 15,
+      "sex": "male",
+      "pay_years": 3,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 15,
+      "sex": "male",
+      "pay_years": 5,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 15,
+      "sex": "male",
+      "pay_years": 6,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 15,
+      "sex": "male",
+      "pay_years": 8,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 15,
+      "sex": "female",
+      "pay_years": 1,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 15,
+      "sex": "female",
+      "pay_years": 3,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 15,
+      "sex": "female",
+      "pay_years": 5,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 15,
+      "sex": "female",
+      "pay_years": 6,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 15,
+      "sex": "female",
+      "pay_years": 8,
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 840
+    },
+    {
+      "period": 20,
+      "sex": "male",
+      "pay_years": 1,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "male",
+      "pay_years": 3,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "male",
+      "pay_years": 5,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "male",
+      "pay_years": 6,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "male",
+      "pay_years": 8,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "male",
+      "pay_years": 10,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "female",
+      "pay_years": 1,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "female",
+      "pay_years": 3,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "female",
+      "pay_years": 5,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "female",
+      "pay_years": 6,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "female",
+      "pay_years": 8,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 20,
+      "sex": "female",
+      "pay_years": 10,
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 1220
+    },
+    {
+      "period": 55,
+      "sex": "male",
+      "pay_years": 1,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "male",
+      "pay_years": 3,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "male",
+      "pay_years": 5,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "male",
+      "pay_years": 6,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "male",
+      "pay_years": 8,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "male",
+      "pay_years": 10,
+      "ages": [
+        0,
+        38
+      ],
+      "years": 55,
+      "cells": 1404
+    },
+    {
+      "period": 55,
+      "sex": "female",
+      "pay_years": 1,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "female",
+      "pay_years": 3,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "female",
+      "pay_years": 5,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "female",
+      "pay_years": 6,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "female",
+      "pay_years": 8,
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 1435
+    },
+    {
+      "period": 55,
+      "sex": "female",
+      "pay_years": 10,
+      "ages": [
+        0,
+        38
+      ],
+      "years": 55,
+      "cells": 1404
+    },
+    {
+      "period": 60,
+      "sex": "male",
+      "pay_years": 1,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "male",
+      "pay_years": 3,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "male",
+      "pay_years": 5,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "male",
+      "pay_years": 6,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "male",
+      "pay_years": 8,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "male",
+      "pay_years": 10,
+      "ages": [
+        0,
+        43
+      ],
+      "years": 60,
+      "cells": 1694
+    },
+    {
+      "period": 60,
+      "sex": "female",
+      "pay_years": 1,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "female",
+      "pay_years": 3,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "female",
+      "pay_years": 5,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "female",
+      "pay_years": 6,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "female",
+      "pay_years": 8,
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 1725
+    },
+    {
+      "period": 60,
+      "sex": "female",
+      "pay_years": 10,
+      "ages": [
+        0,
+        43
+      ],
+      "years": 60,
+      "cells": 1694
+    },
+    {
+      "period": 65,
+      "sex": "male",
+      "pay_years": 1,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "male",
+      "pay_years": 3,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "male",
+      "pay_years": 5,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "male",
+      "pay_years": 6,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "male",
+      "pay_years": 8,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "male",
+      "pay_years": 10,
+      "ages": [
+        0,
+        48
+      ],
+      "years": 65,
+      "cells": 2009
+    },
+    {
+      "period": 65,
+      "sex": "female",
+      "pay_years": 1,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "female",
+      "pay_years": 3,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "female",
+      "pay_years": 5,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "female",
+      "pay_years": 6,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "female",
+      "pay_years": 8,
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 2040
+    },
+    {
+      "period": 65,
+      "sex": "female",
+      "pay_years": 10,
+      "ages": [
+        0,
+        48
+      ],
+      "years": 65,
+      "cells": 2009
+    }
+  ],
+  "coverage": [
+    {
+      "period": 10,
+      "sex": "female",
+      "pay_years": [
+        1,
+        3,
+        5
+      ],
+      "ages": [
+        0,
+        55
+      ],
+      "years": 10,
+      "cells": 1660
+    },
+    {
+      "period": 10,
+      "sex": "male",
+      "pay_years": [
+        1,
+        3,
+        5
+      ],
+      "ages": [
+        0,
+        55
+      ],
+      "years": 10,
+      "cells": 1420
+    },
+    {
+      "period": 15,
+      "sex": "female",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8
+      ],
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 4200
+    },
+    {
+      "period": 15,
+      "sex": "male",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8
+      ],
+      "ages": [
+        0,
+        55
+      ],
+      "years": 15,
+      "cells": 4200
+    },
+    {
+      "period": 20,
+      "sex": "female",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 7320
+    },
+    {
+      "period": 20,
+      "sex": "male",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "ages": [
+        0,
+        60
+      ],
+      "years": 20,
+      "cells": 7320
+    },
+    {
+      "period": 55,
+      "sex": "female",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 8579
+    },
+    {
+      "period": 55,
+      "sex": "male",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "ages": [
+        0,
+        40
+      ],
+      "years": 55,
+      "cells": 8579
+    },
+    {
+      "period": 60,
+      "sex": "female",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 10319
+    },
+    {
+      "period": 60,
+      "sex": "male",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "ages": [
+        0,
+        45
+      ],
+      "years": 60,
+      "cells": 10319
+    },
+    {
+      "period": 65,
+      "sex": "female",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 12209
+    },
+    {
+      "period": 65,
+      "sex": "male",
+      "pay_years": [
+        1,
+        3,
+        5,
+        6,
+        8,
+        10
+      ],
+      "ages": [
+        0,
+        50
+      ],
+      "years": 65,
+      "cells": 12209
+    }
+  ],
+  "formula_params": {
+    "death": {
+      "bands": [
+        {
+          "lt": 18,
+          "mode": "max_cum_cv"
+        },
+        {
+          "lt": 41,
+          "rate": "1.6"
+        },
+        {
+          "lt": 61,
+          "rate": "1.4"
+        }
+      ],
+      "otherwise": "1.2",
+      "max_with_cv": true
+    },
+    "maturity": {
+      "type": "base"
+    },
+    "survival": {
+      "start_year": 5,
+      "rate_by_period": {
+        "10": "0.01"
+      },
+      "default_rate": "0.02"
+    },
+    "waiting_period_days": 180
+  },
+  "demo_cases": 1,
+  "issues": []
+}

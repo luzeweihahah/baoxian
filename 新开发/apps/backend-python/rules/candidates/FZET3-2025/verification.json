@@ -1,0 +1,20 @@
+{
+  "product_code": "FZET3-2025",
+  "product_name": "国寿福泽E泰3.0两全保险（互联网专属）",
+  "generated_at": "2026-11-24T03:13:16+00:00",
+  "baseline": "",
+  "summary": {
+    "combos": 1258,
+    "metrics": {
+      "checked": 171096,
+      "matched": 171096
+    },
+    "official_demo": {
+      "checked": 5,
+      "matched": 5
+    },
+    "mismatches": 0,
+    "status": "passed"
+  },
+  "mismatch_details": []
+}

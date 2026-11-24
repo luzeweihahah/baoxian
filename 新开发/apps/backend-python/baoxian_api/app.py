@@ -23,6 +23,7 @@ from .companies import CompanyNotFoundError, DuplicateCompanyError
 from .products import ProductNotFoundError
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
 from .tasks import AssociationDisabledError, QueueUnavailableError, TaskNotControllableError, TaskNotFoundError
+from .calculation_api import install as install_calculation_routes
 
 
 class CompanyInput(BaseModel):
@@ -191,7 +192,7 @@ class ScheduleUpdate(BaseModel):
             raise ValueError('设置项不能为 null')
         return value
 
-def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None) -> FastAPI:
+def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None, calculation_root=None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         sync = getattr(schedule_service, 'sync_schedulers', None)
@@ -204,6 +205,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     app = FastAPI(lifespan=lifespan)
     started_at = time.monotonic()
+    install_calculation_routes(app, calculation_root)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, error: RequestValidationError):

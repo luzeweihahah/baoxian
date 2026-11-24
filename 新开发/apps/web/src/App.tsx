@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import CompaniesPage from './CompaniesPage';
+import CalculationPage from './CalculationPage';
 import ProductsPage from './ProductsPage';
 import ReportsPage from './ReportsPage';
 import ReviewPage from './ReviewPage';
@@ -27,6 +28,7 @@ type View =
   | 'companies'
   | 'tasks'
   | 'products'
+  | 'calculation'
   | 'review'
   | 'reports'
   | 'settings';
@@ -154,6 +156,13 @@ export default function App() {
         </button>
         <button
           type="button"
+          className={view === 'calculation' ? 'active' : ''}
+          onClick={() => setView('calculation')}
+        >
+          测算
+        </button>
+        <button
+          type="button"
           className={view === 'review' ? 'active' : ''}
           onClick={() => setView('review')}
         >
@@ -210,6 +219,8 @@ export default function App() {
         <TasksPage token={token} />
       ) : view === 'products' ? (
         <ProductsPage token={token} />
+      ) : view === 'calculation' ? (
+        <CalculationPage token={token} />
       ) : view === 'review' ? (
         <ReviewPage token={token} />
       ) : view === 'reports' ? (
