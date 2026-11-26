@@ -24,7 +24,11 @@ def main():
     hermes_home = run_dir / 'hermes-home'
     hermes_home.mkdir()
     (hermes_home / 'config.yaml').write_text(
-        "tools:\n  tool_search:\n    enabled: 'off'\nmodel:\n  context_length: 65536\n", encoding='utf-8',
+        "tools:\n  tool_search:\n    enabled: 'off'\n"
+        "model:\n  context_length: 65536\n"
+        "memory:\n  memory_enabled: false\n  user_profile_enabled: false\n"
+        "auxiliary:\n  background_review:\n    enabled: false\n",
+        encoding='utf-8',
     )
     inherited = ('PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'LANG', 'LC_ALL')
     runtime_env = {name: os.environ[name] for name in inherited if name in os.environ}

@@ -39,10 +39,42 @@ class HermesHostTests(unittest.TestCase):
         factory.return_value.close.assert_called_once_with()
         registry.deregister.assert_called_once_with('read_cell')
 
+    def test_forwards_agent_options_and_preserves_caller_callbacks(self):
+        from baoxian_api.agent_runtime import hermes_host
+
+        registry = Mock()
+        registry.get_entry.return_value = None
+        started, completed = Mock(), Mock()
+        config = {'enabled_toolsets': ['todo'], 'disabled_toolsets': ['web'],
+                  'skip_context_files': False, 'skip_memory': False, 'save_trajectories': True,
+                  'tool_start_callback': started, 'tool_complete_callback': completed}
+
+        def make_agent(**options):
+            self.assertEqual(options['enabled_toolsets'], ['todo', 'baoxian_task'])
+            for option in ('disabled_toolsets', 'skip_context_files', 'skip_memory', 'save_trajectories'):
+                self.assertEqual(options[option], config[option])
+            options['tool_start_callback']('call-1', 'read_cell', {'row': 2})
+            options['tool_complete_callback']('call-1', 'read_cell', {'row': 2}, '{"value":"42"}')
+            agent = Mock()
+            agent.run_conversation.return_value = {'completed': True}
+            return agent
+
+        tool = _tool('read_cell', lambda args: args, {'row': {'type': 'integer'}})
+        with patch.object(hermes_host, '_load_hermes', return_value=(make_agent, registry)):
+            result = hermes_host.run_hermes('Read row 2', 'Use the layout', config, 'test-2', [tool])
+
+        self.assertEqual(result['status'], 'completed', result)
+        self.assertEqual(config['enabled_toolsets'], ['todo'])
+        self.assertEqual(result['tool_calls'], [
+            {'id': 'call-1', 'name': 'read_cell', 'arguments': {'row': 2}, 'result': {'value': '42'}},
+        ])
+        started.assert_called_once_with('call-1', 'read_cell', {'row': 2})
+        completed.assert_called_once_with('call-1', 'read_cell', {'row': 2}, '{"value":"42"}')
+
 
 @unittest.skipUnless(os.getenv('BAOXIAN_HERMES_SMOKE') == '1', 'requires the pinned isolated Hermes environment')
 class RealHermesHostTests(unittest.TestCase):
-    def _run(self, replies, tools):
+    def _run(self, replies, tools, **agent_options):
         from baoxian_api.agent_runtime.hermes_host import run_hermes
 
         requests = []
@@ -99,13 +131,24 @@ class RealHermesHostTests(unittest.TestCase):
                     {'provider': 'custom', 'api_mode': 'chat_completions',
                      'base_url': f'http://127.0.0.1:{server.server_port}/v1',
                      'model': 'baoxian-loopback', 'api_key': 'loopback-fake-key',
-                     'max_iterations': 6, 'run_budget_seconds': 60},
+                     'max_iterations': 6, 'run_budget_seconds': 60, **agent_options},
                     't01-loopback', tools,
                 )
             finally:
                 server.shutdown()
                 thread.join()
         return result, requests
+
+    def test_real_default_toolsets_include_native_and_project_tools(self):
+        tool = _tool('read_cell', lambda args: args, {'row': {'type': 'integer'}})
+        result, requests = self._run([(200, {'content': 'Done.'})], [tool])
+
+        self.assertEqual(result['status'], 'completed', result)
+        self.assertEqual(len(requests), 1)
+        names = {tool['function']['name'] for tool in requests[0][2]['tools']}
+        self.assertIn('read_cell', names)
+        self.assertIn('todo_list', names)
+        print(f'Default toolsets advertised {len(names)} tools, including read_cell and todo_list')
 
     def test_real_turn_reads_layout_and_submits_receipt(self):
         layout = {'schema': 'mapping-input-v1', 'document_type': 'cash_value',
@@ -133,7 +176,7 @@ class RealHermesHostTests(unittest.TestCase):
         ], [
             _tool('read_cell', read_cell, {'table': {'type': 'integer'}}),
             _tool('submit_layout_result', submit, {'page': {'type': 'integer'}, 'value': {'type': 'string'}}),
-        ])
+        ], enabled_toolsets=['todo'])
 
         self.assertEqual(result['status'], 'completed', result)
         self.assertEqual(result['task_id'], 't01-loopback')
@@ -153,7 +196,8 @@ class RealHermesHostTests(unittest.TestCase):
         for path, auth, body in requests:
             self.assertEqual((path, auth), ('/v1/chat/completions', 'Bearer loopback-fake-key'))
             self.assertEqual(body['model'], 'baoxian-loopback')
-            self.assertEqual({tool['function']['name'] for tool in body['tools']}, {'read_cell', 'submit_layout_result'})
+            self.assertEqual({tool['function']['name'] for tool in body['tools']},
+                             {'todo_list', 'read_cell', 'submit_layout_result'})
         messages = requests[0][2]['messages']
         self.assertTrue(any('Use only the supplied layout.' in str(message['content']) for message in messages))
         self.assertTrue(any(message['content'] == 'Read layout and submit the value.' for message in messages))
@@ -162,9 +206,10 @@ class RealHermesHostTests(unittest.TestCase):
         print(json.dumps(result, ensure_ascii=False))
 
     def test_real_turn_reports_provider_failure_and_cleans_up(self):
-        result, requests = self._run([(400, {'error': {'message': 'controlled failure'}})], [])
+        result, requests = self._run([(400, {'error': {'message': 'controlled failure'}})], [], enabled_toolsets=[])
 
         self.assertEqual(len(requests), 1, result)
+        self.assertFalse(requests[0][2].get('tools'))
         self.assertEqual(result['status'], 'failed', result)
         self.assertEqual(result['turn']['error'], 'HTTP 400: controlled failure')
         self.assertEqual(result['turn']['failure_reason'], 'format_error')

@@ -67,23 +67,32 @@ def run_hermes(
     """Run one Hermes turn in the caller's isolated Python process and Hermes home.
 
     Provider configuration uses AIAgent keywords such as model, provider, base_url,
-    api_key and api_mode. Tools use OpenAI function schemas (the inner function
-    object) and synchronous handlers returning JSON values. The returned turn
-    fields describe Hermes' exit, while tool receipts describe business execution.
+    api_key and api_mode. An explicit enabled_toolsets list is extended with the
+    task toolset. When omitted or None, Hermes discovers it through its registry
+    alongside the default toolsets. Tools use OpenAI function schemas (the inner
+    function object) and synchronous handlers returning JSON values. The returned
+    turn fields describe Hermes' exit, while tool receipts describe business execution.
     """
     agent = None
     registered = []
     calls = {}
     cleanup = {'agent_closed': None, 'tools_released': True, 'errors': []}
     result = {'task_id': task_id, 'status': 'failed', 'turn': {}, 'tool_calls': [], 'cleanup': cleanup}
+    agent_options = dict(provider_config)
+    caller_tool_started = agent_options.pop('tool_start_callback', None)
+    caller_tool_completed = agent_options.pop('tool_complete_callback', None)
 
     def tool_started(call_id, name, arguments):
         calls[call_id] = {'id': call_id, 'name': name, 'arguments': deepcopy(arguments)}
+        if caller_tool_started is not None:
+            caller_tool_started(call_id, name, arguments)
 
     def tool_completed(call_id, name, arguments, value):
         calls.setdefault(call_id, {'id': call_id, 'name': name, 'arguments': deepcopy(arguments)})['result'] = (
             _decode_json(value)
         )
+        if caller_tool_completed is not None:
+            caller_tool_completed(call_id, name, arguments, value)
 
     with _REGISTRY_LOCK:
         stage = 'import'
@@ -99,16 +108,13 @@ def run_hermes(
                 registered.append(name)
 
             stage = 'start'
+            enabled_toolsets = agent_options.get('enabled_toolsets')
+            if registered and enabled_toolsets is not None and _TOOLSET not in enabled_toolsets:
+                agent_options['enabled_toolsets'] = [*enabled_toolsets, _TOOLSET]
             agent = factory(
-                **provider_config,
-                enabled_toolsets=[_TOOLSET] if registered else [],
+                **agent_options,
                 tool_start_callback=tool_started,
                 tool_complete_callback=tool_completed,
-                quiet_mode=True,
-                skip_context_files=True,
-                skip_memory=True,
-                skip_background_review=True,
-                save_trajectories=False,
             )
             stage = 'turn'
             turn = agent.run_conversation(task_message, system_message=system_message, task_id=task_id)
