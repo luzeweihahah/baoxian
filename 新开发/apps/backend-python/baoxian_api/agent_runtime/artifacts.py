@@ -6,6 +6,7 @@ import json
 from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock
 
 import pdfplumber
 from pdfplumber.utils import extract_text, extract_words
@@ -123,6 +124,7 @@ class TaskArtifacts:
         self._base_path = self._task_dir / "base-layout.json"
         self._current_path = self._task_dir / "current-version.json"
         self._result_path = self._task_dir / "result.json"
+        self._revision_lock = Lock()
         self._task_dir.mkdir(parents=True, exist_ok=True)
         if self._base_path.exists():
             if sha256(_json_bytes(_read_json(self._base_path))).hexdigest() != self.base_version_id:
@@ -312,28 +314,32 @@ class TaskArtifacts:
         or a context with {table_id|context_id, updates: {...}}. New contexts
         need text, page and bbox. Evidence selects a page and may include a bbox,
         table_id, context_id, or source_sha256. References resolve against the
-        parent layout. The default parent is the current version.
+        parent layout. Revision writes on this instance run in sequence:
+        each implicit parent is the current version when its write begins.
+        An explicit parent branches from that version and publishes the branch
+        as current. Coordinate separate instances using the same directory externally.
         """
-        parent = self.current_version_id if parent_version_id is None else parent_version_id
-        layout = self.read_layout(parent)
-        if not isinstance(changes, (list, tuple)) or not changes:
-            raise ValueError("layout_changes_required")
-        if not evidence:
-            raise ValueError("revision_evidence_required")
-        self._check_evidence(evidence, layout)
-        changed_regions = [self._apply_change(layout, change) for change in changes]
-        revision = {
-            "base_version_id": self.base_version_id, "parent_version_id": parent,
-            "source_sha256": self.source_sha256, "changes": changes,
-            "evidence": evidence, "changed_regions": changed_regions, "layout": layout,
-        }
-        data = _json_bytes(revision)
-        version_id = sha256(data).hexdigest()
-        path = self._revision_path(version_id)
-        path.parent.mkdir(exist_ok=True)
-        _write_bytes(path, data)
-        _write_bytes(self._current_path, _json_bytes(version_id))
-        return version_id
+        with self._revision_lock:
+            parent = self.current_version_id if parent_version_id is None else parent_version_id
+            layout = self.read_layout(parent)
+            if not isinstance(changes, (list, tuple)) or not changes:
+                raise ValueError("layout_changes_required")
+            if not evidence:
+                raise ValueError("revision_evidence_required")
+            self._check_evidence(evidence, layout)
+            changed_regions = [self._apply_change(layout, change) for change in changes]
+            revision = {
+                "base_version_id": self.base_version_id, "parent_version_id": parent,
+                "source_sha256": self.source_sha256, "changes": changes,
+                "evidence": evidence, "changed_regions": changed_regions, "layout": layout,
+            }
+            data = _json_bytes(revision)
+            version_id = sha256(data).hexdigest()
+            path = self._revision_path(version_id)
+            path.parent.mkdir(exist_ok=True)
+            _write_bytes(path, data)
+            _write_bytes(self._current_path, _json_bytes(version_id))
+            return version_id
 
     def write_result(self, result, *, version_id=None, evidence=()):
         """Save a JSON result and bind it to the layout version actually used."""

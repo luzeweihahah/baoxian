@@ -1,8 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
+from threading import Barrier, BrokenBarrierError
 import unittest
 
 from pypdf import PdfReader, PdfWriter
@@ -173,3 +175,44 @@ class TaskArtifactsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             task.write_result(payload, evidence=[{**evidence, "source_sha256": "0" * 64}])
         self.assertEqual(reopened.read_result(), written)
+
+    def test_concurrent_implicit_revisions_build_on_the_latest_version(self):
+        shared_base_reads = Barrier(2)
+
+        class InterleavedTaskArtifacts(TaskArtifacts):
+            def read_layout(self, version_id=None):
+                layout = super().read_layout(version_id)
+                if version_id == self.base_version_id:
+                    try:
+                        shared_base_reads.wait(timeout=2)
+                    except BrokenBarrierError:
+                        # A serialized second writer cannot read this base.
+                        pass
+                return layout
+
+        self.layout["tables"][0]["grid"][1] = [None, None]
+        task = InterleavedTaskArtifacts(self.pdf, self.layout, self.folder / "task")
+        evidence = [{"page": 1, "table_id": self.table_id}]
+        changes = [
+            {"table_id": self.table_id, "cell": [1, column], "value": [text, 1, 1]}
+            for column, text in enumerate(("25", "12.50"))
+        ]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            writes = [pool.submit(task.write_revision, [change], evidence=evidence) for change in changes]
+            versions = {write.result(timeout=10) for write in writes}
+
+        chain = [entry["version_id"] for entry in task.version_chain()]
+        self.assertEqual(chain[0], task.base_version_id)
+        self.assertEqual(len(chain), 3)
+        self.assertEqual(set(chain[1:]), versions)
+        self.assertEqual(task.read_table(self.table_id)["grid"][1], [["25", 1, 1], ["12.50", 1, 1]])
+
+        branch = task.write_revision(
+            [{"table_id": self.table_id, "cell": [1, 0], "value": ["26", 1, 1]}],
+            evidence=evidence, parent_version_id=task.base_version_id,
+        )
+        self.assertEqual([entry["version_id"] for entry in task.version_chain()],
+                         [task.base_version_id, branch])
+        self.assertEqual(task.read_table(self.table_id)["grid"][1], [["26", 1, 1], None])
+        self.assertEqual(task.read_table(self.table_id, version_id=chain[-1])["grid"][1],
+                         [["25", 1, 1], ["12.50", 1, 1]])
