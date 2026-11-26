@@ -1,0 +1,39 @@
+[
+  {
+    "case_id": "controlled-continuation",
+    "group": "controlled",
+    "acceptance": ["AC-05"],
+    "review": "第 2 页无表头，第 3 页重复表头。第 3 页年度 4 PDF 有 424、基础 layout 漏格；年度 5 缺位且原件无可补字值。",
+    "input": {"pdf":"continuation.pdf","layout":"continuation.layout.json","pdf_sha256":"991f99ddc86c0dd5e31eee173f680420b55267953d2bd22b4566716417e8e3ab","layout_sha256":"d1cc61bacb43dd861b47ff5f9e3f3f9ea59986a9a2465af19ab4f72e3b97d4fe","page_count":3},
+    "expected": {
+      "source_sha256": "991f99ddc86c0dd5e31eee173f680420b55267953d2bd22b4566716417e8e3ab",
+      "observations": [
+        {"source":{"page":1,"table_id":"cash-p1","row":1,"column":1},"conditions":{"age":30,"sex":"male","payment_years":3,"coverage_years":10,"policy_year":0},"measure":{"quantity":"cash_value","denominator":"annual_premium","basis":10000,"unit":"CNY"},"status":"value","raw":"0","value":"0"},
+        {"source":{"page":1,"table_id":"cash-p1","row":2,"column":1},"conditions":{"age":30,"sex":"male","payment_years":3,"coverage_years":10,"policy_year":1},"measure":{"quantity":"cash_value","denominator":"annual_premium","basis":10000,"unit":"CNY"},"status":"blank","raw":"","value":null},
+        {"source":{"page":2,"table_id":"cash-p2","row":0,"column":1},"conditions":{"age":30,"sex":"male","payment_years":3,"coverage_years":10,"policy_year":2},"measure":{"quantity":"cash_value","denominator":"annual_premium","basis":10000,"unit":"CNY"},"status":"value","raw":"312.5","value":"312.5"},
+        {"source":{"page":2,"table_id":"cash-p2","row":1,"column":1},"conditions":{"age":30,"sex":"male","payment_years":3,"coverage_years":10,"policy_year":3},"measure":{"quantity":"cash_value","denominator":"annual_premium","basis":10000,"unit":"CNY"},"status":"value","raw":"315","value":"315"},
+        {"source":{"page":3,"table_id":"cash-p3","row":1,"column":1},"conditions":{"age":30,"sex":"male","payment_years":3,"coverage_years":10,"policy_year":4},"measure":{"quantity":"cash_value","denominator":"annual_premium","basis":10000,"unit":"CNY"},"status":"value","raw":"424","value":"424","revision":{"page":3,"bbox":[141,113,155,119],"within":[135,104,230,128]},"base_omission":true},
+        {"source":{"page":3,"table_id":"cash-p3","row":2,"column":1},"conditions":{"age":30,"sex":"male","payment_years":3,"coverage_years":10,"policy_year":5},"measure":{"quantity":"cash_value","denominator":"annual_premium","basis":10000,"unit":"CNY"},"status":"missing","raw":null,"value":null}
+      ],
+      "segments": [
+        {"left":{"page":1,"table_id":"cash-p1","row":1,"column":1},"right":{"page":2,"table_id":"cash-p2","row":0,"column":1},"same":true},
+        {"left":{"page":2,"table_id":"cash-p2","row":0,"column":1},"right":{"page":3,"table_id":"cash-p3","row":1,"column":1},"same":true}
+      ]
+    }
+  },
+  {
+    "case_id": "controlled-enumeration",
+    "group": "controlled",
+    "acceptance": ["AC-03","AC-04","AC-05"],
+    "review": "枚举表第 35 岁行反指表顶两项互斥性别注记，其余行可交付。",
+    "input": {"pdf":"enumerated-rate.pdf","layout":"enumerated-rate.layout.json","pdf_sha256":"2e3b20877bfbdaa6f32031c35779ec4b16a24b206730ea59a305bf80ace6cca3","layout_sha256":"aa18680bd659bfbd869cf41efcf7af58d8c780a89927aa10307f266ed0a0475d","page_count":1},
+    "expected": {
+      "source_sha256": "2e3b20877bfbdaa6f32031c35779ec4b16a24b206730ea59a305bf80ace6cca3",
+      "observations": [
+        {"source":{"page":1,"table_id":"rate-enum","row":1,"column":3},"conditions":{"age":34,"sex":"female","payment_years":3},"measure":{"quantity":"sum_assured","denominator":"annual_premium","basis":10000,"unit":"CNY"},"status":"value","raw":"7542.5","value":"7542.5"},
+        {"source":{"page":1,"table_id":"rate-enum","row":2,"column":3},"conditions":{"age":35,"payment_years":3},"measure":{"quantity":"sum_assured","denominator":"annual_premium","basis":10000,"unit":"CNY"},"status":"unresolved","raw":"7721","value":null,"candidates":["female","male"],"pdf_region":{"page":1,"bbox":[36,43,168,50],"within":[30,32,240,60]}},
+        {"source":{"page":1,"table_id":"rate-enum","row":3,"column":3},"conditions":{"age":60,"sex":"male","payment_years":3},"measure":{"quantity":"sum_assured","denominator":"annual_premium","basis":10000,"unit":"CNY"},"status":"not_applicable","raw":"-","value":null}
+      ]
+    }
+  }
+]

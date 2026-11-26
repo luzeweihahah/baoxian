@@ -1,0 +1,79 @@
+{
+  "378-p2-side-by-side": {
+    "source_sha256": "1ce6e0b8eb4b18165f0bfc2178f0c3cbe5dc17e610677b700eb2adb591caa845",
+    "base_layout_version": "48382ffb808e34507d0ca183d8534e4b9840dbf677382fac09b57b157e333c09",
+    "revisions": {
+      "scripted-revision": {
+        "base_layout_version": "48382ffb808e34507d0ca183d8534e4b9840dbf677382fac09b57b157e333c09",
+        "table_ids": [
+          "5dddc99d1ea642d7ec28afdaa8b0812d2baa17ca2027f2c5c3a145e28fab6266"
+        ],
+        "pdf_regions": [
+          {
+            "page": 2,
+            "bbox": [
+              165,
+              465,
+              975,
+              495
+            ]
+          }
+        ]
+      }
+    },
+    "observations": [
+      {"source":{"page":2,"table_id":"5dddc99d1ea642d7ec28afdaa8b0812d2baa17ca2027f2c5c3a145e28fab6266","row":2,"column":18},"conditions":{"age":17,"sex":"male","payment_years":0,"coverage_years":25,"policy_year":1},"measure":{"quantity":"cash_value","denominator":"annual_premium","basis":1000,"unit":"CNY"},"status":"value","raw":"591","value":"591","segment":"left","layout_revision":"scripted-revision"},
+      {"source":{"page":2,"table_id":"a4b06edd026af22da9af10a8f59e01e01562a832d429faf5ea81c2b8ab3e0f00","row":2,"column":18},"conditions":{"age":17,"sex":"female","payment_years":0,"coverage_years":25,"policy_year":1},"measure":{"quantity":"cash_value","denominator":"annual_premium","basis":1000,"unit":"CNY"},"status":"value","raw":"590","value":"590","segment":"right"}
+    ]
+  },
+  "378-p17-p18-term-change": {
+    "source_sha256": "1ce6e0b8eb4b18165f0bfc2178f0c3cbe5dc17e610677b700eb2adb591caa845",
+    "base_layout_version": "48382ffb808e34507d0ca183d8534e4b9840dbf677382fac09b57b157e333c09",
+    "revisions": {},
+    "observations": [
+      {"source":{"page":17,"table_id":"20f983c4b03de43e17e1dca6884e55b75f20c7bb9834fe5c606c95b0495c4613","row":1,"column":1},"conditions":{"age":0,"sex":"male","payment_years":3,"coverage_years":25,"policy_year":0},"measure":{"quantity":"cash_value","denominator":"increased_dividend","basis":1000,"unit":"CNY"},"status":"value","raw":"462.9","value":"462.9","segment":"25m"},
+      {"source":{"page":17,"table_id":"cb61e05c7cce5b42653d35d5b1c4645fc0b541ff051f83554d5039aef47afd95","row":1,"column":1},"conditions":{"age":0,"sex":"female","payment_years":3,"coverage_years":25,"policy_year":0},"measure":{"quantity":"cash_value","denominator":"increased_dividend","basis":1000,"unit":"CNY"},"status":"value","raw":"462.9","value":"462.9","segment":"25f"},
+      {"source":{"page":18,"table_id":"09c48ebe1a62175d82ec9906c000941463ce30dcdd3b572ce31b7a70c54b3945","row":1,"column":1},"conditions":{"age":0,"sex":"male","payment_years":3,"coverage_years":30,"policy_year":0},"measure":{"quantity":"cash_value","denominator":"increased_dividend","basis":1000,"unit":"CNY"},"status":"value","raw":"385.2","value":"385.2","segment":"30m"},
+      {"source":{"page":18,"table_id":"e557ffac08877349197ae1f741f2c4c81e4cf0becc27f988fedeb67ef883c2a0","row":1,"column":1},"conditions":{"age":0,"sex":"female","payment_years":3,"coverage_years":30,"policy_year":0},"measure":{"quantity":"cash_value","denominator":"increased_dividend","basis":1000,"unit":"CNY"},"status":"value","raw":"385.1","value":"385.1","segment":"30f"}
+    ]
+  },
+  "354-p1-premium-per-thousand": {
+    "source_sha256": "608fde6ef73ad98444100a8e5838490909d4dfcead46c38848e37de2abc556fb",
+    "base_layout_version": "755744365da1225c7059c645340a2d067a8dfe79d632ff09fb7c64eada59918b",
+    "revisions": {},
+    "observations": [
+      {"source":{"page":1,"table_id":"89361e9092521dba056151e2d7c97be16bf786a648a33b04c06b40705add0f77","row":42,"column":5},"conditions":{"age":34,"sex":"female","payment_years":3,"coverage_to_age":65},"measure":{"quantity":"annual_premium","denominator":"sum_assured","basis":1000,"unit":"CNY"},"status":"value","raw":"3315","value":"3315","segment":"rates"},
+      {"source":{"page":1,"table_id":"89361e9092521dba056151e2d7c97be16bf786a648a33b04c06b40705add0f77","row":43,"column":5},"conditions":{"age":35,"sex":"female","payment_years":3,"coverage_to_age":65},"measure":{"quantity":"annual_premium","denominator":"sum_assured","basis":1000,"unit":"CNY"},"status":"value","raw":"3416","value":"3416","segment":"rates"}
+    ]
+  },
+  "355-p4-cash-per-thousand": {
+    "source_sha256": "54c3f4c943de6b05dd4e646c1e47a4a86b9aa4740cccdd8fa9042d57344d18e8",
+    "base_layout_version": "07a0ef9d832b080af6bb107a5d714f8b77d288513d540d0de81dd9be2c12357e",
+    "revisions": {},
+    "observations": [
+      {"source":{"page":4,"table_id":"d27af5ec2df3a2592b6544f1a81df6ac35833369fc53280f5e23773e66deeb20","row":1,"column":35},"conditions":{"age":34,"sex":"female","payment_years":3,"coverage_to_age":65,"policy_year":0},"measure":{"quantity":"cash_value","denominator":"sum_assured","basis":1000,"unit":"CNY"},"status":"value","raw":"0","value":"0","segment":"cash"},
+      {"source":{"page":4,"table_id":"d27af5ec2df3a2592b6544f1a81df6ac35833369fc53280f5e23773e66deeb20","row":3,"column":35},"conditions":{"age":34,"sex":"female","payment_years":3,"coverage_to_age":65,"policy_year":2},"measure":{"quantity":"cash_value","denominator":"sum_assured","basis":1000,"unit":"CNY"},"status":"value","raw":"3491","value":"3491","segment":"cash"},
+      {"source":{"page":4,"table_id":"d27af5ec2df3a2592b6544f1a81df6ac35833369fc53280f5e23773e66deeb20","row":3,"column":36},"conditions":{"age":35,"sex":"female","payment_years":3,"coverage_to_age":65,"policy_year":2},"measure":{"quantity":"cash_value","denominator":"sum_assured","basis":1000,"unit":"CNY"},"status":"value","raw":"3638","value":"3638","segment":"cash"},
+      {"source":{"page":4,"table_id":"d27af5ec2df3a2592b6544f1a81df6ac35833369fc53280f5e23773e66deeb20","row":33,"column":35},"conditions":{"age":34,"sex":"female","payment_years":3,"coverage_to_age":65,"policy_year":32},"measure":{"quantity":"cash_value","denominator":"sum_assured","basis":1000,"unit":"CNY"},"status":"blank","raw":"","value":null,"segment":"cash"}
+    ]
+  },
+  "381-p1-reverse-rate": {
+    "source_sha256": "3c1fccf34040ee2ee81249129825c16a0f82d9b316b903f5bd3b47f286a50385",
+    "base_layout_version": "1715cf6f2752287320ad9bcc5ccabedcccdc3c7a307faa7e5f320fa719b9076a",
+    "revisions": {},
+    "observations": [
+      {"source":{"page":1,"table_id":"524e39e45527e14ed3fbb788facdc0adc9e005b5c83f3f5a8ef92499806c2f28","row":1,"column":1},"conditions":{"age":0,"sex":"male","payment_years":0,"coverage_to_age":24},"measure":{"quantity":"sum_assured","denominator":"annual_premium","basis":1000,"unit":"CNY"},"status":"value","raw":"1,891.0","value":"1891.0","segment":"reverse"},
+      {"source":{"page":1,"table_id":"524e39e45527e14ed3fbb788facdc0adc9e005b5c83f3f5a8ef92499806c2f28","row":14,"column":1},"conditions":{"age":13,"sex":"male","payment_years":0,"coverage_to_age":24},"measure":{"quantity":"sum_assured","denominator":"annual_premium","basis":1000,"unit":"CNY"},"status":"value","raw":"1,509.1","value":"1509.1","segment":"reverse"},
+      {"source":{"page":1,"table_id":"524e39e45527e14ed3fbb788facdc0adc9e005b5c83f3f5a8ef92499806c2f28","row":14,"column":3},"conditions":{"age":13,"sex":"male","payment_years":3,"coverage_to_age":24},"measure":{"quantity":"sum_assured","denominator":"annual_premium","basis":1000,"unit":"CNY"},"status":"not_applicable","raw":"-","value":null,"segment":"reverse"}
+    ]
+  },
+  "341-p1-p2-per-hundred": {
+    "source_sha256": "6f62d3539d7c86a6e80ab2286ff100d12357596d0bb08d9ea178a254bc2cdc67",
+    "base_layout_version": "6e3d02b608613f45c49e16c6a24fe40c4ef48a4738b6abde82931e500c04f77c",
+    "revisions": {},
+    "observations": [
+      {"source":{"page":1,"table_id":"b5b78a356de39b1e05a5f72d2428325783d3e0f57702e238f23e7f2e0418cc92","row":36,"column":4},"conditions":{"age":35,"sex":"female","payment_years":3,"coverage_to_age":105,"annuity_start_anniversary":5},"measure":{"quantity":"annual_premium","denominator":"sum_assured","basis":100,"unit":"CNY"},"status":"value","raw":"16502.9","value":"16502.9","segment":"5th"},
+      {"source":{"page":2,"table_id":"2a2c3f075ac723d7dfd9f31843c8fed96f0bd7e2877a8f3f4a3bd36e67abae79","row":36,"column":4},"conditions":{"age":35,"sex":"female","payment_years":3,"coverage_to_age":105,"annuity_start_anniversary":10},"measure":{"quantity":"annual_premium","denominator":"sum_assured","basis":100,"unit":"CNY"},"status":"value","raw":"14476.5","value":"14476.5","segment":"10th"}
+    ]
+  }
+}
