@@ -8,6 +8,8 @@ from pypdf import PdfWriter
 
 from baoxian_api.agent_runtime.artifacts import TaskArtifacts
 from baoxian_api.agent_runtime.numeric_tables import normalize_numeric_tables
+from baoxian_api.numeric_pdf.compact_native import serialize_grid
+from test_numeric_pdf_layout import table_pdf
 
 
 def table(table_id, page, rows):
@@ -51,6 +53,59 @@ class NumericTableTests(unittest.TestCase):
             "tables": tables, "contexts": list(contexts),
         }
         return TaskArtifacts(pdf, layout, folder / "task")
+
+    def test_serialized_continuation_placeholder_is_missing_until_repaired_from_pdf(self):
+        left_cell = {"row_index": 0, "column_index": 0, "raw_text": "25"}
+        native = {
+            "table_id": "continued", "page_number": 1,
+            "native_bounding_box": [30, 130, 230, 160], "row_count": 1, "column_count": 2,
+            "column_edges_native": [30, 130, 230], "row_edges_native": [130, 160],
+            "cells": [left_cell], "structure_status": "recovered_continuation",
+            "tokens": [{"row_index": 0, "text": "25", "native_bounding_box": [45, 140, 65, 152]}],
+        }
+        continued = serialize_grid({**native, "fill_empty_from_continuation_axis": True})
+        blank = serialize_grid({
+            **native, "table_id": "regular",
+            "native_bounding_box": [30, 40, 230, 70], "row_edges_native": [40, 70],
+            "cells": [left_cell, {"row_index": 0, "column_index": 1, "raw_text": ""}],
+        })
+        self.assertEqual(continued["grid"][0][1], blank["grid"][0][1])
+        self.assertEqual(continued["empty_cell_inference"], {
+            "method": "inherited_continuation_axis", "count": 1,
+        })
+        task = self.artifacts([continued, blank], pdf=table_pdf())
+        table_ids = ("continued", "regular")
+        segments = [segment(table_id, [{
+            "table_id": table_id, "mode": "cross", "columns": [1, 2],
+            "row_axes": {"age": {"column": 0, "integer": True}},
+        }]) for table_id in table_ids]
+        base = normalize_numeric_tables(task, version_id=task.base_version_id, segments=segments)
+        inferred, original = base["observations"]
+        self.assertEqual((inferred["status"], inferred["raw"], inferred["value"]),
+                         ("missing", None, None))
+        self.assertEqual(inferred["source"], {
+            "table_id": "continued", "page": 1, "row": 0, "column": 1,
+            "bbox": [130, 130, 230, 160],
+        })
+        self.assertEqual(inferred["empty_cell_inference"], {"method": "inherited_continuation_axis"})
+        self.assertEqual((original["status"], original["raw"], original["value"]), ("blank", "", None))
+        self.assertNotIn("empty_cell_inference", original)
+        self.assertEqual(task.read_region(1, original["source"]["bbox"])["text"], "")
+
+        source = inferred["source"]
+        evidence = {key: source[key] for key in ("page", "bbox", "table_id")}
+        raw = task.read_region(source["page"], source["bbox"])["text"]
+        self.assertEqual(raw, "12.50")
+        revised = task.write_revision(
+            [{"table_id": "continued", "cell": [0, 1], "value": [raw, 1, 1]}],
+            evidence=[evidence],
+        )
+        self.assertEqual(task.read_table("continued", version_id=revised)["empty_cell_inference"],
+                         continued["empty_cell_inference"])
+        repaired = normalize_numeric_tables(task, version_id=revised, segments=segments)["observations"][0]
+        self.assertEqual(repaired["source"], source)
+        self.assertEqual((repaired["status"], repaired["raw"], repaired["value"]), ("value", "12.50", "12.50"))
+        self.assertNotIn("empty_cell_inference", repaired)
 
     def test_batches_grid_intersections_with_exact_values_and_source(self):
         task = self.artifacts([table("left", 1, [

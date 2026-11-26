@@ -162,6 +162,13 @@ def _region_observations(tables, table, region, conditions, markers):
     grid, width = table["grid"], table["column_count"]
     if not grid:
         raise ValueError("table_has_no_grid")
+    inference = table.get("empty_cell_inference")
+    inherited_empty_slots = (
+        isinstance(inference, dict)
+        and inference.get("method") == "inherited_continuation_axis"
+        and _index(inference.get("count"))
+        and inference["count"] > 0
+    )
     r0, r1 = _range(region.get("rows"), len(grid), "row")
     c0, c1 = _range(region.get("columns"), width, "column")
     mode = region.get("mode")
@@ -221,7 +228,10 @@ def _region_observations(tables, table, region, conditions, markers):
             axes = {name: value for name, (value, _) in bindings.items() if value is not None}
             missing_axes = [name for name, (value, _) in bindings.items() if value is None]
             cell = grid[row][column]
-            status, raw, value = _value(cell, markers)
+            # Recovered continuations serialize unoccupied slots as empty
+            # singletons. The table marker can survive a value revision.
+            inferred_empty = inherited_empty_slots and cell == ["", 1, 1]
+            status, raw, value = _value(None if inferred_empty else cell, markers)
             rowspan, colspan = cell[1:] if isinstance(cell, list) else (1, 1)
             observation = {
                 "source": _source(table, row, column, rowspan=rowspan, colspan=colspan),
@@ -229,6 +239,8 @@ def _region_observations(tables, table, region, conditions, markers):
                 "conditions": {**conditions, **column_values[column], **axes},
                 "raw": raw, "value": value, "status": status,
             }
+            if inferred_empty:
+                observation["empty_cell_inference"] = {"method": inference["method"]}
             if missing_axes:
                 observation.update(status="unresolved", value=None, unknown_conditions=missing_axes)
             yield observation
@@ -320,6 +332,8 @@ def normalize_numeric_tables(artifacts, *, version_id, segments, unresolved=()):
     a null value with status "unresolved". Scopes can also cover work that
     has no associated observation. A numeric zero has status "value", with
     the exact decimal serialized as text. No unit rescaling is applied.
+    Empty placeholders inferred from a continuation axis are missing, with
+    their inference method and layout coordinates retained.
     """
     if not _name(version_id):
         raise ValueError("layout_version_required")
