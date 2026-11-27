@@ -1,0 +1,376 @@
+"""Task-scoped acquisition tools for the Hermes host."""
+
+import asyncio
+import json
+from concurrent.futures import CancelledError
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from threading import Event
+
+from ..aia_adapter import AiaAdapter, DOCUMENTS, STATUS_QUERIES
+from ..association import AssociationAdapter, SourceUnavailableError
+from ..company_disclosures import AiaCompanyDisclosures, PERIOD_ID
+from ..company_gateway import CompanyHttpGateway
+from ..company_worker import CompanyDocumentProcessor, CompanyTaskCancelled
+from ..documents import DocumentService, NUMERIC_LAYOUT_TYPES
+from ..ingestion import normalize_product_name
+from ..products import MySQLProductService
+from .hermes_host import run_hermes
+
+
+@dataclass(frozen=True)
+class ProductScope:
+    company: dict
+    product_ids: tuple[int, ...]
+    association_categories: tuple[str, ...] = ()
+    crawl_task_id: int | None = None
+
+
+@dataclass(frozen=True)
+class ProductServices:
+    products: MySQLProductService
+    association: AssociationAdapter
+    catalog: AiaAdapter
+    processor: CompanyDocumentProcessor
+    documents: DocumentService
+
+
+@dataclass(frozen=True)
+class DisclosureScope:
+    company_id: int  # The caller's confirmed local ID for AIA.
+    periods: tuple[str, ...]
+
+
+def _json_bytes(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, indent=2).encode('utf-8')
+
+
+def _write_manifest(directory, name, value):
+    temporary = directory / (name + '.tmp')
+    temporary.write_bytes(_json_bytes(value))
+    temporary.replace(directory / name)
+
+
+def _tool(handler, description, properties=None, *, required=()):
+    return {
+        'schema': {'name': handler.__name__, 'description': description, 'parameters': {
+            'type': 'object', 'properties': properties or {}, 'required': list(required),
+            'additionalProperties': False,
+        }},
+        'handler': handler,
+    }
+
+
+_STRING = {'type': 'string'}
+_CANDIDATE = {'candidate_id': _STRING}
+
+
+def _catalog_product(product):
+    # Apply the same corrections as the existing company Worker task scope.
+    confirmed_name, confirmed_status = product.get('confirmedName'), product.get('confirmedSalesStatus')
+    return {'id': product['id'], 'name': confirmed_name if confirmed_name is not None else product['name'],
+            'salesStatus': confirmed_status if confirmed_status is not None else product.get('salesStatus') or 'unknown'}
+
+
+class _ProductTask:
+    def __init__(self, scope, services, output):
+        self.scope, self.services, self.output = scope, services, output
+        self.products = None
+        self.candidates = {}
+        self.catalog_queries = []
+        self.acquisitions = {}
+        self.download_failures = []
+        self.handoffs = {}
+
+    async def _load_products(self):
+        if self.products is None:
+            items = []
+            for product_id in dict.fromkeys(self.scope.product_ids):
+                items.extend(await asyncio.to_thread(
+                    self.services.products.list, company_id=self.scope.company['id'], product_id=product_id,
+                ))
+            self.products = items
+        return self.products
+
+    async def lookup_product_index(self):
+        products = await self._load_products()
+        found = {product['id'] for product in products}
+        return {'status': 'searched', 'companyId': self.scope.company['id'], 'products': products,
+                'missingProductIds': [product_id for product_id in self.scope.product_ids if product_id not in found]}
+
+    async def read_association_index(self, category, cursor=None):
+        if category not in self.scope.association_categories:
+            raise ValueError('category_outside_task_scope')
+        if cursor is not None and (not isinstance(cursor, str) or not cursor.isascii()
+                                   or not cursor.isdecimal() or int(cursor) < 1):
+            raise ValueError('cursor_must_be_a_positive_page_string')
+        scope = {'companyId': self.scope.company['id'], 'category': category, 'cursor': cursor or '1'}
+        association = self.services.association
+        source_url = getattr(association.gateway, 'site_url', None)
+        try:
+            result = await association.read_page(category, cursor)
+        except SourceUnavailableError as error:
+            return {'status': 'failed', 'queryScope': scope, 'sourceUrl': source_url,
+                    'failure': {'code': error.code, 'message': str(error), 'cause': str(error.__cause__)}}
+        names = {normalize_product_name(product['name']) for product in await self._load_products()}
+        names.update(normalize_product_name(product['confirmedName']) for product in self.products
+                     if product.get('confirmedName'))
+        company_name = normalize_product_name(self.scope.company['name'])
+        records = result['products']
+        products = [record for record in records if normalize_product_name(record['companyName']) == company_name
+                    and normalize_product_name(record['productName']) in names]
+        return {**result, 'products': products, 'sourceUrl': records[0]['sourceUrl'] if records else source_url,
+                'status': 'page_read', 'queryScope': scope, 'pageRecordCount': len(records)}
+
+    async def query_product_catalog(self, sales_status, page_index=0, page_size=20, keyword=''):
+        products = [_catalog_product(product) for product in await self._load_products()]
+        result = await self.services.catalog.query_catalog(
+            self.scope.company, products, sales_status=sales_status,
+            page_index=page_index, page_size=page_size, keyword=keyword,
+        )
+        candidates = []
+        for candidate in result['candidates']:
+            candidate_id = sha256(_json_bytes(candidate)).hexdigest()
+            self.candidates[candidate_id] = candidate
+            candidates.append(self._candidate_receipt(candidate_id))
+        result = {**result, 'candidates': candidates}
+        self.catalog_queries.append(result)
+        return result
+
+    def _candidate_receipt(self, candidate_id):
+        return {'candidateId': candidate_id, **{key: value for key, value in self.candidates[candidate_id].items()
+                                               if key != 'snapshotHtml'}}
+
+    async def acquire_product_document(self, candidate_id):
+        if not isinstance(candidate_id, str) or candidate_id not in self.candidates:
+            raise ValueError('candidate_must_come_from_task_catalog')
+        result = await self.services.processor.acquire_candidate(
+            self.scope.company['id'], self.candidates[candidate_id], task_id=self.scope.crawl_task_id,
+        )
+        result = {**result, 'candidate': self._candidate_receipt(candidate_id)}
+        if result['status'] == 'failed':
+            self.download_failures.append(result)
+        else:
+            self.acquisitions[candidate_id] = result
+        return result
+
+    async def prepare_numeric_handoff(self, candidate_id):
+        if not isinstance(candidate_id, str) or candidate_id not in self.acquisitions:
+            raise ValueError('candidate_must_be_acquired_in_this_task')
+        result = self.acquisitions[candidate_id]
+        candidate = result['candidate']
+        kind = NUMERIC_LAYOUT_TYPES.get(candidate['type'])
+        if result['status'] != 'stored' or result['attributionStatus'] != 'linked' or kind is None:
+            raise ValueError('handoff_requires_a_linked_numeric_document')
+        document_id, digest = result['documentId'], result['sha256']
+        pdf = (await self.services.documents.get_file(document_id))['body']
+        layout = await self.services.documents.get_numeric_layout(document_id)
+        if (sha256(pdf).hexdigest() != digest or layout.get('source_sha256') != digest
+                or layout.get('schema') != 'mapping-input-v1' or layout.get('document_type') != kind
+                or not layout.get('document_version_id')):
+            raise ValueError('handoff_pdf_or_layout_identity_mismatch')
+
+        # Separate document IDs and hashes so a later candidate version has its own files.
+        directory = self.output / 'n' / f'{document_id}-{digest[:16]}'
+        directory.mkdir(parents=True, exist_ok=True)
+        pdf_path, layout_path = directory / 'source.pdf', directory / 'layout.json'
+        layout_bytes = _json_bytes(layout)
+        pdf_path.write_bytes(pdf)
+        layout_path.write_bytes(layout_bytes)
+        handoff = {
+            'status': 'ready', 'documentId': document_id, 'sourceId': result['sourceId'],
+            'productIds': result['linkedProductIds'], 'sha256': digest, 'versionStatus': result['versionStatus'],
+            'documentVersionId': layout['document_version_id'], 'layoutSha256': sha256(layout_bytes).hexdigest(),
+            'pdfPath': pdf_path.relative_to(self.output).as_posix(),
+            'layoutPath': layout_path.relative_to(self.output).as_posix(), 'candidate': candidate,
+        }
+        self.handoffs[candidate_id] = handoff
+        return handoff
+
+    def tools(self):
+        return [
+            _tool(self.lookup_product_index, 'Read the local products approved for this task, including sales state and source.'),
+            _tool(self.read_association_index, 'Read one association index page and return task matches and the next cursor.',
+                  {'category': _STRING, 'cursor': _STRING}, required=('category',)),
+            _tool(self.query_product_catalog, 'Read one official AIA catalog page. Use the same keyword and page size when following nextPageIndex.', {
+                'sales_status': {'type': 'string', 'enum': list(STATUS_QUERIES)},
+                'page_index': {'type': 'integer', 'minimum': 0},
+                'page_size': {'type': 'integer', 'minimum': 1, 'maximum': 100}, 'keyword': _STRING,
+            }, required=('sales_status',)),
+            _tool(self.acquire_product_document, 'Acquire a candidateId from a catalog response and retain its original and source. Ambiguous candidates enter review.',
+                  _CANDIDATE, required=('candidate_id',)),
+            _tool(self.prepare_numeric_handoff, 'Read back a linked cash-value or premium-rate PDF and export its same-source mapping-input-v1 layout.',
+                  _CANDIDATE, required=('candidate_id',)),
+        ]
+
+    def _catalog_gaps(self):
+        # A last page alone cannot establish a negative result for a paged query.
+        groups = {}
+        for query in self.catalog_queries:
+            scope = query['queryScope']
+            key = (scope['salesStatus'], scope['keyword'], scope['pageSize'], tuple(scope['productIds']))
+            groups.setdefault(key, {})[scope['pageIndex']] = query
+        product_names = {product['id']: _catalog_product(product)['name'] for product in self.products or ()}
+        searched, failed, complete, matched = set(), set(), set(), set()
+        for (_, keyword, _, ids), pages in groups.items():
+            first = pages.get(0, {})
+            total = first.get('totalPages')
+            if any(page['failure'] for page in pages.values()):
+                failed.update(ids)
+            good_pages = {index: page for index, page in pages.items() if page['status'] in ('complete', 'partial')}
+            if good_pages:
+                searched.update(ids)
+            for page in pages.values():
+                matched.update(page['matchedProductIds'])
+            if total is not None and len(good_pages) >= max(1, total) and all(
+                index in good_pages and good_pages[index]['totalPages'] == total for index in range(max(1, total))
+            ):
+                complete.update(product_id for product_id in ids if keyword in product_names[product_id])
+        return [{'productId': product_id, 'status': (
+            'not_found' if product_id in complete else 'query_failed' if product_id in failed
+            else 'partial' if product_id in searched else 'unsearched'
+        )} for product_id in self.scope.product_ids if product_id not in matched]
+
+    def delivery(self):
+        materials = list(self.acquisitions.values())
+        linked = {(product_id, item['candidate']['type']) for item in materials
+                  if item.get('attributionStatus') == 'linked' for product_id in item['linkedProductIds']}
+        return {
+            'catalogQueries': self.catalog_queries, 'catalogGaps': self._catalog_gaps(),
+            'acquisitions': materials,
+            'pendingAttribution': [item for item in materials if item.get('attributionStatus') == 'pending'],
+            'downloadFailures': self.download_failures,
+            'materialGaps': [{'productId': product_id, 'types': [kind for _, kind in DOCUMENTS
+                              if (product_id, kind) not in linked]}
+                             for product_id in self.scope.product_ids if any(
+                                 (product_id, kind) not in linked for _, kind in DOCUMENTS)],
+            'numericHandoffs': list(self.handoffs.values()),
+        }
+
+
+class _DisclosureTask:
+    def __init__(self, scope, gateway, output):
+        self.scope = scope
+        self.disclosures = AiaCompanyDisclosures(scope.company_id, gateway=gateway, output_dir=output / 'd')
+        self.queries = []
+        self.acquisitions = {}
+
+    async def query_company_disclosures(self, kind, periods=None):
+        if periods is None:
+            periods = self.scope.periods if kind == 'solvency' else ()
+        if not isinstance(periods, (list, tuple)) or any(period not in self.scope.periods for period in periods):
+            raise ValueError('period_outside_task_scope')
+        receipt = await self.disclosures.discover(kind=kind, periods=periods)
+        result = {**receipt, 'taskResultPath': 'd/' + receipt['resultPath']}
+        self.queries.append(result)
+        return result
+
+    async def acquire_company_disclosure(self, candidate_id):
+        receipt = await self.disclosures.acquire(candidate_id)
+        result = {**receipt, 'taskResultPath': 'd/' + receipt['resultPath']}
+        self.acquisitions[candidate_id] = result
+        return result
+
+    def tools(self):
+        return [
+            _tool(self.query_company_disclosures, 'Query the AIA company profile or solvency reports. Solvency defaults to the task periods.',
+                  {'kind': {'type': 'string', 'enum': ['profile', 'solvency']},
+                   'periods': {'type': 'array', 'items': _STRING}}, required=('kind',)),
+            _tool(self.acquire_company_disclosure, 'Acquire official evidence for a candidateId returned by disclosure discovery.',
+                  _CANDIDATE, required=('candidate_id',)),
+        ]
+
+    def delivery(self):
+        acquired = list(self.acquisitions.values())
+        coverage = [{'kind': 'profile', 'status': self._coverage('profile', None)}]
+        coverage.extend({'kind': 'solvency', 'period': period, 'status': self._coverage('solvency', period)}
+                        for period in dict.fromkeys(self.scope.periods))
+        return {'queries': self.queries, 'acquisitions': acquired, 'coverage': coverage}
+
+    def _coverage(self, kind, period):
+        queries = [query for query in self.queries if query['kind'] == kind
+                   and (period is None or period in query['periods'])]
+        candidate_ids = {candidate['candidateId'] for query in queries for candidate in query['candidates']
+                         if candidate.get('reportPeriod') == period}
+        if candidate_ids:
+            receipts = [self.acquisitions[key] for key in candidate_ids if key in self.acquisitions]
+            if not receipts:
+                return 'discovered'
+            if len(receipts) == len(candidate_ids) and all(receipt['status'] == 'acquired' for receipt in receipts):
+                return 'acquired'
+            if all(receipt['status'] == 'acquisition_failed' for receipt in receipts):
+                return 'acquisition_failed'
+            return 'partial'
+        if any(query['status'] == 'searched' for query in queries):
+            return 'not_found'
+        if any(query['status'] == 'partial' for query in queries):
+            return 'partial'
+        return 'query_failed' if queries else 'unsearched'
+
+
+async def run_upstream(goal, *, scope, task_id, provider_config, output_dir,
+                       product_services=None, disclosure_gateway: CompanyHttpGateway | None = None):
+    """Run Hermes in the caller's isolated Hermes environment and save its delivery manifest.
+
+    Inject live resources on the calling loop. The caller owns those resources,
+    including their closing. Use a fresh per-task output directory. Product
+    acquisition uses the optional existing crawl task context without driving its
+    Worker lifecycle. Business deliveries and Hermes exit status are recorded separately.
+    """
+    output = Path(output_dir)
+    if isinstance(scope, ProductScope) and product_services is not None:
+        if (not scope.product_ids or any(type(product_id) is not int or product_id < 1 for product_id in scope.product_ids)
+                or type(scope.company.get('id')) is not int or scope.company['id'] < 1 or not scope.company.get('name')):
+            raise ValueError('company_and_positive_product_ids_required')
+        task = _ProductTask(scope, product_services, output)
+        context = {'company': {key: scope.company.get(key) for key in ('id', 'name', 'officialSiteUrl')},
+                   'productIds': scope.product_ids, 'associationCategories': scope.association_categories,
+                   'crawlTaskId': scope.crawl_task_id}
+    elif isinstance(scope, DisclosureScope) and disclosure_gateway is not None:
+        if len(scope.periods) > 8 or any(not isinstance(period, str) or not PERIOD_ID.fullmatch(period) for period in scope.periods):
+            raise ValueError('invalid_disclosure_periods')
+        task = _DisclosureTask(scope, disclosure_gateway, output)
+        context = {'companyId': scope.company_id, 'periods': scope.periods}
+    else:
+        raise ValueError('scope_and_matching_services_required')
+    output.mkdir(parents=True, exist_ok=False)
+    task_message = f'{goal}\n\nTask scope: {json.dumps(context, ensure_ascii=False)}'
+    system_message = ('Use the business tools and their receipts to select the next action. '
+                      'Deliver obtained materials with source and version references. Report partial scope, '
+                      'missing materials, failures and unresolved attribution with their evidence.')
+
+    loop, lock, stopped = asyncio.get_running_loop(), asyncio.Lock(), Event()
+
+    async def execute(handler, arguments):
+        async with lock:
+            if stopped.is_set():
+                return {'status': 'cancelled', 'reason': 'upstream_task_cancelled'}
+            try:
+                return await handler(**arguments)
+            except CompanyTaskCancelled:
+                return {'status': 'cancelled', 'reason': 'crawl_task_cancelled'}
+            except Exception as error:
+                return {'status': 'failed', 'reason': type(error).__name__, 'message': str(error)}
+
+    def bridge(handler):
+        def call(arguments):
+            try:
+                return asyncio.run_coroutine_threadsafe(execute(handler, arguments), loop).result()
+            except CancelledError:
+                return {'status': 'cancelled', 'reason': 'upstream_task_cancelled'}
+        return call
+
+    tools = [{**tool, 'handler': bridge(tool['handler'])} for tool in task.tools()]
+    turn = asyncio.create_task(asyncio.to_thread(run_hermes, task_message, system_message, provider_config, task_id, tools))
+    try:
+        hermes = await asyncio.shield(turn)
+    except asyncio.CancelledError:
+        stopped.set()
+        await turn  # Keep supplied services open until the host releases the task handlers.
+        raise
+    result = {'taskId': task_id, 'scope': json.loads(_json_bytes(context)), 'hermes': hermes,
+              'tools': [tool['schema']['name'] for tool in tools], 'delivery': task.delivery(),
+              'manifestPath': 'manifest.json'}
+    await asyncio.to_thread(_write_manifest, output, result['manifestPath'], result)
+    return result
