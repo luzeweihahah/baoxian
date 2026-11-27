@@ -37,14 +37,14 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
         ]
         gateway = CatalogGateway(catalog_page([matched_row, unmatched_row], total=2))
         receipt = await AiaAdapter(gateway).query_catalog(
-            {'id': 11}, products, sales_status='停售', page_size=10, keyword='友邦',
+            {'id': 11}, products, sales_status='停售', page_size=10, keyword='友邦示例（',
         )
 
-        self.assertEqual(gateway.requests, [{'like': '友邦', 'status': '停售及其他', 'page': {'pageSize': 10, 'index': 0}}])
+        self.assertEqual(gateway.requests, [{'like': '友邦示例（', 'status': '停售及其他', 'page': {'pageSize': 10, 'index': 0}}])
         self.assertEqual(receipt['status'], 'partial')
         self.assertEqual(receipt['queryScope'], {
             'companyId': 11, 'salesStatus': '停售', 'requestStatus': '停售及其他',
-            'pageIndex': 0, 'pageSize': 10, 'keyword': '友邦', 'productIds': [2, 3, 4],
+            'pageIndex': 0, 'pageSize': 10, 'keyword': '友邦示例（', 'productIds': [2],
         })
         self.assertTrue(receipt['entryUrl'].endswith('/tingshoujiqita'))
         self.assertEqual(receipt['nextPageIndex'], 1)
@@ -52,13 +52,13 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt['rows'], [matched_row, unmatched_row])
         self.assertEqual(receipt['unmatchedRows'], [unmatched_row])
         self.assertEqual(receipt['matchedProductIds'], [2, 3])
-        self.assertEqual(receipt['unsearchedProductIds'], [1])
+        self.assertEqual(receipt['unsearchedProductIds'], [1, 4])
         self.assertEqual(receipt['notFoundProductIds'], [])
         matching, unmatched = receipt['candidates']
         self.assertEqual((matching['productIds'], matching['matchStatus']), ([2, 3], 'ambiguous'))
         self.assertEqual((unmatched['productIds'], unmatched['matchStatus']), ([], 'unmatched'))
         self.assertEqual(matching['sourceRef'], {
-            'entryUrl': receipt['entryUrl'], 'requestStatus': '停售及其他', 'keyword': '友邦',
+            'entryUrl': receipt['entryUrl'], 'requestStatus': '停售及其他', 'keyword': '友邦示例（',
             'pageSize': 10, 'pageIndex': 0, 'rowIndex': 0, 'field': 'productItem',
         })
         self.assertEqual(unmatched['sourceRef']['rowIndex'], 1)
@@ -66,6 +66,42 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(matching['versionStatus'], 'current')
         self.assertEqual(matching['versionEvidence']['sourcePageUrl'], receipt['entryUrl'])
         self.assertIn('最新版本', matching['versionEvidence']['sourceText'])
+
+    async def test_keyword_limits_failure_and_complete_coverage(self):
+        products = [
+            {'id': 1, 'name': 'alpha', 'salesStatus': 'off_sale'},
+            {'id': 2, 'name': 'beta', 'salesStatus': 'off_sale'},
+            {'id': 3, 'name': 'alpha', 'salesStatus': 'on_sale'},
+        ]
+        other_row = {'productName': '官网其他产品', 'productItem': 'terms/other'}
+        gateway = CatalogGateway(TimeoutError('目录请求超时'), catalog_page(total=0),
+                                 catalog_page([other_row]), catalog_page(total=0))
+        adapter = AiaAdapter(gateway)
+
+        failed = await adapter.query_catalog({}, products, sales_status='停售', keyword='alpha')
+        self.assertEqual(failed['status'], 'failed')
+        self.assertEqual(failed['queryScope']['productIds'], [1])
+        self.assertEqual(failed['failure']['queryScope'], failed['queryScope'])
+        self.assertEqual(failed['failure']['productIds'], [1])
+        self.assertEqual(failed['unsearchedProductIds'], [2, 3])
+        self.assertEqual(failed['notFoundProductIds'], [])
+
+        complete = await adapter.query_catalog({}, products, sales_status='停售', keyword='alpha')
+        self.assertEqual(complete['status'], 'complete')
+        self.assertEqual(complete['queryScope']['productIds'], [1])
+        self.assertEqual(complete['notFoundProductIds'], [1])
+        self.assertEqual(complete['unsearchedProductIds'], [2, 3])
+
+        exploratory = await adapter.query_catalog({}, products, sales_status='停售', keyword='其他')
+        self.assertEqual(exploratory['queryScope']['productIds'], [])
+        self.assertEqual(exploratory['rows'], [other_row])
+        self.assertEqual(exploratory['unmatchedRows'], [other_row])
+        self.assertEqual(exploratory['candidates'][0]['matchStatus'], 'unmatched')
+        self.assertEqual(exploratory['notFoundProductIds'], [])
+
+        whole = await adapter.query_catalog({}, products, sales_status='停售')
+        self.assertEqual(whole['queryScope']['productIds'], [1, 2])
+        self.assertEqual(whole['notFoundProductIds'], [1, 2])
 
     async def test_failure_unsearched_and_completed_no_match_have_distinct_receipts(self):
         gateway = CatalogGateway(
@@ -229,6 +265,38 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['searchedProductIds'], [10])
         self.assertEqual(result['notFoundProductIds'], [10])
         self.assertEqual(result['pageFailures'][0]['productIds'], [20])
+
+    async def test_directory_page_totals_must_agree_with_the_first_page(self):
+        products = [
+            {'id': 10, 'name': '在售产品', 'salesStatus': 'on_sale'},
+            {'id': 11, 'name': '在售未命中', 'salesStatus': 'on_sale'},
+            {'id': 20, 'name': '停售产品甲', 'salesStatus': 'stopped'},
+            {'id': 21, 'name': '停售产品乙', 'salesStatus': 'off_sale'},
+            {'id': 22, 'name': '停售未命中', 'salesStatus': 'disabled'},
+        ]
+        for first_total, next_total in ((3, 2), (3, 1), (2, 3), (2, 2)):
+            with self.subTest(first_total=first_total, next_total=next_total):
+                gateway = CatalogGateway(
+                    catalog_page([{'productName': '在售产品', 'productItem': 'terms/on-sale'}]),
+                    catalog_page([{'productName': '停售产品甲', 'productItem': 'terms/a'}], total=first_total),
+                    catalog_page([{'productName': '停售产品乙', 'productItem': 'terms/b'}], total=next_total, index=1),
+                )
+                result = await AiaAdapter(gateway).discover_documents({'id': 1}, products)
+
+                self.assertEqual([item['productIds'] for item in result['candidates']], [[10], [20], [21]])
+                self.assertEqual([(req['status'], req['page']['index']) for req in gateway.requests],
+                                 [('在售', 0), ('停售及其他', 0), ('停售及其他', 1)])
+                if first_total == next_total:
+                    self.assertEqual(result['notFoundProductIds'], [11, 22])
+                    self.assertEqual(result['pageFailures'], [])
+                else:
+                    self.assertEqual(result['notFoundProductIds'], [11])
+                    failure, = result['pageFailures']
+                    self.assertEqual(failure['code'], 'pagination_mismatch')
+                    self.assertEqual(failure['productIds'], [20, 21, 22])
+                    self.assertEqual(failure['queryScope']['pageIndex'], 1)
+                    self.assertEqual(failure['expectedTotalPages'], first_total)
+                    self.assertEqual(failure['actualTotalPages'], next_total)
 
     async def test_all_failed_status_queries_keep_unknown_products_unsearched(self):
         class Gateway:

@@ -30,10 +30,19 @@ def _read_page(body, page_index, page_size):
     size = published.get('pageSize', page_size)
     if not re.fullmatch(r'[0-9]+', str(total)) or str(index) != str(page_index) or str(size) != str(page_size):
         raise ValueError('友邦资料目录返回的分页参数无效')
-    total_pages = int(total)
-    if page_index >= max(1, total_pages) or len(rows) > page_size or (total_pages == 0 and rows):
-        raise ValueError('友邦资料目录返回的页码或总页数与记录不符')
-    return total_pages, rows
+    if len(rows) > page_size:
+        raise ValueError('友邦资料目录返回的记录数超过请求页大小')
+    return int(total), rows
+
+
+def _page_failure(receipt, code, message, **details):
+    scope = receipt['queryScope']
+    return {
+        'url': receipt['sourcePageUrl'] or ENDPOINT, 'code': code,
+        'productIds': scope['productIds'], 'queryScope': scope,
+        'message': f"友邦{scope['salesStatus']}目录第 {scope['pageIndex'] + 1} 页读取失败：{message}",
+        **details,
+    }
 
 
 def _attachments(row, product_ids, source_ref, source_status, page_url, snapshot, version_evidence):
@@ -73,9 +82,11 @@ class AiaAdapter:
     async def query_catalog(self, company, products, *, sales_status, page_index=0, page_size=100, keyword=''):
         """Read one zero-based page. Reuse the same scope when following nextPageIndex.
 
-        Only a successful first page with no next page covers the whole query by itself.
-        A keyword can rule out only products whose names contain it literally.
-        Keep unmatched attachments available for review with empty productIds.
+        Aggregate coverage using queryScope.productIds, also echoed by any failure.
+        It includes status products whose names contain the literal keyword, or the
+        full status group for an empty keyword. Only a successful first page with
+        no next page covers that full query on its own. Returned rows can match
+        any product in the status group by normalized name.
         """
         if not isinstance(sales_status, str) or sales_status not in STATUS_QUERIES:
             raise ValueError('友邦目录销售状态须为在售或停售')
@@ -84,30 +95,28 @@ class AiaAdapter:
         if not isinstance(keyword, str):
             raise ValueError('友邦目录关键词须为字符串')
         request_status, entry_path, product_statuses, row_statuses = STATUS_QUERIES[sales_status]
-        scoped_products = [product for product in products if product.get('salesStatus') in product_statuses]
-        product_ids = [product['id'] for product in scoped_products]
+        status_products = [product for product in products if product.get('salesStatus') in product_statuses]
+        covered_ids = [product['id'] for product in status_products if keyword in product['name']]
+        covered_id_set = set(covered_ids)
         entry_url = DISCLOSURE + entry_path
         receipt = {
             'status': 'unsearched',
             'queryScope': {
                 'companyId': company.get('id'), 'salesStatus': sales_status, 'requestStatus': request_status,
-                'pageIndex': page_index, 'pageSize': page_size, 'keyword': keyword, 'productIds': product_ids,
+                'pageIndex': page_index, 'pageSize': page_size, 'keyword': keyword, 'productIds': covered_ids,
             },
             'entryUrl': entry_url, 'requestedUrl': ENDPOINT, 'sourcePageUrl': None, 'contentType': None,
             'totalPages': None, 'nextPageIndex': None, 'rows': [], 'unmatchedRows': [], 'candidates': [],
             'matchedProductIds': [], 'notFoundProductIds': [],
-            'unsearchedProductIds': [product['id'] for product in products if product['id'] not in product_ids],
+            'unsearchedProductIds': [product['id'] for product in products if product['id'] not in covered_id_set],
             'failure': None,
         }
-        if not scoped_products:
+        if not status_products:
             return receipt
 
         def failed(code, message, **details):
             receipt['status'] = 'failed'
-            receipt['failure'] = {
-                'url': receipt['sourcePageUrl'] or ENDPOINT, 'code': code, 'productIds': product_ids,
-                'message': f'友邦{sales_status}目录第 {page_index + 1} 页读取失败：{message}', **details,
-            }
+            receipt['failure'] = _page_failure(receipt, code, message, **details)
             return receipt
 
         body = json.dumps({'like': keyword, 'status': request_status, 'page': {'pageSize': page_size, 'index': page_index}}, ensure_ascii=False, separators=(',', ':'))
@@ -141,7 +150,7 @@ class AiaAdapter:
 
         matched_ids, invalid_row_indexes = set(), []
         products_by_name = {}
-        for product in scoped_products:
+        for product in status_products:
             products_by_name.setdefault(normalize_text(product['name']), []).append(product['id'])
         snapshot = '<pre>' + html.escape(page['html'], quote=False) + '</pre>'
         reference = {'entryUrl': entry_url, 'requestStatus': request_status, 'keyword': keyword,
@@ -166,13 +175,16 @@ class AiaAdapter:
                 receipt['sourcePageUrl'], snapshot, version_evidence if in_status else None,
             ))
 
-        receipt['matchedProductIds'] = [product_id for product_id in product_ids if product_id in matched_ids]
+        receipt['matchedProductIds'] = [product['id'] for product in status_products if product['id'] in matched_ids]
+        receipt['unsearchedProductIds'] = [product_id for product_id in receipt['unsearchedProductIds']
+                                           if product_id not in matched_ids]
+        if page_index >= max(1, total_pages) or (total_pages == 0 and rows):
+            return failed('invalid_response', '友邦资料目录返回的页码或总页数与记录不符')
         if invalid_row_indexes:
             return failed('invalid_response', '官网行缺少可识别的产品名称', rowIndexes=invalid_row_indexes)
         receipt['status'] = 'complete' if page_index == 0 and receipt['nextPageIndex'] is None else 'partial'
         if receipt['status'] == 'complete':
-            receipt['notFoundProductIds'] = [product['id'] for product in scoped_products
-                                             if product['id'] not in matched_ids and keyword in product['name']]
+            receipt['notFoundProductIds'] = [product_id for product_id in covered_ids if product_id not in matched_ids]
         return receipt
 
     async def discover_documents(self, company, products):
@@ -180,18 +192,28 @@ class AiaAdapter:
         searched_ids, completed_ids, found_ids = set(), set(), set()
         for sales_status in STATUS_QUERIES:
             page_index = 0
+            expected_total_pages = None
             while page_index is not None:
                 receipt = await self.query_catalog(company, products, sales_status=sales_status, page_index=page_index)
                 if receipt['status'] == 'unsearched':
                     break
                 product_ids = receipt['queryScope']['productIds']
-                if receipt['totalPages'] is not None:
+                total_pages = receipt['totalPages']
+                if total_pages is not None:
                     searched_pages.append(receipt['sourcePageUrl'])
                     searched_ids.update(product_ids)
                     if sales_status not in searched_statuses:
                         searched_statuses.append(sales_status)
                 candidates.extend(candidate for candidate in receipt['candidates'] if candidate['productIds'])
                 found_ids.update(receipt['matchedProductIds'])
+                if page_index == 0:
+                    expected_total_pages = total_pages
+                elif total_pages is not None and total_pages != expected_total_pages:
+                    page_failures.append(_page_failure(
+                        receipt, 'pagination_mismatch', f'首页报告 {expected_total_pages} 页，当页报告 {total_pages} 页',
+                        expectedTotalPages=expected_total_pages, actualTotalPages=total_pages,
+                    ))
+                    break
                 if receipt['failure']:
                     page_failures.append(receipt['failure'])
                     break
