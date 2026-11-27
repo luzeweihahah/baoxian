@@ -12,13 +12,185 @@ from uuid import uuid4
 from unittest.mock import AsyncMock, Mock, patch
 
 
+def _aia_company(company_id):
+    return {'id': company_id, 'name': '友邦人寿保险有限公司', 'officialSiteUrl': 'https://www.aia.com.cn'}
+
+
+def _catalog_page(rows, total=1):
+    return {'html': json.dumps({'success': True, 'product_publish': {'records': rows, 'totalPage': total}})}
+
+
+def _tools(tools):
+    return {tool['schema']['name']: tool['handler'] for tool in tools}
+
+
 class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def _product_turn(self, scope, products, gateway, processor, model, association=None):
+        from baoxian_api.agent_runtime.upstream import ProductServices, run_upstream
+        from baoxian_api.aia_adapter import AiaAdapter
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+        ):
+            return await run_upstream(
+                '获取友邦产品资料', scope=scope, task_id='product-probe', provider_config={},
+                output_dir=Path(directory) / 'task', company_service=Mock(list=Mock(return_value=[scope.company])),
+                product_services=ProductServices(products, association or Mock(), AiaAdapter(gateway), processor, Mock()),
+            )
+
+    async def test_cross_scope_identity_conflict_enters_pending_without_outside_status(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope
+        from baoxian_api.company_worker import CompanyDocumentProcessor
+
+        company = _aia_company(42)
+        selected = {'id': 7, 'companyId': 42, 'name': '同名产品', 'salesStatus': 'on_sale'}
+        products = Mock(list=Mock(side_effect=lambda company_id, product_id=None: [selected] if product_id else [
+            selected, {**selected, 'id': 8, 'name': '原名', 'salesStatus': 'off_sale',
+                       'confirmedName': '同名产品', 'confirmedSalesStatus': 'on_sale'},
+            {**selected, 'id': 9, 'salesStatus': 'off_sale'},
+            {**selected, 'id': 10, 'name': '其他产品'},
+        ]))
+        gateway = Mock(fetch_page=AsyncMock(return_value=_catalog_page([
+            {'productName': '同名产品', 'productItem': '/terms.pdf'},
+            {'productName': '其他产品', 'productItem': '/outside.pdf'},
+        ])))
+        ingestion = Mock(ingest_candidate=AsyncMock(return_value={
+            'status': 'stored', 'documentId': 51, 'sourceId': 61,
+        }), mark_attribution_pending=AsyncMock())
+        review = Mock(record_document_attribution=Mock(return_value={'id': 71, 'payload': {'sourceId': 61}}))
+        processor = CompanyDocumentProcessor('mysql://localhost/test', None, ingestion, review)
+        processor.tasks = Mock(get=Mock(return_value={
+            'status': 'running', 'type': 'company_documents',
+            'scope': {'company': company, 'products': [selected]}, 'config': {},
+        }))
+
+        def model(goal, system, config, task_id, tools):
+            handlers = _tools(tools)
+            result = handlers['query_product_catalog']({'sales_status': '在售'})
+            candidate, outside = result['candidates']
+            self.assertEqual(candidate['matchStatus'], 'ambiguous')
+            self.assertEqual(candidate['productIds'], [7])
+            self.assertEqual(candidate['identityCandidateProductIds'], [7, 8])
+            self.assertEqual(outside['matchStatus'], 'unmatched')
+            self.assertEqual(result['matchedProductIds'], [7])
+            handlers['acquire_product_document']({'candidate_id': candidate['candidateId']})
+            return {'status': 'completed'}
+
+        result = await self._product_turn(ProductScope(company, (7,), crawl_task_id=81),
+                                          products, gateway, processor, model)
+        pending, = result['delivery']['pendingAttribution']
+        self.assertEqual((pending['reviewItemId'], pending['reviewSourceId']), (71, 61))
+        evidence = review.record_document_attribution.call_args.args[1]
+        self.assertEqual(evidence['identityCandidateProductIds'], [7, 8])
+        self.assertIsNone(ingestion.ingest_candidate.call_args.kwargs['product_id'])
+        ingestion.mark_attribution_pending.assert_awaited_once_with(7, 'clause', 81)
+
+    async def test_bound_task_blocks_network_queries_and_download_when_invalid(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope
+        from baoxian_api.company_worker import CompanyDocumentProcessor
+
+        company = _aia_company(42)
+        product = {'id': 7, 'companyId': 42, 'name': '同名产品', 'salesStatus': 'on_sale'}
+        products = Mock(list=Mock(return_value=[product]))
+        gateway = Mock(fetch_page=AsyncMock(return_value=_catalog_page([
+            {'productName': product['name'], 'productItem': '/terms.pdf'},
+        ])))
+        association = Mock(read_page=AsyncMock())
+        ingestion = Mock(ingest_candidate=AsyncMock())
+        processor = CompanyDocumentProcessor('mysql://localhost/test', None, ingestion, Mock())
+        valid = {'status': 'running', 'type': 'company_documents', 'scope': {'company': company, 'products': [product]}}
+        processor.tasks = Mock(get=Mock(return_value=valid))
+
+        def model(goal, system, config, task_id, tools):
+            handlers = _tools(tools)
+            query = handlers['query_product_catalog']
+            association_page = handlers['read_association_index']
+            receipt = query({'sales_status': '在售'})
+            candidate_id = receipt['candidates'][0]['candidateId']
+            for invalid, reason in [
+                ({**valid, 'status': 'cancelled'}, 'crawl_task_cancelled'),
+                ({**valid, 'type': 'association_index'}, 'acquisition_requires_company_documents_task'),
+                ({**valid, 'scope': {**valid['scope'], 'company': {'id': 6}}}, 'acquisition_company_outside_task_scope'),
+                ({**valid, 'scope': {**valid['scope'], 'products': [{'id': 18}]}}, 'acquisition_products_outside_task_scope'),
+            ]:
+                processor.tasks.get.return_value = invalid
+                for call, arguments in [
+                    (query, {'sales_status': '在售'}), (association_page, {'category': 'life'}),
+                    (handlers['acquire_product_document'], {'candidate_id': candidate_id}),
+                ]:
+                    rejected = call(arguments)
+                    self.assertEqual(rejected.get('message', rejected.get('reason')), reason)
+                    self.assertEqual(rejected['status'], 'cancelled' if reason == 'crawl_task_cancelled' else 'failed')
+            return {'status': 'completed'}
+
+        await self._product_turn(ProductScope(company, (7,), ('life',), 81),
+                                 products, gateway, processor, model, association=association)
+        gateway.fetch_page.assert_awaited_once()
+        association.read_page.assert_not_awaited()
+        ingestion.ingest_candidate.assert_not_awaited()
+
+    async def test_keyword_coverage_uses_actual_query_scope_for_failure_and_partial_page(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope
+
+        company = _aia_company(42)
+        records = [
+            {'id': product_id, 'companyId': 42, 'name': name, 'salesStatus': 'off_sale'}
+            for product_id, name in enumerate(('alpha', 'beta', 'gamma', 'delta'), start=7)
+        ]
+        products = Mock(list=Mock(side_effect=lambda company_id, product_id=None: [
+            item for item in records if product_id in (None, item['id'])
+        ]))
+        gateway = Mock(fetch_page=AsyncMock(side_effect=[
+            TimeoutError('受控请求超时'),
+            _catalog_page([{'productName': 'beta'}, {'productName': '官网独有'}], total=2),
+        ]))
+
+        def model(goal, system, config, task_id, tools):
+            query = _tools(tools)['query_product_catalog']
+            failed = query({'sales_status': '停售', 'keyword': 'alpha'})
+            partial = query({'sales_status': '停售', 'keyword': 'gamma'})
+            self.assertEqual(failed['failure']['productIds'], [7])
+            self.assertEqual(failed['failure']['queryScope']['productIds'], [7])
+            self.assertEqual(partial['queryScope']['productIds'], [9])
+            self.assertEqual(partial['nextPageIndex'], 1)
+            self.assertEqual(partial['unmatchedRows'], [{'productName': '官网独有'}])
+            return {'status': 'completed'}
+
+        result = await self._product_turn(ProductScope(company, (7, 8, 9, 10)),
+                                          products, gateway, Mock(), model)
+        self.assertEqual(result['delivery']['catalogGaps'], [
+            {'productId': 7, 'status': 'query_failed'}, {'productId': 8, 'status': 'unsearched'},
+            {'productId': 9, 'status': 'partial'}, {'productId': 10, 'status': 'unsearched'},
+        ])
+
+    async def test_fixed_tools_require_verified_company(self):
+        from baoxian_api.agent_runtime.upstream import DisclosureScope, ProductScope, ProductServices, run_upstream
+
+        other = {'id': 42, 'name': '其他保险公司', 'officialSiteUrl': 'https://other.example.test'}
+        services = ProductServices(Mock(), Mock(), Mock(), Mock(), Mock())
+        with tempfile.TemporaryDirectory() as directory, patch(
+            'baoxian_api.agent_runtime.upstream.run_hermes', return_value={'status': 'completed'},
+        ) as host:
+            for scope, resources in [
+                (ProductScope(other, (7,)), {'product_services': services}),
+                (ProductScope(_aia_company(42), (7,)), {'product_services': services}),
+                (DisclosureScope(42, ('2026-Q3',)), {'disclosure_gateway': Mock()}),
+                (DisclosureScope(True, ('2026-Q3',)), {'disclosure_gateway': Mock()}),
+            ]:
+                for records in ([other, _aia_company(132)], [{**other, 'officialSiteUrl': _aia_company(42)['officialSiteUrl']}],
+                                [{**_aia_company(42), 'officialSiteUrl': 'https://aia.com.cn.example.test'}]):
+                    with self.subTest(scope=scope, records=records), self.assertRaisesRegex(ValueError, 'verified_aia_company_required'):
+                        await run_upstream('获取友邦资料', scope=scope, task_id='foreign-company',
+                                           provider_config={}, output_dir=Path(directory) / type(scope).__name__,
+                                           company_service=Mock(list=Mock(return_value=records)), **resources)
+            host.assert_not_called()
+
     async def test_product_index_is_scoped_and_delivery_is_readable(self):
         from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
 
         products = Mock()
         products.list.return_value = [{'id': 7, 'companyId': 3, 'name': '测试产品', 'salesStatus': 'on_sale'}]
-        scope = ProductScope(company={'id': 3, 'name': '友邦人寿保险有限公司'}, product_ids=(7,))
+        scope = ProductScope(company=_aia_company(3), product_ids=(7,))
 
         def model(task_message, system_message, config, task_id, tools):
             functions = {tool['schema']['name']: tool['handler'] for tool in tools}
@@ -36,6 +208,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             output = Path(directory) / 'task'
             result = await run_upstream(
                 '核对产品资料', scope=scope, task_id='test-index', provider_config={}, output_dir=output,
+                company_service=Mock(list=Mock(return_value=[scope.company])),
                 product_services=ProductServices(products, Mock(), Mock(), Mock(), Mock()),
             )
             self.assertEqual(json.loads((output / result['manifestPath']).read_text(encoding='utf-8')), result)
@@ -56,8 +229,9 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             'status': 'complete', 'queryScope': {'salesStatus': '在售', 'keyword': '核准', 'pageSize': 20,
                                                  'productIds': [7], 'pageIndex': 0},
             'totalPages': 0, 'candidates': [], 'failure': None, 'matchedProductIds': [],
+            'notFoundProductIds': [7], 'unsearchedProductIds': [],
         }))
-        company = {'id': 3, 'name': '友邦人寿保险有限公司'}
+        company = _aia_company(3)
 
         def model(task_message, system_message, config, task_id, tools):
             functions = {tool['schema']['name']: tool['handler'] for tool in tools}
@@ -70,6 +244,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             result = await run_upstream(
                 '核对更正后的产品', scope=ProductScope(company, (7,)), task_id='corrected',
                 provider_config={}, output_dir=Path(directory) / 'task',
+                company_service=Mock(list=Mock(return_value=[company])),
                 product_services=ProductServices(products, Mock(), catalog, Mock(), Mock()),
             )
 
@@ -89,6 +264,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             result = await run_upstream(
                 '取得概况和两期偿付能力报告', scope=DisclosureScope(132, ('2026-Q2', '2026-Q3')),
                 task_id='interrupted', provider_config={}, output_dir=Path(directory) / 'task',
+                company_service=Mock(list=Mock(return_value=[_aia_company(132)])),
                 disclosure_gateway=Mock(),
             )
         self.assertEqual(result['hermes']['status'], 'interrupted')
@@ -97,6 +273,59 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             {'kind': 'solvency', 'period': '2026-Q2', 'status': 'unsearched'},
             {'kind': 'solvency', 'period': '2026-Q3', 'status': 'unsearched'},
         ])
+
+    async def test_disclosure_retry_keeps_success_and_both_readable_attempts(self):
+        from baoxian_api.agent_runtime.upstream import DisclosureScope, run_upstream
+
+        candidate = {'candidateId': 'report', 'reportPeriod': '2026-Q3', 'kind': 'solvency'}
+        query = {'status': 'searched', 'kind': 'solvency', 'periods': ['2026-Q3'],
+                 'candidates': [candidate], 'resultPath': 'query.json'}
+        report = b'controlled disclosure original'
+        attempts = [
+            {'status': 'acquired', 'candidate': candidate, 'issues': [], 'resultPath': 'acquired.json',
+             'original': {'path': 'original.pdf', 'sha256': hashlib.sha256(report).hexdigest()}},
+            {'status': 'acquisition_failed', 'candidate': candidate, 'original': None,
+             'issues': [{'reason': 'http_error'}], 'resultPath': 'failed.json'},
+        ]
+
+        def model(goal, system, config, task_id, tools):
+            handlers = _tools(tools)
+            discovered = handlers['query_company_disclosures']({'kind': 'solvency'})
+            for status in ('acquired', 'acquisition_failed'):
+                acquired = handlers['acquire_company_disclosure']({'candidate_id': discovered['candidates'][0]['candidateId']})
+                self.assertEqual(acquired['status'], status)
+            return {'status': 'completed'}
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+        ), patch('baoxian_api.agent_runtime.upstream.AiaCompanyDisclosures') as disclosures:
+            output = Path(directory) / 'task'
+            deliveries = output / 'd'
+            pending_attempts = iter(attempts)
+
+            async def acquire(candidate_id):
+                self.assertEqual(candidate_id, 'report')
+                receipt = next(pending_attempts)
+                deliveries.mkdir(exist_ok=True)
+                (deliveries / receipt['resultPath']).write_text(json.dumps(receipt), encoding='utf-8')
+                if receipt['original']:
+                    (deliveries / 'original.pdf').write_bytes(report)
+                return receipt
+
+            disclosures.return_value.discover = AsyncMock(return_value=query)
+            disclosures.return_value.acquire = AsyncMock(side_effect=acquire)
+            result = await run_upstream(
+                '收集友邦偿付能力报告', scope=DisclosureScope(132, ('2026-Q3',)),
+                task_id='retry', provider_config={}, output_dir=output, disclosure_gateway=Mock(),
+                company_service=Mock(list=Mock(return_value=[_aia_company(132)])),
+            )
+            delivery = json.loads((output / result['manifestPath']).read_bytes())['delivery']
+            acquired, = delivery['acquisitions']
+            self.assertEqual(acquired['status'], 'acquired')
+            self.assertEqual(delivery['coverage'][-1], {'kind': 'solvency', 'period': '2026-Q3', 'status': 'acquired'})
+            self.assertEqual((deliveries / acquired['original']['path']).read_bytes(), report)
+            self.assertEqual([json.loads((output / receipt['taskResultPath']).read_bytes())
+                              for receipt in delivery['acquisitionAttempts']], attempts)
 
 
 def _call(call_id, name, **arguments):
@@ -200,27 +429,36 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(crawl_db.close)
         pc, cc = product_db.cursor(), crawl_db.cursor()
         name = 'upstream-' + uuid4().hex
-        pc.execute('INSERT INTO company (name,official_site_url) VALUES (%s,%s)', (name, 'https://www.aia.com.cn'))
-        company = {'id': pc.lastrowid, 'name': name, 'officialSiteUrl': 'https://www.aia.com.cn'}
+        legal_name = _aia_company(0)['name']
+        pc.execute('SELECT id FROM company WHERE name=%s', (legal_name,))
+        existing = pc.fetchone()
+        if existing is None:
+            pc.execute('INSERT INTO company (name,official_site_url) VALUES (%s,%s)',
+                       (legal_name, _aia_company(0)['officialSiteUrl']))
+        company = _aia_company(existing['id'] if existing else pc.lastrowid)
         product_ids = []
-        for product, status in [('同名', 'on_sale'), ('同名', 'off_sale'), ('同名', 'disabled'),
-                                ('搜完无匹配', 'off_sale'), ('停售查询失败', 'off_sale')]:
+        for suffix, status in [('同名', 'on_sale'), ('同名', 'off_sale'), ('同名', 'disabled'),
+                               ('搜完无匹配', 'off_sale'), ('停售查询失败', 'off_sale')]:
+            product = name + suffix
             pc.execute('INSERT INTO product (company_id,name,normalized_name,sales_status,status_fetched_at,'
                        'source_url,category_code,category_name) VALUES (%s,%s,%s,%s,UTC_TIMESTAMP(),%s,%s,%s)',
                        (company['id'], product, product, status, 'https://tiaokuan.iachina.cn/#/index', 'life', '人寿'))
             product_ids.append(pc.lastrowid)
+        selected_ids = product_ids[:2] + product_ids[3:]
+        scope = {'company': company, 'products': [{'id': product_id} for product_id in selected_ids]}
         cc.execute("INSERT INTO crawl_task (type,status,scope,config) VALUES ('company_documents','queued',%s,%s)",
-                   (json.dumps({'company': company}), json.dumps({'retryAttempts': 1, 'requestTimeoutMs': 1000})))
+                   (json.dumps(scope), json.dumps({'retryAttempts': 1, 'requestTimeoutMs': 1000})))
         task_id = cc.lastrowid
 
         def cleanup():
             for table in ('review_item', 'document_failure', 'document_snapshot', 'product_document_status'):
                 cc.execute(f'DELETE FROM {table} WHERE task_id=%s', (task_id,))
             cc.execute('DELETE FROM crawl_task WHERE id=%s', (task_id,))
-            pc.execute('DELETE FROM document WHERE product_id IN (SELECT id FROM product WHERE company_id=%s) '
-                       'OR (product_id IS NULL AND download_url LIKE %s)', (company['id'], f'%/{name}/%'))
-            pc.execute('DELETE FROM product WHERE company_id=%s', (company['id'],))
-            pc.execute('DELETE FROM company WHERE id=%s', (company['id'],))
+            pc.execute('DELETE FROM document WHERE product_id IN %s OR (product_id IS NULL AND download_url LIKE %s)',
+                       (tuple(product_ids), f'%/{name}/%'))
+            pc.execute('DELETE FROM product WHERE id IN %s', (tuple(product_ids),))
+            if existing is None:
+                pc.execute('DELETE FROM company WHERE id=%s', (company['id'],))
 
         self.addCleanup(cleanup)
         return product_url, crawl_url, name, company, tuple(product_ids), task_id
@@ -234,6 +472,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         from baoxian_api.aia_adapter import ENDPOINT, AiaAdapter
         from baoxian_api.app import create_app
         from baoxian_api.association import AssociationAdapter
+        from baoxian_api.companies import MySQLCompanyService
         from baoxian_api.company_gateway import CompanyHttpGateway
         from baoxian_api.company_worker import CompanyDocumentProcessor
         from baoxian_api.document_ingestion import DocumentIngestionService
@@ -245,6 +484,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         from test_document_ingestion import MemoryStorage
 
         product_url, crawl_url, name, company, ids, crawl_task_id = self._products()
+        selected_ids = ids[:2] + ids[3:]
         pdf = (Path(__file__).parent / 'fixtures/numeric_agent_eval/continuation.pdf').read_bytes()
         digest = '991f99ddc86c0dd5e31eee173f680420b55267953d2bd22b4566716417e8e3ab'
         origin = f'https://www.aia.com.cn/{name}/'
@@ -253,7 +493,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             site_url = 'https://tiaokuan.iachina.cn/#/index'
 
             async def list_product_page(self, category, page, page_size):
-                return {'records': [{'companyName': name, 'productName': '同名', 'salesStatusRaw': '在售',
+                return {'records': [{'companyName': company['name'], 'productName': name + '同名', 'salesStatusRaw': '在售',
                                      'recordId': 'record-1'}], 'sourceUrl': self.site_url, 'total': 2}
 
         def respond(request):
@@ -262,7 +502,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 index, size = (args['page'][key] for key in ('index', 'pageSize'))
                 count = 2
                 if args['status'] == '在售':
-                    rows = [{'productName': '同名', 'productStatus': '在售', 'productItem': origin + 'terms.pdf',
+                    rows = [{'productName': name + '同名', 'productStatus': '在售', 'productItem': origin + 'terms.pdf',
                              'ratesTable': origin + 'rate.pdf', 'productInstruction': origin + 'prospectus.pdf',
                              'cashValueTable': origin + 'cash.pdf'}] if index == 0 else [{'productName': '官网独有'}]
                 elif args['like'] == '搜完无匹配':
@@ -270,7 +510,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 elif index == 1:
                     return httpx.Response(503)
                 else:
-                    rows = [{'productName': '同名', 'productStatus': '停售', 'productItem': origin + 'old.pdf',
+                    rows = [{'productName': name + '同名', 'productStatus': '停售', 'productItem': origin + 'old.pdf',
                              'cashValueTable': origin + 'too-big.pdf'}]
                 return httpx.Response(200, json={'success': True, 'product_publish': {
                     'records': rows, 'index': index, 'pageSize': size, 'totalPage': count,
@@ -288,7 +528,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         _call('off', 'query_product_catalog', sales_status='停售', page_size=1)]
             if index == 1:
                 self.assertEqual(receipts['index']['products'][0]['sourceRecordId'], 'record-1')
-                self.assertEqual({p['id'] for p in receipts['local']['products']}, set(ids))
+                self.assertEqual({p['id'] for p in receipts['local']['products']}, set(selected_ids))
                 return [_call('index-next', 'read_association_index', category='life', cursor=receipts['index']['nextCursor']),
                         *[_call(f'{key}-next', 'query_product_catalog', sales_status=status, page_size=1,
                                 page_index=receipts[key]['nextPageIndex']) for key, status in [('on', '在售'), ('off', '停售')]],
@@ -316,14 +556,17 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             gateway = CompanyHttpGateway(client, lambda: {'retryAttempts': 1, 'domainIntervalMs': 0,
                                                            'requestTimeoutMs': 1000}, wait)
             documents = DocumentService(product_url, crawl_url, storage)
+            reporter = MySQLReviewReporter(crawl_url, product_url)
             processor = CompanyDocumentProcessor(crawl_url, None, DocumentIngestionService(
                 product_url, crawl_url, storage, download,
-            ), MySQLReviewReporter(crawl_url, product_url))
+            ), reporter)
             services = ProductServices(MySQLProductService(product_url, crawl_url), AssociationAdapter(Association(), 1),
                                        AiaAdapter(gateway), processor, documents)
             with _controlled_provider(step) as (config, requests):
-                result = await run_upstream('获取已选产品的资料', scope=ProductScope(company, ids, ('life',), crawl_task_id),
+                result = await run_upstream('获取已选产品的资料',
+                                            scope=ProductScope(company, selected_ids, ('life',), crawl_task_id),
                                             task_id='upstream-product', provider_config=config, output_dir=self.output,
+                                            company_service=MySQLCompanyService(product_url),
                                             product_services=services)
 
         self.assert_delivery(result, requests, {
@@ -334,9 +577,15 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(delivery['catalogGaps'], [{'productId': ids[3], 'status': 'not_found'},
                                                   {'productId': ids[4], 'status': 'query_failed'}])
         pending, = delivery['pendingAttribution']
-        self.assertEqual(pending['candidate']['productIds'], list(ids[1:3]))
+        self.assertEqual(pending['candidate']['productIds'], [ids[1]])
+        self.assertEqual(pending['candidate']['identityCandidateProductIds'], list(ids[1:3]))
         self.assertEqual(pending['candidate']['sourceRef']['pageIndex'], 0)
         self.assertIsInstance(pending['reviewItemId'], int)
+        review = next(item for item in reporter.list(status='pending', item_type='document_attribution')
+                      if item['id'] == pending['reviewItemId'])['payload']
+        self.assertEqual(review['candidate']['identityCandidateProductIds'], list(ids[1:3]))
+        self.assertEqual((review['documentId'], review['sourceId']), (pending['documentId'], pending['reviewSourceId']))
+        self.assertEqual({item['status'] for item in services.products.get(ids[2])['materials']}, {'not_run'})
         failure, = delivery['downloadFailures']
         self.assertEqual(failure['reason'], 'too_large')
         self.assertIn('80428913', failure['message'])
@@ -378,12 +627,16 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             '2026年3季度偿付能力报告摘要（更正）.pdf': ('q3-corrected.pdf', 'd344c1bac2099560a0e1ff73473e03f684198c98194a881a4b5982b3082712f9'),
         }
         pages = {PROFILE_URL: 'profile.html', SOLVENCY_URL: 'directory.html'}
+        downloaded = set()
 
         def respond(request):
             if str(request.url) in pages:
                 return httpx.Response(200, content=(fixtures / pages[str(request.url)]).read_bytes(),
                                       headers={'content-type': 'text/html; charset=utf-8'})
             filename, _ = report_routes[unquote(request.url.path.rsplit('/', 1)[-1])]
+            if filename == 'q2.pdf' and filename in downloaded:
+                return httpx.Response(503)
+            downloaded.add(filename)
             return httpx.Response(200, content=(fixtures / filename).read_bytes(), headers={'content-type': 'application/pdf'})
 
         def step(index, receipts):
@@ -395,6 +648,10 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 return [_call(f'acquire-{source}-{i}', 'acquire_company_disclosure', candidate_id=item['candidateId'])
                         for source in ('profile', 'solvency') for i, item in enumerate(receipts[source]['candidates'])]
             self.assertEqual(receipts['acquire-profile-0']['facts']['establishedOn']['value'], '2020-07-09')
+            if index == 2:
+                q2 = next(item for item in receipts['solvency']['candidates'] if item['reportPeriod'] == '2026-Q2')
+                return [_call('retry-q2', 'acquire_company_disclosure', candidate_id=q2['candidateId'])]
+            self.assertEqual(receipts['retry-q2']['status'], 'acquisition_failed')
             return '公司概况及两期偿付能力资料已取得，保留第三季度原版与更正版。'
 
         async def wait(host, interval):
@@ -406,10 +663,14 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             with _controlled_provider(step) as (config, requests):
                 result = await run_upstream('获取友邦概况和偿付能力报告', scope=DisclosureScope(132, ('2026-Q2', '2026-Q3')),
                                             task_id='upstream-disclosure', provider_config=config, output_dir=self.output,
+                                            company_service=Mock(list=Mock(return_value=[_aia_company(132)])),
                                             disclosure_gateway=gateway)
 
         self.assert_delivery(result, requests, {'query_company_disclosures', 'acquire_company_disclosure'})
         self.assertEqual([scope['status'] for scope in result['delivery']['coverage']], ['acquired'] * 3)
+        failed, = [item for item in result['delivery']['acquisitionAttempts'] if item['status'] == 'acquisition_failed']
+        self.assertEqual(failed['candidate']['reportPeriod'], '2026-Q2')
+        self.assertEqual(json.loads((self.output / failed['taskResultPath']).read_bytes())['status'], 'acquisition_failed')
         for receipt in result['delivery']['acquisitions']:
             saved = json.loads((self.output / receipt['taskResultPath']).read_bytes())
             self.assertEqual(saved, {key: value for key, value in receipt.items() if key != 'taskResultPath'})

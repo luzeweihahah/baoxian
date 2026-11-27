@@ -3,15 +3,19 @@
 import asyncio
 import json
 from concurrent.futures import CancelledError
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
+from urllib.parse import urlsplit
 
 from ..aia_adapter import AiaAdapter, DOCUMENTS, STATUS_QUERIES
 from ..association import AssociationAdapter, SourceUnavailableError
+from ..companies import MySQLCompanyService
+from ..company_adapter import normalize_text
 from ..company_disclosures import AiaCompanyDisclosures, PERIOD_ID
 from ..company_gateway import CompanyHttpGateway
+from ..company_registry import domain_matches
 from ..company_worker import CompanyDocumentProcessor, CompanyTaskCancelled
 from ..documents import DocumentService, NUMERIC_LAYOUT_TYPES
 from ..ingestion import normalize_product_name
@@ -38,7 +42,7 @@ class ProductServices:
 
 @dataclass(frozen=True)
 class DisclosureScope:
-    company_id: int  # The caller's confirmed local ID for AIA.
+    company_id: int
     periods: tuple[str, ...]
 
 
@@ -73,6 +77,21 @@ def _catalog_product(product):
             'salesStatus': confirmed_status if confirmed_status is not None else product.get('salesStatus') or 'unknown'}
 
 
+async def _verified_aia_company(company_id, company_service):
+    if type(company_id) is not int or company_id < 1 or company_service is None:
+        raise ValueError('verified_aia_company_required')
+    companies = await asyncio.to_thread(company_service.list)
+    company = next((row for row in companies if row['id'] == company_id), None)
+    if company and company['name'] == '友邦人寿保险有限公司':
+        try:
+            site = urlsplit(company.get('officialSiteUrl') or '')
+            if site.scheme in ('http', 'https') and domain_matches(site.hostname or '', 'aia.com.cn'):
+                return company
+        except ValueError:
+            pass
+    raise ValueError('verified_aia_company_required')
+
+
 class _ProductTask:
     def __init__(self, scope, services, output):
         self.scope, self.services, self.output = scope, services, output
@@ -99,6 +118,19 @@ class _ProductTask:
         return {'status': 'searched', 'companyId': self.scope.company['id'], 'products': products,
                 'missingProductIds': [product_id for product_id in self.scope.product_ids if product_id not in found]}
 
+    async def _validate_crawl_task(self):
+        if self.scope.crawl_task_id is not None:
+            await self.services.processor.validate_acquisition_scope(
+                self.scope.company['id'], self.scope.product_ids, task_id=self.scope.crawl_task_id,
+            )
+
+    async def _read_source(self, query, *args, **kwargs):
+        await self._validate_crawl_task()
+        operation = query(*args, **kwargs)
+        if self.scope.crawl_task_id is None:
+            return await operation
+        return await self.services.processor._await_with_cancellation(self.scope.crawl_task_id, operation)
+
     async def read_association_index(self, category, cursor=None):
         if category not in self.scope.association_categories:
             raise ValueError('category_outside_task_scope')
@@ -109,7 +141,7 @@ class _ProductTask:
         association = self.services.association
         source_url = getattr(association.gateway, 'site_url', None)
         try:
-            result = await association.read_page(category, cursor)
+            result = await self._read_source(association.read_page, category, cursor)
         except SourceUnavailableError as error:
             return {'status': 'failed', 'queryScope': scope, 'sourceUrl': source_url,
                     'failure': {'code': error.code, 'message': str(error), 'cause': str(error.__cause__)}}
@@ -125,12 +157,32 @@ class _ProductTask:
 
     async def query_product_catalog(self, sales_status, page_index=0, page_size=20, keyword=''):
         products = [_catalog_product(product) for product in await self._load_products()]
-        result = await self.services.catalog.query_catalog(
-            self.scope.company, products, sales_status=sales_status,
+        writable_ids = {product['id'] for product in products}
+        if isinstance(sales_status, str) and sales_status in STATUS_QUERIES:
+            statuses = STATUS_QUERIES[sales_status][2]
+            names = {normalize_text(product['name']) for product in products if product['salesStatus'] in statuses}
+            if names:
+                company_products = await asyncio.to_thread(self.services.products.list, company_id=self.scope.company['id'])
+                for product in map(_catalog_product, company_products):
+                    if (product['id'] not in writable_ids and product['salesStatus'] in statuses
+                            and normalize_text(product['name']) in names):
+                        products.append(product)
+        result = await self._read_source(
+            self.services.catalog.query_catalog, self.scope.company, products, sales_status=sales_status,
             page_index=page_index, page_size=page_size, keyword=keyword,
         )
+        for field in ('matchedProductIds', 'notFoundProductIds', 'unsearchedProductIds'):
+            result[field] = [product_id for product_id in result[field] if product_id in writable_ids]
+        query_scope = result['queryScope']
+        query_scope['productIds'] = [product_id for product_id in query_scope['productIds'] if product_id in writable_ids]
+        if result['failure']:
+            result['failure'] = {**result['failure'], 'productIds': query_scope['productIds'], 'queryScope': query_scope}
         candidates = []
         for candidate in result['candidates']:
+            identity_ids = candidate['productIds']
+            product_ids = [product_id for product_id in identity_ids if product_id in writable_ids]
+            if identity_ids != product_ids:
+                candidate = {**candidate, 'productIds': product_ids, 'identityCandidateProductIds': identity_ids}
             candidate_id = sha256(_json_bytes(candidate)).hexdigest()
             self.candidates[candidate_id] = candidate
             candidates.append(self._candidate_receipt(candidate_id))
@@ -145,6 +197,7 @@ class _ProductTask:
     async def acquire_product_document(self, candidate_id):
         if not isinstance(candidate_id, str) or candidate_id not in self.candidates:
             raise ValueError('candidate_must_come_from_task_catalog')
+        await self._validate_crawl_task()
         result = await self.services.processor.acquire_candidate(
             self.scope.company['id'], self.candidates[candidate_id], task_id=self.scope.crawl_task_id,
         )
@@ -211,9 +264,9 @@ class _ProductTask:
             scope = query['queryScope']
             key = (scope['salesStatus'], scope['keyword'], scope['pageSize'], tuple(scope['productIds']))
             groups.setdefault(key, {})[scope['pageIndex']] = query
-        product_names = {product['id']: _catalog_product(product)['name'] for product in self.products or ()}
         searched, failed, complete, matched = set(), set(), set(), set()
-        for (_, keyword, _, ids), pages in groups.items():
+        for (_, _, _, ids), pages in groups.items():
+            covered_ids = set(ids)
             first = pages.get(0, {})
             total = first.get('totalPages')
             if any(page['failure'] for page in pages.values()):
@@ -222,11 +275,11 @@ class _ProductTask:
             if good_pages:
                 searched.update(ids)
             for page in pages.values():
-                matched.update(page['matchedProductIds'])
+                matched.update(covered_ids.intersection(page['matchedProductIds']))
             if total is not None and len(good_pages) >= max(1, total) and all(
                 index in good_pages and good_pages[index]['totalPages'] == total for index in range(max(1, total))
             ):
-                complete.update(product_id for product_id in ids if keyword in product_names[product_id])
+                complete.update(covered_ids)
         return [{'productId': product_id, 'status': (
             'not_found' if product_id in complete else 'query_failed' if product_id in failed
             else 'partial' if product_id in searched else 'unsearched'
@@ -250,11 +303,14 @@ class _ProductTask:
 
 
 class _DisclosureTask:
+    _receipt_rank = {'acquisition_failed': 0, 'partial': 1, 'acquired': 2}
+
     def __init__(self, scope, gateway, output):
         self.scope = scope
         self.disclosures = AiaCompanyDisclosures(scope.company_id, gateway=gateway, output_dir=output / 'd')
         self.queries = []
         self.acquisitions = {}
+        self.acquisition_attempts = []
 
     async def query_company_disclosures(self, kind, periods=None):
         if periods is None:
@@ -269,7 +325,10 @@ class _DisclosureTask:
     async def acquire_company_disclosure(self, candidate_id):
         receipt = await self.disclosures.acquire(candidate_id)
         result = {**receipt, 'taskResultPath': 'd/' + receipt['resultPath']}
-        self.acquisitions[candidate_id] = result
+        self.acquisition_attempts.append(result)
+        previous = self.acquisitions.get(candidate_id)
+        if previous is None or self._receipt_rank[result['status']] >= self._receipt_rank[previous['status']]:
+            self.acquisitions[candidate_id] = result
         return result
 
     def tools(self):
@@ -286,7 +345,8 @@ class _DisclosureTask:
         coverage = [{'kind': 'profile', 'status': self._coverage('profile', None)}]
         coverage.extend({'kind': 'solvency', 'period': period, 'status': self._coverage('solvency', period)}
                         for period in dict.fromkeys(self.scope.periods))
-        return {'queries': self.queries, 'acquisitions': acquired, 'coverage': coverage}
+        return {'queries': self.queries, 'acquisitions': acquired,
+                'acquisitionAttempts': self.acquisition_attempts, 'coverage': coverage}
 
     def _coverage(self, kind, period):
         queries = [query for query in self.queries if query['kind'] == kind
@@ -310,19 +370,22 @@ class _DisclosureTask:
 
 
 async def run_upstream(goal, *, scope, task_id, provider_config, output_dir,
+                       company_service: MySQLCompanyService | None = None,
                        product_services=None, disclosure_gateway: CompanyHttpGateway | None = None):
     """Run Hermes in the caller's isolated Hermes environment and save its delivery manifest.
 
     Inject live resources on the calling loop. The caller owns those resources,
-    including their closing. Use a fresh per-task output directory. Product
+    including their closing. Resolve the local AIA company ID through the trusted
+    product company registry. Use a fresh per-task output directory. Product
     acquisition uses the optional existing crawl task context without driving its
     Worker lifecycle. Business deliveries and Hermes exit status are recorded separately.
     """
     output = Path(output_dir)
     if isinstance(scope, ProductScope) and product_services is not None:
-        if (not scope.product_ids or any(type(product_id) is not int or product_id < 1 for product_id in scope.product_ids)
-                or type(scope.company.get('id')) is not int or scope.company['id'] < 1 or not scope.company.get('name')):
-            raise ValueError('company_and_positive_product_ids_required')
+        if not scope.product_ids or any(type(product_id) is not int or product_id < 1 for product_id in scope.product_ids):
+            raise ValueError('positive_product_ids_required')
+        company = await _verified_aia_company(scope.company.get('id'), company_service)
+        scope = replace(scope, company=company)
         task = _ProductTask(scope, product_services, output)
         context = {'company': {key: scope.company.get(key) for key in ('id', 'name', 'officialSiteUrl')},
                    'productIds': scope.product_ids, 'associationCategories': scope.association_categories,
@@ -330,6 +393,7 @@ async def run_upstream(goal, *, scope, task_id, provider_config, output_dir,
     elif isinstance(scope, DisclosureScope) and disclosure_gateway is not None:
         if len(scope.periods) > 8 or any(not isinstance(period, str) or not PERIOD_ID.fullmatch(period) for period in scope.periods):
             raise ValueError('invalid_disclosure_periods')
+        await _verified_aia_company(scope.company_id, company_service)
         task = _DisclosureTask(scope, disclosure_gateway, output)
         context = {'companyId': scope.company_id, 'periods': scope.periods}
     else:
