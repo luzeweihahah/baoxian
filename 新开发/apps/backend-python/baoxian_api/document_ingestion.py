@@ -57,8 +57,19 @@ class DocumentIngestionService:
         with self.crawl._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute('INSERT INTO document_failure (task_id,company_id,product_id,type,title,download_url,source_page_url,reason,message) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)', (task_id, company_id, product_id, candidate['type'], candidate['title'], candidate['downloadUrl'], candidate['sourcePageUrl'], reason, message))
+                failure_id = cursor.lastrowid
                 if product_id is not None:
-                    cursor.execute("INSERT INTO product_document_status (product_id,type,status,reason,task_id) VALUES (%s,%s,'download_failed',%s,%s) ON DUPLICATE KEY UPDATE status='download_failed',reason=VALUES(reason),task_id=VALUES(task_id),updated_at=UTC_TIMESTAMP()", (product_id, candidate['type'], f'{reason}: {message}', task_id))
+                    cursor.execute(
+                        """INSERT INTO product_document_status (product_id,type,status,reason,task_id)
+                        VALUES (%s,%s,'download_failed',%s,%s)
+                        ON DUPLICATE KEY UPDATE
+                            reason=IF(status='downloaded',reason,VALUES(reason)),
+                            task_id=IF(status='downloaded',task_id,VALUES(task_id)),
+                            updated_at=IF(status='downloaded',updated_at,UTC_TIMESTAMP()),
+                            status=IF(status='downloaded',status,'download_failed')""",
+                        (product_id, candidate['type'], f'{reason}: {message}', task_id),
+                    )
+                return failure_id
 
     async def ingest_candidate(self, company_id, candidate, *, product_id=None, task_id=None, retry_attempts=1, request_timeout_ms=30000):
         downloaded = await self.download(candidate['downloadUrl'], timeout_ms=request_timeout_ms)
@@ -67,9 +78,15 @@ class DocumentIngestionService:
                 break
             downloaded = await self.download(candidate['downloadUrl'], timeout_ms=request_timeout_ms)
         if not downloaded['ok']:
+            failure = {'status': 'failed', 'reason': downloaded['reason'], 'message': downloaded['message']}
+            for field in ('maxBytes', 'declaredBytes', 'receivedBytes'):
+                if field in downloaded:
+                    failure[field] = downloaded[field]
             if downloaded['reason'] != 'cancelled':
-                await asyncio.to_thread(self._record_failure, company_id, product_id, task_id, candidate, downloaded['reason'], downloaded['message'])
-            return {'status': 'failed', 'reason': downloaded['reason'], 'message': downloaded['message']}
+                failure['failureId'] = await asyncio.to_thread(
+                    self._record_failure, company_id, product_id, task_id, candidate, downloaded['reason'], downloaded['message'],
+                )
+            return failure
         digest = hashlib.sha256(downloaded['body']).hexdigest()
         key = f'documents/{digest}.pdf'
         lookup_product_id = product_id if product_id is not None else (candidate['productIds'][0] if candidate.get('shared') and candidate.get('productIds') else None)
@@ -96,7 +113,7 @@ class DocumentIngestionService:
         source_id = await asyncio.to_thread(self._snapshot, task_id, document['id'], candidate, snapshot_key)
         if product_id is not None:
             await asyncio.to_thread(self._link_existing, product_id, document['id'], candidate, task_id)
-        return {'status': 'stored', 'documentId': document['id'], 'sourceId': source_id}
+        return {'status': 'stored', 'documentId': document['id'], 'sourceId': source_id, 'sha256': digest}
 
     async def link_to_product(self, product_id, document_id, source_id, candidate, *, task_id=None):
         def link():

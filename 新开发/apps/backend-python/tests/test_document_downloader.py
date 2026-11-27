@@ -5,6 +5,47 @@ from baoxian_api.downloader import download_pdf
 
 
 class DocumentDownloaderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_oversized_content_length_closes_without_reading(self):
+        class UnreadStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                self.fail_if_read()
+                yield b'%PDF-'
+
+            def fail_if_read(self):
+                raise AssertionError('oversized response should close before reading the body')
+
+            async def aclose(self):
+                self.closed = True
+
+        stream = UnreadStream()
+        transport = httpx.MockTransport(lambda request: httpx.Response(
+            200, headers={'content-length': '22000000'}, stream=stream,
+        ))
+        async with httpx.AsyncClient(transport=transport) as client:
+            result = await download_pdf('https://example.test/large.pdf', client=client)
+
+        self.assertTrue(stream.closed)
+        self.assertEqual(result['reason'], 'too_large')
+        self.assertEqual(result['maxBytes'], 20 * 1024 * 1024)
+        self.assertEqual(result['declaredBytes'], 22000000)
+
+    async def test_streaming_limit_stops_when_size_is_not_declared(self):
+        class UnknownSizeStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'%PDF-'
+                yield b'1234'
+                raise AssertionError('stream continued past the byte limit')
+
+        stream = UnknownSizeStream()
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=stream))
+        async with httpx.AsyncClient(transport=transport) as client:
+            result = await download_pdf('https://example.test/stream.pdf', client=client, max_bytes=8)
+
+        self.assertEqual(result['reason'], 'too_large')
+        self.assertEqual(result['maxBytes'], 8)
+        self.assertEqual(result['receivedBytes'], 9)
+        self.assertNotIn('declaredBytes', result)
+
     async def test_pdf_magic_and_final_url_are_preserved(self):
         async def handler(request):
             self.assertIn('application/pdf', request.headers['accept'])

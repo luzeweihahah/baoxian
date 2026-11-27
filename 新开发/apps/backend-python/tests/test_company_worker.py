@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import unittest
 from uuid import uuid4
@@ -41,6 +42,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.cc.execute("INSERT INTO crawl_task_unit (task_id,unit_key,page,state) VALUES (%s,%s,1,'pending')", (self.task_id, f'company:{self.company_id}:product:{self.product_id}'))
         self.tasks = MySQLTaskService(test_crawl_url())
         self.review = MySQLReviewReporter(test_crawl_url())
+        self.other_product_id = None
         async def download(url, **kwargs): return {'ok': True, 'body': b'%PDF-example', 'contentType': 'application/pdf', 'finalUrl': url}
         self.ingestion = DocumentIngestionService(test_database_url(), test_crawl_url(), MemoryStorage(), download)
         self.candidate = {'productIds': [self.product_id], 'type': 'clause', 'title': '条款', 'downloadUrl': 'https://example.test/' + self.name + '.pdf', 'sourcePageUrl': 'https://example.test/list', 'snapshotHtml': '<html>产品资料</html>'}
@@ -54,8 +56,152 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.cc.execute('DELETE FROM crawl_task WHERE id=%s', (self.task_id,))
         self.pc.execute('DELETE FROM document WHERE product_id=%s OR (product_id IS NULL AND download_url=%s)', (self.product_id, self.candidate['downloadUrl']))
         self.pc.execute('DELETE FROM product WHERE id=%s', (self.product_id,))
+        if self.other_product_id is not None:
+            self.cc.execute('DELETE FROM product_document_status WHERE product_id=%s', (self.other_product_id,))
+            self.pc.execute('DELETE FROM document WHERE product_id=%s', (self.other_product_id,))
+            self.pc.execute('DELETE FROM product WHERE id=%s', (self.other_product_id,))
         self.pc.execute('DELETE FROM company WHERE id=%s AND name=%s', (self.company_id, self.name))
         self.cc.close(); self.crawl.close(); self.pc.close(); self.product.close()
+
+    async def test_acquire_cash_value_candidate_reuses_pdf_and_reads_same_source_layout(self):
+        from baoxian_api.app import create_app
+        from baoxian_api.documents import DocumentService
+        from fastapi.testclient import TestClient
+        from test_numeric_pdf_layout import table_pdf
+
+        body = table_pdf()
+        digest = hashlib.sha256(body).hexdigest()
+        requests, waits = [], []
+
+        async def download(url, *, timeout_ms):
+            requests.append((url, timeout_ms))
+            return {'ok': True, 'body': body, 'contentType': 'application/pdf'}
+
+        class Limiter:
+            async def wait(self, host, interval):
+                waits.append((host, interval))
+
+        self.ingestion.download = download
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review, Limiter())
+        candidate = {**self.candidate, 'type': 'cash_value_table', 'versionStatus': 'current'}
+        saved = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+        replay = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+
+        self.assertEqual(saved['status'], 'stored')
+        self.assertEqual(saved['attributionStatus'], 'linked')
+        self.assertEqual(saved['sha256'], digest)
+        self.assertEqual(saved['versionStatus'], 'current')
+        self.assertEqual(saved['linkedProductIds'], [self.product_id])
+        self.assertEqual(replay['documentId'], saved['documentId'])
+        self.assertEqual(requests, [(candidate['downloadUrl'], 3000)] * 2)
+        self.assertEqual(waits, [('example.test', 100)] * 2)
+        self.assertEqual(len(self.ingestion.storage.objects), 2)
+        self.pc.execute("SELECT COUNT(*) AS n FROM document WHERE product_id=%s AND type='cash_value_table'", (self.product_id,))
+        self.assertEqual(self.pc.fetchone()['n'], 1)
+
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.ingestion.storage)
+        with TestClient(create_app(internal_api_token='token', document_service=documents)) as client:
+            headers = {'Authorization': 'Bearer token'}
+            url = f"/api/documents/{saved['documentId']}"
+            pdf = client.get(f'{url}/file', headers=headers)
+            layout = client.get(f'{url}/layout', headers=headers)
+            page = client.get(f"/api/document-sources/{saved['sourceId']}/snapshot", headers=headers)
+            self.assertEqual((pdf.status_code, hashlib.sha256(pdf.content).hexdigest()), (200, digest))
+            self.assertEqual(layout.status_code, 200, layout.text)
+            self.assertEqual((layout.json()['schema'], layout.json()['document_type'], layout.json()['source_sha256']),
+                             ('mapping-input-v1', 'cash_value', digest))
+            self.assertEqual((page.status_code, page.text), (200, candidate['snapshotHtml']))
+
+    async def test_acquire_ambiguous_candidate_reuses_pending_item_and_retains_source(self):
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
+        self.pc.execute("INSERT INTO product (company_id,name,normalized_name,sales_status,status_fetched_at,source_url,category_code,category_name) VALUES (%s,%s,%s,'stopped',UTC_TIMESTAMP(),'https://example.test','test','测试')",
+                        (self.company_id, self.name, self.name))
+        self.other_product_id = self.pc.lastrowid
+        candidate = {**self.candidate, 'productIds': [self.product_id, self.other_product_id]}
+        saved = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+        replay = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+
+        self.assertEqual(saved['status'], 'stored')
+        self.assertEqual(saved['attributionStatus'], 'pending')
+        self.assertEqual(replay['reviewItemId'], saved['reviewItemId'])
+        self.assertEqual(replay['documentId'], saved['documentId'])
+        self.pc.execute('SELECT product_id FROM document WHERE id=%s', (saved['documentId'],))
+        self.assertIsNone(self.pc.fetchone()['product_id'])
+        self.cc.execute('SELECT document_id,product_ids FROM document_snapshot WHERE id=%s', (saved['sourceId'],))
+        source = self.cc.fetchone()
+        self.assertEqual((source['document_id'], json.loads(source['product_ids'])),
+                         (saved['documentId'], candidate['productIds']))
+        self.cc.execute('SELECT status,payload FROM review_item WHERE id=%s', (saved['reviewItemId'],))
+        item = self.cc.fetchone()
+        self.assertEqual(item['status'], 'pending')
+        self.assertEqual(json.loads(item['payload'])['sourceId'], saved['sourceId'])
+
+    async def test_acquire_oversize_reports_failure_without_overwriting_downloaded_material(self):
+        from baoxian_api.downloader import download_pdf
+
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
+        candidate = {**self.candidate, 'type': 'cash_value_table'}
+        await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+        stored_keys = set(self.ingestion.storage.objects)
+        large_url = candidate['downloadUrl'] + '?large=1'
+        requests = []
+
+        def respond(request):
+            requests.append(str(request.url))
+            return httpx.Response(200, headers={'content-length': '25000000'})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            async def download(url, **kwargs):
+                return await download_pdf(url, client=client, **kwargs)
+            self.ingestion.download = download
+            failed = await processor.acquire_candidate(
+                self.company_id, {**candidate, 'downloadUrl': large_url}, task_id=self.task_id,
+                config={'retryAttempts': 3},
+            )
+
+        self.assertEqual(requests, [large_url])
+        self.assertEqual((failed['status'], failed['reason'], failed['maxBytes'], failed['declaredBytes']),
+                         ('failed', 'too_large', 20971520, 25000000))
+        self.assertEqual(set(self.ingestion.storage.objects), stored_keys)
+        self.cc.execute('SELECT reason,message,download_url,source_page_url FROM document_failure WHERE id=%s', (failed['failureId'],))
+        self.assertIn('25000000', failed['message'])
+        self.assertEqual(self.cc.fetchone(), {'reason': 'too_large', 'message': failed['message'],
+                                             'download_url': large_url, 'source_page_url': candidate['sourcePageUrl']})
+        self.cc.execute("SELECT status,reason FROM product_document_status WHERE product_id=%s AND type='cash_value_table'", (self.product_id,))
+        self.assertEqual(self.cc.fetchone(), {'status': 'downloaded', 'reason': None})
+
+    async def test_cancel_inflight_candidate_stops_download_before_persistence(self):
+        started, stopped = asyncio.Event(), asyncio.Event()
+        candidate = self.candidate
+
+        class Adapter:
+            async def discover_documents(self, company, products):
+                return {'candidates': [candidate], 'searchedPages': [candidate['sourcePageUrl']]}
+
+        async def download(url, **kwargs):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        self.ingestion.download = download
+        worker = CompanyDocumentProcessor(test_crawl_url(), Adapter(), self.ingestion, self.review)
+        running = asyncio.create_task(worker.process(self.task_id))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=3)
+            await asyncio.to_thread(self.tasks.cancel, self.task_id)
+            await asyncio.wait_for(running, timeout=3)
+        finally:
+            if not running.done():
+                running.cancel()
+                await asyncio.gather(running, return_exceptions=True)
+
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(self.tasks.get(self.task_id)['status'], 'cancelled')
+        self.assertEqual(self.ingestion.storage.objects, {})
+        self.cc.execute('SELECT COUNT(*) AS n FROM document_failure WHERE task_id=%s', (self.task_id,))
+        self.assertEqual(self.cc.fetchone()['n'], 0)
 
     async def test_api_to_worker_company_document_flow_for_aia_and_chinalife(self):
         from baoxian_api.app import create_app

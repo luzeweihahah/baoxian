@@ -3,17 +3,36 @@ import asyncio
 import httpx
 
 
+def _size_failure(max_bytes, *, declared=None, received=None):
+    message = f'文件超过大小上限 {max_bytes} 字节'
+    result = {'ok': False, 'reason': 'too_large', 'maxBytes': max_bytes}
+    if declared is not None:
+        result['declaredBytes'] = declared
+        message += f'，响应声明 {declared} 字节'
+    else:
+        result['receivedBytes'] = received
+        message += f'，已接收至少 {received} 字节'
+    return {**result, 'message': message}
+
+
 async def download_pdf(url, *, client, timeout_ms=30000, max_bytes=20 * 1024 * 1024):
     try:
         async with client.stream('GET', url, follow_redirects=True, timeout=timeout_ms / 1000, headers={'accept': 'application/pdf,application/octet-stream;q=0.9,*/*;q=0.1'}) as response:
             if not response.is_success:
                 return {'ok': False, 'reason': 'http', 'message': f'HTTP {response.status_code}'}
             content_type = response.headers.get('content-type', '')
+            if response.headers.get('content-encoding', 'identity').lower() == 'identity':
+                try:
+                    declared_bytes = int(response.headers.get('content-length', ''))
+                except ValueError:
+                    declared_bytes = 0
+                if declared_bytes > max_bytes:
+                    return _size_failure(max_bytes, declared=declared_bytes)
             chunks, size = [], 0
             async for chunk in response.aiter_bytes():
                 size += len(chunk)
                 if size > max_bytes:
-                    return {'ok': False, 'reason': 'too_large', 'message': f'文件超过大小上限 {max_bytes} 字节'}
+                    return _size_failure(max_bytes, received=size)
                 chunks.append(chunk)
             body = b''.join(chunks)
             if not body:
