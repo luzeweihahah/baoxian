@@ -6,21 +6,61 @@ import uuid
 from urllib.parse import urljoin, urlsplit
 
 from .company_adapter import normalize_text
+from .company_gateway import CompanyHttpError
 
 ENDPOINT = 'https://cws.aia.com.cn/mypage/productpublish/list'
+DISCLOSURE = 'https://www.aia.com.cn/zh-cn/gongkaixinxipilou/jibenxinxi/chanpinjibenxinxi/'
 DOCUMENTS = (('productItem', 'clause'), ('productInstruction', 'prospectus'), ('ratesTable', 'rate_table'), ('cashValueTable', 'cash_value_table'))
-STATUS_QUERIES = (('在售', {'on_sale'}), ('停售', {'stopped', 'off_sale', 'disabled'}))
+STATUS_QUERIES = {
+    '在售': ('在售', 'zaishouchanpin', {'on_sale'}, ('在售',)),
+    '停售': ('停售及其他', 'tingshoujiqita', {'stopped', 'off_sale', 'disabled'}, ('停售', '停用', '停售及其他')),
+}
+LATEST_VERSION_NOTICE = '说明：下述产品披露材料为最新版本'
 
 
-def _row_matches_status(row, requested_status):
-    source_status = row.get('productStatus')
-    if not source_status:
-        return True
-    if source_status == '在售':
-        return requested_status == '在售'
-    if source_status in ('停售', '停用'):
-        return requested_status == '停售'
-    return False
+def _read_page(body, page_index, page_size):
+    parsed = json.loads(body)
+    published = parsed.get('product_publish') if isinstance(parsed, dict) else None
+    if (not isinstance(published, dict) or str(parsed.get('success')).lower() != 'true'
+            or not isinstance(published.get('records'), list)):
+        raise ValueError('友邦资料目录响应无效')
+    rows = published['records']
+    total = published.get('totalPage')
+    index = published.get('index', page_index)
+    size = published.get('pageSize', page_size)
+    if not re.fullmatch(r'[0-9]+', str(total)) or str(index) != str(page_index) or str(size) != str(page_size):
+        raise ValueError('友邦资料目录返回的分页参数无效')
+    total_pages = int(total)
+    if page_index >= max(1, total_pages) or len(rows) > page_size or (total_pages == 0 and rows):
+        raise ValueError('友邦资料目录返回的页码或总页数与记录不符')
+    return total_pages, rows
+
+
+def _attachments(row, product_ids, source_ref, source_status, page_url, snapshot, version_evidence):
+    name = row['productName']
+    for field, kind in DOCUMENTS:
+        raw = row.get(field)
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        value = raw.strip()
+        if not re.search(r'\.pdf(?:[?#]|$)', value, re.I):
+            value += '.pdf'
+        try:
+            url = urljoin('https://www.aia.com.cn/content/dam/cn/zh-cn/docs/public-disclosure/', value)
+            if urlsplit(url).scheme not in ('http', 'https'):
+                continue
+        except ValueError:
+            continue
+        candidate = {
+            'productIds': product_ids, 'type': kind, 'title': f'{name} {kind}', 'downloadUrl': url,
+            'sourcePageUrl': page_url, 'snapshotKind': 'api_response',
+            'sourceText': f'{name} ({source_status}): {field}', 'snapshotHtml': snapshot,
+            'sourceRef': {**source_ref, 'field': field},
+            'matchStatus': 'ambiguous' if len(product_ids) > 1 else 'matched' if product_ids else 'unmatched',
+        }
+        if version_evidence:
+            candidate.update(versionStatus='current', versionEvidence=version_evidence)
+        yield candidate
 
 
 class AiaAdapter:
@@ -30,67 +70,146 @@ class AiaAdapter:
         self.gateway = gateway
         self.request_id_factory = request_id_factory or (lambda: str(uuid.uuid4()))
 
-    async def discover_documents(self, company, products):
-        candidates, searched, found = [], [], set()
-        searchable = [product for product in products if any(product.get('salesStatus') in statuses for _, statuses in STATUS_QUERIES)]
-        searchable_ids = {product['id'] for product in searchable}
-        unsearched = [product for product in products if product['id'] not in searchable_ids]
-        searched_product_ids = set()
-        page_failures = []
-        searched_statuses = []
-        for source_status, accepted_product_statuses in STATUS_QUERIES:
-            status_products = [product for product in products if product.get('salesStatus') in accepted_product_statuses]
-            if not status_products:
+    async def query_catalog(self, company, products, *, sales_status, page_index=0, page_size=100, keyword=''):
+        """Read one zero-based page. Reuse the same scope when following nextPageIndex.
+
+        Only a successful first page with no next page covers the whole query by itself.
+        A keyword can rule out only products whose names contain it literally.
+        Keep unmatched attachments available for review with empty productIds.
+        """
+        if not isinstance(sales_status, str) or sales_status not in STATUS_QUERIES:
+            raise ValueError('友邦目录销售状态须为在售或停售')
+        if type(page_index) is not int or page_index < 0 or type(page_size) is not int or not 1 <= page_size <= 100:
+            raise ValueError('友邦目录页码须为非负整数，每页条数须在 1 至 100 之间')
+        if not isinstance(keyword, str):
+            raise ValueError('友邦目录关键词须为字符串')
+        request_status, entry_path, product_statuses, row_statuses = STATUS_QUERIES[sales_status]
+        scoped_products = [product for product in products if product.get('salesStatus') in product_statuses]
+        product_ids = [product['id'] for product in scoped_products]
+        entry_url = DISCLOSURE + entry_path
+        receipt = {
+            'status': 'unsearched',
+            'queryScope': {
+                'companyId': company.get('id'), 'salesStatus': sales_status, 'requestStatus': request_status,
+                'pageIndex': page_index, 'pageSize': page_size, 'keyword': keyword, 'productIds': product_ids,
+            },
+            'entryUrl': entry_url, 'requestedUrl': ENDPOINT, 'sourcePageUrl': None, 'contentType': None,
+            'totalPages': None, 'nextPageIndex': None, 'rows': [], 'unmatchedRows': [], 'candidates': [],
+            'matchedProductIds': [], 'notFoundProductIds': [],
+            'unsearchedProductIds': [product['id'] for product in products if product['id'] not in product_ids],
+            'failure': None,
+        }
+        if not scoped_products:
+            return receipt
+
+        def failed(code, message, **details):
+            receipt['status'] = 'failed'
+            receipt['failure'] = {
+                'url': receipt['sourcePageUrl'] or ENDPOINT, 'code': code, 'productIds': product_ids,
+                'message': f'友邦{sales_status}目录第 {page_index + 1} 页读取失败：{message}', **details,
+            }
+            return receipt
+
+        body = json.dumps({'like': keyword, 'status': request_status, 'page': {'pageSize': page_size, 'index': page_index}}, ensure_ascii=False, separators=(',', ':'))
+        request_id = self.request_id_factory()
+        # The public frontend sorts JavaScript's UTF-16 code units before signing.
+        units = body.encode('utf-16-be', 'surrogatepass')
+        sorted_body = b''.join(sorted(units[i:i + 2] for i in range(0, len(units), 2))).decode('utf-16-be', 'replace')
+        signature = hashlib.md5(('1qaz@WSX#$%&#' + sorted_body + '##' + request_id).encode('utf-8')).hexdigest().upper()
+        request = {'method': 'POST', 'body': body, 'headers': {'content-type': 'application/json', 'origin': 'https://www.aia.com.cn', 'x-request-id': request_id, 'x-crp-sign': signature}}
+        try:
+            page = await self.gateway.fetch_page(ENDPOINT, request)
+        except CompanyHttpError as error:
+            return failed('http_error', str(error), httpStatus=error.status)
+        except Exception as error:
+            return failed('request_error', str(error))
+
+        if not isinstance(page, dict):
+            return failed('invalid_response', '友邦资料目录未返回可解析的响应正文')
+        receipt['sourcePageUrl'] = page.get('url') or ENDPOINT
+        receipt['contentType'] = page.get('contentType')
+        if not isinstance(page.get('html'), str):
+            return failed('invalid_response', '友邦资料目录未返回可解析的响应正文')
+        try:
+            total_pages, rows = _read_page(page['html'], page_index, page_size)
+        except ValueError as error:
+            return failed('invalid_response', str(error))
+        receipt.update(totalPages=total_pages, rows=rows,
+                       nextPageIndex=page_index + 1 if page_index + 1 < total_pages else None)
+        if not rows and total_pages > 1:
+            return failed('incomplete_page', '页面为空，但目录显示仍有结果')
+
+        matched_ids, invalid_row_indexes = set(), []
+        products_by_name = {}
+        for product in scoped_products:
+            products_by_name.setdefault(normalize_text(product['name']), []).append(product['id'])
+        snapshot = '<pre>' + html.escape(page['html'], quote=False) + '</pre>'
+        reference = {'entryUrl': entry_url, 'requestStatus': request_status, 'keyword': keyword,
+                     'pageSize': page_size, 'pageIndex': page_index}
+        # Both public entries explicitly label the materials as the latest versions.
+        version_evidence = {'sourcePageUrl': entry_url, 'sourceText': LATEST_VERSION_NOTICE}
+        for row_index, row in enumerate(rows):
+            name = row.get('productName') if isinstance(row, dict) else None
+            name_key = normalize_text(name) if isinstance(name, str) else ''
+            if not name_key:
+                receipt['unmatchedRows'].append(row)
+                invalid_row_indexes.append(row_index)
                 continue
-            status_product_ids = [product['id'] for product in status_products]
-            index = 0
-            while True:
-                body = json.dumps({'like': '', 'status': source_status, 'page': {'pageSize': 100, 'index': index}}, ensure_ascii=False, separators=(',', ':'))
-                request_id = self.request_id_factory()
-                signature = hashlib.md5(('1qaz@WSX#$%&#' + ''.join(sorted(body)) + '##' + request_id).encode('utf-8')).hexdigest().upper()
-                request = {'method': 'POST', 'body': body, 'headers': {'content-type': 'application/json', 'origin': 'https://www.aia.com.cn', 'x-request-id': request_id, 'x-crp-sign': signature}}
-                try:
-                    page = await self.gateway.fetch_page(ENDPOINT, request)
-                    parsed = json.loads(page['html'])
-                    published = parsed.get('product_publish')
-                    if str(parsed.get('success')).lower() != 'true' or not isinstance(published, dict) or not isinstance(published.get('records'), list):
-                        raise ValueError('友邦资料目录响应无效')
-                    total_pages = int(published.get('totalPage') or 1)
-                    rows = published['records']
-                except Exception as error:
-                    page_failures.append({'url': ENDPOINT, 'message': f'友邦{source_status}目录第 {index + 1} 页读取失败：{error}', 'productIds': status_product_ids})
+            row_status = row.get('productStatus')
+            in_status = not row_status or row_status in row_statuses
+            matches = products_by_name.get(name_key, []) if in_status else []
+            if not matches:
+                receipt['unmatchedRows'].append(row)
+            matched_ids.update(matches)
+            receipt['candidates'].extend(_attachments(
+                row, matches, {**reference, 'rowIndex': row_index}, sales_status,
+                receipt['sourcePageUrl'], snapshot, version_evidence if in_status else None,
+            ))
+
+        receipt['matchedProductIds'] = [product_id for product_id in product_ids if product_id in matched_ids]
+        if invalid_row_indexes:
+            return failed('invalid_response', '官网行缺少可识别的产品名称', rowIndexes=invalid_row_indexes)
+        receipt['status'] = 'complete' if page_index == 0 and receipt['nextPageIndex'] is None else 'partial'
+        if receipt['status'] == 'complete':
+            receipt['notFoundProductIds'] = [product['id'] for product in scoped_products
+                                             if product['id'] not in matched_ids and keyword in product['name']]
+        return receipt
+
+    async def discover_documents(self, company, products):
+        candidates, searched_pages, searched_statuses, page_failures = [], [], [], []
+        searched_ids, completed_ids, found_ids = set(), set(), set()
+        for sales_status in STATUS_QUERIES:
+            page_index = 0
+            while page_index is not None:
+                receipt = await self.query_catalog(company, products, sales_status=sales_status, page_index=page_index)
+                if receipt['status'] == 'unsearched':
                     break
-                searched.append(page['url'])
-                if source_status not in searched_statuses:
-                    searched_statuses.append(source_status)
-                searched_product_ids.update(status_product_ids)
-                if not rows and total_pages > 1 and index < total_pages:
-                    page_failures.append({'url': ENDPOINT, 'message': f'友邦{source_status}目录第 {index + 1} 页为空，但目录显示仍有结果', 'productIds': status_product_ids})
+                product_ids = receipt['queryScope']['productIds']
+                if receipt['totalPages'] is not None:
+                    searched_pages.append(receipt['sourcePageUrl'])
+                    searched_ids.update(product_ids)
+                    if sales_status not in searched_statuses:
+                        searched_statuses.append(sales_status)
+                candidates.extend(candidate for candidate in receipt['candidates'] if candidate['productIds'])
+                found_ids.update(receipt['matchedProductIds'])
+                if receipt['failure']:
+                    page_failures.append(receipt['failure'])
                     break
-                snapshot = '<pre>' + html.escape(page['html'], quote=False) + '</pre>'
-                for row in rows:
-                    if not isinstance(row, dict) or not isinstance(row.get('productName'), str) or not _row_matches_status(row, source_status):
-                        continue
-                    matched = [product for product in status_products if normalize_text(product['name']) == normalize_text(row['productName'])]
-                    if not matched:
-                        continue
-                    found.update(product['id'] for product in matched)
-                    for field, kind in DOCUMENTS:
-                        raw = row.get(field)
-                        if not isinstance(raw, str) or not raw.strip(): continue
-                        value = raw.strip()
-                        if not re.search(r'\.pdf(?:[?#]|$)', value, re.I): value += '.pdf'
-                        url = urljoin('https://www.aia.com.cn/content/dam/cn/zh-cn/docs/public-disclosure/', value)
-                        if urlsplit(url).scheme not in ('http', 'https'): continue
-                        candidates.append({'productIds': [product['id'] for product in matched], 'type': kind, 'title': f"{row['productName']} {kind}", 'downloadUrl': url, 'sourcePageUrl': page['url'], 'snapshotKind': 'api_response', 'sourceText': f"{row['productName']} ({source_status}): {field}", 'snapshotHtml': snapshot})
-                index += 1
-                if not rows or index >= total_pages: break
+                page_index = receipt['nextPageIndex']
+                if page_index is None:
+                    completed_ids.update(product_ids)
+
+        accepted_statuses = set().union(*(query[2] for query in STATUS_QUERIES.values()))
+        searchable = [product for product in products if product.get('salesStatus') in accepted_statuses]
+        searchable_ids = {product['id'] for product in searchable}
+        failed_ids = {product_id for failure in page_failures for product_id in failure['productIds']}
+        missing_ids = completed_ids - found_ids - failed_ids
         return {
             'candidates': candidates,
-            'searchedPages': searched,
+            'searchedPages': searched_pages,
             'searchedSalesStatuses': searched_statuses,
-            'searchedProductIds': [product['id'] for product in searchable if product['id'] in searched_product_ids],
-            'notFoundProductIds': [product['id'] for product in searchable if product['id'] in searched_product_ids and product['id'] not in found and all(product['id'] not in failure['productIds'] for failure in page_failures)],
-            'unsearchedProductIds': [product['id'] for product in unsearched],
+            'searchedProductIds': [product['id'] for product in searchable if product['id'] in searched_ids],
+            'notFoundProductIds': [product['id'] for product in searchable if product['id'] in missing_ids],
+            'unsearchedProductIds': [product['id'] for product in products if product['id'] not in searchable_ids],
             'pageFailures': page_failures,
         }

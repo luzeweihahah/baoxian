@@ -25,7 +25,11 @@ class PaginationFailureTests(unittest.IsolatedAsyncioTestCase):
                             return {'url': url, 'html': json.dumps(data, ensure_ascii=False)}
                     gateway = Gateway()
                     adapter = AiaAdapter(gateway) if company == 'aia' else ChinaLifeAdapter(gateway)
-                    result = await adapter.discover_documents({'id': 1}, [{'id': 10, 'name': '测试产品', 'salesStatus': 'on_sale'}] if company == 'aia' else [{'id': 10, 'name': '测试产品'}])
+                    products = [{'id': 10, 'name': '测试产品'}]
+                    if company == 'aia':
+                        products[0]['salesStatus'] = 'on_sale'
+                        products.append({'id': 11, 'name': '待继续检索的产品', 'salesStatus': 'on_sale'})
+                    result = await adapter.discover_documents({'id': 1}, products)
                     self.assertEqual(gateway.calls, 2)
                     self.assertEqual(len(result['candidates']), 1)
                     self.assertEqual(result['candidates'][0]['productIds'], [10])
@@ -34,6 +38,9 @@ class PaginationFailureTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn('2', result['pageFailures'][0]['message'])
                     if company == 'chinalife':
                         self.assertEqual(parse_qs(urlsplit(result['pageFailures'][0]['url']).query)['page'], ['2'])
+                    else:
+                        self.assertEqual(result['pageFailures'][0]['productIds'], [10, 11])
+                        self.assertEqual(result['notFoundProductIds'], [])
 
     async def test_premature_empty_page_preserves_results_and_reports_incomplete_scope(self):
         for company in ('aia', 'chinalife'):
