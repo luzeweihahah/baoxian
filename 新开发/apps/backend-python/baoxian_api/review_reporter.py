@@ -229,11 +229,12 @@ class MySQLReviewReporter(MySQLCompanyService):
     def record_document_attribution(self, task_id, candidate, document_id=None, source_id=None):
         with self._connect() as connection:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT * FROM review_item WHERE status='pending' AND type='document_attribution'")
+                cursor.execute("SELECT * FROM review_item WHERE status='pending' AND type='document_attribution' ORDER BY id")
                 for row in cursor.fetchall():
                     payload = json.loads(row['payload']) if isinstance(row['payload'], str) else row['payload']
-                    existing = payload.get('candidate', {})
-                    if existing.get('downloadUrl') == candidate['downloadUrl'] and existing.get('sourcePageUrl') == candidate['sourcePageUrl']:
+                    # A replay has its own snapshot row, while the review keeps the first matching source.
+                    if (payload.get('documentId') == document_id and payload.get('candidate') == candidate
+                            and (payload.get('sourceId') is None) == (source_id is None)):
                         item = public_row(row)
                         item['payload'] = payload
                         return item

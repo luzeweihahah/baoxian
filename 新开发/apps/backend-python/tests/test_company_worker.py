@@ -3,7 +3,7 @@ import hashlib
 import json
 import unittest
 from uuid import uuid4
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import redis.asyncio as redis
@@ -24,7 +24,7 @@ from baoxian_api.document_ingestion import DocumentIngestionService
 from baoxian_api.products import MySQLProductService
 from baoxian_api.tasks import MySQLTaskService
 from baoxian_api.review_reporter import MySQLReviewReporter
-from baoxian_api.company_worker import CompanyDocumentProcessor
+from baoxian_api.company_worker import CompanyDocumentProcessor, CompanyTaskCancelled
 
 
 class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -62,6 +62,31 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.pc.execute('DELETE FROM product WHERE id=%s', (self.other_product_id,))
         self.pc.execute('DELETE FROM company WHERE id=%s AND name=%s', (self.company_id, self.name))
         self.cc.close(); self.crawl.close(); self.pc.close(); self.product.close()
+
+    async def test_acquire_rejects_invalid_bound_task_before_candidate_io(self):
+        limiter = AsyncMock()
+        self.ingestion.download = AsyncMock(return_value={'ok': False, 'reason': 'cancelled', 'message': 'cancelled'})
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review, limiter)
+        for task_type, status, company_id, product_ids, error in (
+            ('company_site_discovery', 'queued', self.company_id, [self.product_id], ValueError),
+            ('company_documents', 'queued', self.company_id + 1, [self.product_id], ValueError),
+            ('company_documents', 'queued', self.company_id, [self.product_id, self.product_id + 1], ValueError),
+            ('company_documents', 'cancelled', self.company_id, [self.product_id], CompanyTaskCancelled),
+        ):
+            with self.subTest(task_type=task_type, status=status, company_id=company_id, product_ids=product_ids):
+                self.cc.execute('UPDATE crawl_task SET type=%s,status=%s WHERE id=%s', (task_type, status, self.task_id))
+                with self.assertRaises(error):
+                    await processor.acquire_candidate(
+                        company_id, {**self.candidate, 'productIds': product_ids}, task_id=self.task_id,
+                    )
+        limiter.wait.assert_not_awaited()
+        self.ingestion.download.assert_not_awaited()
+        self.assertEqual(self.ingestion.storage.objects, {})
+
+        independent = await processor.acquire_candidate(self.company_id, self.candidate, task_id=None)
+        self.assertEqual(independent, {'status': 'failed', 'reason': 'cancelled', 'message': 'cancelled'})
+        limiter.wait.assert_awaited_once()
+        self.ingestion.download.assert_awaited_once()
 
     async def test_acquire_cash_value_candidate_reuses_pdf_and_reads_same_source_layout(self):
         from baoxian_api.app import create_app
@@ -117,6 +142,8 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.pc.execute("INSERT INTO product (company_id,name,normalized_name,sales_status,status_fetched_at,source_url,category_code,category_name) VALUES (%s,%s,%s,'stopped',UTC_TIMESTAMP(),'https://example.test','test','测试')",
                         (self.company_id, self.name, self.name))
         self.other_product_id = self.pc.lastrowid
+        self.scope['products'].append({'id': self.other_product_id, 'name': self.name, 'salesStatus': 'stopped'})
+        self.cc.execute('UPDATE crawl_task SET scope=%s WHERE id=%s', (json.dumps(self.scope), self.task_id))
         candidate = {**self.candidate, 'productIds': [self.product_id, self.other_product_id]}
         saved = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
         replay = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
@@ -125,6 +152,9 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['attributionStatus'], 'pending')
         self.assertEqual(replay['reviewItemId'], saved['reviewItemId'])
         self.assertEqual(replay['documentId'], saved['documentId'])
+        self.assertNotEqual(replay['sourceId'], saved['sourceId'])
+        self.assertEqual(saved['reviewSourceId'], saved['sourceId'])
+        self.assertEqual(replay['reviewSourceId'], saved['sourceId'])
         self.pc.execute('SELECT product_id FROM document WHERE id=%s', (saved['documentId'],))
         self.assertIsNone(self.pc.fetchone()['product_id'])
         self.cc.execute('SELECT document_id,product_ids FROM document_snapshot WHERE id=%s', (saved['sourceId'],))
@@ -135,6 +165,64 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         item = self.cc.fetchone()
         self.assertEqual(item['status'], 'pending')
         self.assertEqual(json.loads(item['payload'])['sourceId'], saved['sourceId'])
+
+    async def test_acquire_ambiguous_candidate_with_one_writable_product_stays_pending(self):
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
+        self.pc.execute("INSERT INTO product (company_id,name,normalized_name,sales_status,status_fetched_at,source_url,category_code,category_name) VALUES (%s,%s,%s,'on_sale',UTC_TIMESTAMP(),'https://example.test','test','测试')",
+                        (self.company_id, self.name, self.name))
+        self.other_product_id = self.pc.lastrowid
+        identity_ids = [self.product_id, self.other_product_id]
+        candidate = {**self.candidate, 'matchStatus': 'ambiguous', 'identityCandidateProductIds': identity_ids,
+                     'shared': True}
+        saved = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+
+        self.assertEqual(saved['attributionStatus'], 'pending')
+        self.assertNotIn('linkedProductIds', saved)
+        self.pc.execute('SELECT product_id FROM document WHERE id=%s', (saved['documentId'],))
+        self.assertIsNone(self.pc.fetchone()['product_id'])
+        self.cc.execute('SELECT payload FROM review_item WHERE id=%s', (saved['reviewItemId'],))
+        evidence = json.loads(self.cc.fetchone()['payload'])['candidate']
+        self.assertEqual(evidence['productIds'], [self.product_id])
+        self.assertEqual(evidence['identityCandidateProductIds'], identity_ids)
+        self.assertFalse(evidence.get('shared', False))
+        self.cc.execute('SELECT product_id,status FROM product_document_status WHERE task_id=%s', (self.task_id,))
+        self.assertEqual(self.cc.fetchall(), [{'product_id': self.product_id, 'status': 'attribution_pending'}])
+
+    async def test_acquire_changed_pending_document_and_evidence_can_resolve_new_version(self):
+        from baoxian_api.documents import DocumentService
+
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, reporter)
+        candidate = {**self.candidate, 'productIds': []}
+        first_body = b'%PDF-first-' + self.name.encode()
+        new_body = b'%PDF-updated-' + self.name.encode()
+        self.ingestion.download = AsyncMock(side_effect=[
+            {'ok': True, 'body': body, 'contentType': 'application/pdf'}
+            for body in (first_body, new_body, new_body)
+        ])
+        first = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+        new = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+        revised_evidence = {**candidate, 'sourceText': '新版归属证据', 'snapshotHtml': '<html>新归属证据</html>'}
+        revised = await processor.acquire_candidate(self.company_id, revised_evidence, task_id=self.task_id)
+
+        self.assertNotEqual(first['documentId'], new['documentId'])
+        self.assertEqual(new['documentId'], revised['documentId'])
+        self.assertEqual(len({item['reviewItemId'] for item in (first, new, revised)}), 3)
+        for result in (first, new, revised):
+            self.assertEqual(result['reviewSourceId'], result['sourceId'])
+        item = reporter.resolve(revised['reviewItemId'], {'action': 'assign', 'productId': self.product_id})['item']
+        self.assertEqual(item['payload']['candidate'], revised_evidence)
+        self.assertEqual(item['payload']['documentId'], revised['documentId'])
+        self.assertEqual(item['payload']['sourceId'], revised['sourceId'])
+        self.pc.execute('SELECT product_id FROM document WHERE id=%s', (first['documentId'],))
+        self.assertIsNone(self.pc.fetchone()['product_id'])
+        self.pc.execute('SELECT product_id FROM document WHERE id=%s', (revised['documentId'],))
+        self.assertEqual(self.pc.fetchone()['product_id'], self.product_id)
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.ingestion.storage)
+        pdf = await documents.get_file(item['payload']['documentId'])
+        snapshot = await documents.get_snapshot(item['payload']['sourceId'])
+        self.assertEqual(pdf['body'], new_body)
+        self.assertEqual(snapshot, revised_evidence['snapshotHtml'])
 
     async def test_acquire_oversize_reports_failure_without_overwriting_downloaded_material(self):
         from baoxian_api.downloader import download_pdf

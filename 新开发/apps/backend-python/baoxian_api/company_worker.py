@@ -34,6 +34,20 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             raise CompanyTaskCancelled()
         return task
 
+    async def validate_acquisition_scope(self, company_id, product_ids, *, task_id):
+        """Return the bound task after validation, or None for an independent call."""
+        if task_id is None:
+            return None
+        task = await self._check_cancelled(task_id)
+        if task['type'] != 'company_documents':
+            raise ValueError('acquisition_requires_company_documents_task')
+        scope = task['scope']
+        if (scope.get('company') or {}).get('id') != company_id:
+            raise ValueError('acquisition_company_outside_task_scope')
+        if not {product['id'] for product in scope.get('products', [])}.issuperset(product_ids):
+            raise ValueError('acquisition_products_outside_task_scope')
+        return task
+
     async def _await_with_cancellation(self, task_id, operation):
         if task_id is None:
             return await operation
@@ -50,18 +64,20 @@ class CompanyDocumentProcessor(MySQLCompanyService):
 
     async def acquire_candidate(self, company_id, candidate, *, task_id, config=None):
         """Persist one discovered candidate and its evidence, leaving task aggregation to the caller."""
-        if task_id is not None:
-            task = await self._check_cancelled(task_id)
-            if config is None:
-                config = task.get('config')
+        ids = candidate['productIds']
+        task = await self.validate_acquisition_scope(company_id, ids, task_id=task_id)
+        if config is None and task is not None:
+            config = task.get('config')
         config = config or {}
         if self.rate_limiter is not None:
             await self._await_with_cancellation(
                 task_id, self.rate_limiter.wait(urlsplit(candidate['downloadUrl']).netloc, config.get('domainIntervalMs', 0)),
             )
 
-        ids = candidate['productIds']
-        product_id = ids[0] if len(ids) == 1 else None
+        ambiguous = candidate.get('matchStatus') == 'ambiguous'
+        if ambiguous and candidate.get('shared'):
+            candidate = {**candidate, 'shared': False}
+        product_id = ids[0] if len(ids) == 1 and not ambiguous else None
         shared = candidate.get('shared') is True and len(ids) > 1
         result = await self._await_with_cancellation(
             task_id,
@@ -89,7 +105,10 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         item = await asyncio.to_thread(
             self.review.record_document_attribution, task_id, candidate, result['documentId'], result['sourceId'],
         )
-        return {**result, 'attributionStatus': 'pending', 'reviewItemId': item['id'], 'versionStatus': version}
+        return {
+            **result, 'attributionStatus': 'pending', 'reviewItemId': item['id'],
+            'reviewSourceId': item['payload']['sourceId'], 'versionStatus': version,
+        }
 
     async def process(self, task_id):
         task = await asyncio.to_thread(self.tasks.get, task_id)
