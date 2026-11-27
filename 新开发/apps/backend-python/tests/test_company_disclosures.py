@@ -47,7 +47,9 @@ class CompanyDisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.routes[url] = httpx.Response(200, text=html, headers={'content-type': 'text/html; charset=utf-8'})
 
     def read_result(self, result):
-        self.assertEqual(json.loads((self.output / result['resultPath']).read_text(encoding='utf-8')), result)
+        path = Path(result['resultPath'])
+        self.assertFalse(path.is_absolute())
+        self.assertEqual(json.loads((self.output / path).read_text(encoding='utf-8')), result)
 
     async def test_discovers_only_requested_periods_and_preserves_report_versions(self):
         self.html(SOLVENCY_URL, listing(
@@ -97,11 +99,16 @@ class CompanyDisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, [PROFILE_URL])
         self.read_result(result)
 
-    async def test_acquires_pdf_and_keeps_ratings_in_their_explicit_periods(self):
-        self.html(SOLVENCY_URL, listing(('2026年3季度偿付能力报告摘要（更正）', '/corrected.pdf', '2026-11-13')))
+    async def test_acquires_pdf_in_deep_task_dir_and_keeps_explicit_rating_periods(self):
+        self.output = (self.output / 'orca' / 'workspaces' / '保险项目' / 'upstream-review-engineering'
+                       / '新开发' / '.runtime' / 'task-20261127-04d0055' / 'd')
+        self.service = AiaCompanyDisclosures(132, gateway=self.service.gateway, output_dir=self.output)
+        directory_html = listing(('2026年3季度偿付能力报告摘要（更正）', '/corrected.pdf', '2026-11-13'))
+        self.html(SOLVENCY_URL, directory_html)
         body = b'%PDF-1.7\nbody'
         self.routes['https://www.aia.com.cn/corrected.pdf'] = httpx.Response(200, content=body)
         discovery = await self.service.discover(kind='solvency', periods=['2026-Q3'])
+        self.read_result(discovery)
         pages = [
             '保险公司偿付能力报告摘要\n友邦人寿保险有限公司\n2026 第 3 季度',
             '三、主要指标表\n（一）偿付能力充足率指标\n单位：万元、%\n项目 本季度数 上季度数 下季度预测数\n'
@@ -126,8 +133,13 @@ class CompanyDisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['facts']['riskRatings'][-1]['evidence']['page'], 3)
         source = result['original']
         self.assertEqual(source['sha256'], hashlib.sha256(body).hexdigest())
+        self.assertEqual(source['path'], f"sources/{source['sha256']}.pdf")
         self.assertEqual(source['sha256'], core['evidence']['sha256'])
+        self.assertEqual(source['path'], core['evidence']['path'])
         self.assertEqual((self.output / source['path']).read_bytes(), body)
+        listing_source = result['candidate']['disclosure']
+        self.assertEqual((self.output / listing_source['path']).read_bytes(), directory_html.encode('utf-8'))
+        self.assertEqual(Path(result['resultPath']).parent, Path('acquisitions'))
         self.assertEqual(self.waits, [('www.aia.com.cn', 2)] * 2)
         self.read_result(result)
 

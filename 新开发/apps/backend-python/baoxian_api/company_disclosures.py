@@ -311,7 +311,8 @@ class AiaCompanyDisclosures:
             await asyncio.to_thread(self._acquire_profile, candidate, result)
         else:
             await self._acquire_report(candidate, result)
-        return await self._write_result(result, f'acquisitions/{candidate_id}/{_digest(_json_bytes(result))}.json')
+        receipt_id = _digest(_json_bytes(result))
+        return await self._write_result(result, f'acquisitions/{receipt_id}.json')
 
     def _acquire_profile(self, candidate, result):
         source = candidate['disclosure']
