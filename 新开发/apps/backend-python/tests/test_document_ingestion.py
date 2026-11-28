@@ -471,6 +471,66 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
             self.pc.execute('DELETE FROM document WHERE product_id=%s', (second_id,))
             self.pc.execute('DELETE FROM product WHERE id=%s', (second_id,))
 
+    async def test_shared_link_uses_original_receipt_order_when_copying_to_an_existing_alias(self):
+        from unittest.mock import AsyncMock
+
+        alias = {**self.candidate, 'downloadUrl': self.candidate['downloadUrl'] + '?mirror=1'}
+        known = await self.service.ingest_candidate(self.company_id, alias, product_id=self.product_id, task_id=self.task_id)
+        old = {**self.candidate, 'shared': True, 'productIds': [], 'snapshotHtml': '<html>old shared page</html>',
+               'officialProductUrl': 'https://example.test/product/old'}
+        retained = await self.service.ingest_candidate(self.company_id, old, task_id=self.task_id)
+        self.assertNotEqual(retained['documentId'], known['documentId'])
+        self.service.download = AsyncMock(return_value={
+            'ok': True, 'body': b'%PDF-new', 'contentType': 'application/pdf',
+        })
+        new = {**self.candidate, 'officialProductUrl': 'https://example.test/product/new'}
+        current = await self.service.ingest_candidate(self.company_id, new, product_id=self.product_id, task_id=self.task_id)
+        self.cc.execute("""
+            UPDATE document_snapshot s JOIN document_snapshot n ON n.id=%s
+            SET s.fetched_at=n.fetched_at WHERE s.id=%s
+            """, (current['sourceId'], retained['sourceId']))
+        self.assertLess(retained['sourceId'], current['sourceId'])
+        for _ in range(2):
+            await self.service.link_to_product(
+                self.product_id, retained['documentId'], retained['sourceId'], old, task_id=self.task_id,
+            )
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+        self.assertEqual([row['documentId'] for row in detail['sources']], [current['documentId']])
+        self.assertEqual([row['documentId'] for row in detail['history']], [known['documentId']])
+        self.assertEqual(detail['officialProductUrl'], new['officialProductUrl'])
+        copied_id = detail['history'][0]['id']
+        self.assertGreater(copied_id, current['sourceId'])
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.storage)
+        self.assertEqual(await documents.get_snapshot(copied_id), '<html>old shared page</html>')
+        self.assertEqual((await documents.get_file(known['documentId']))['body'], b'%PDF-example')
+
+    async def test_shared_link_rolls_back_version_and_copied_snapshot_on_failure(self):
+        existing = await self.service.ingest_candidate(
+            self.company_id, {**self.candidate, 'versionStatus': 'historical'},
+            product_id=self.product_id, task_id=self.task_id,
+        )
+        candidate = {**self.candidate, 'productIds': [], 'snapshotHtml': '<html>shared</html>'}
+        retained = await self.service.ingest_candidate(self.company_id, candidate, task_id=self.task_id)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.storage)
+        with self.assertRaises(ValueError):
+            await self.service.link_to_product(
+                self.product_id, retained['documentId'], retained['sourceId'],
+                {**candidate, 'officialProductUrl': 'https://['}, task_id=self.task_id,
+            )
+        self.assertEqual(products.get(self.product_id)['sources'], [])
+        sources = await documents.list_sources(existing['documentId'])
+        self.assertEqual([row['id'] for row in sources], [existing['sourceId']])
+        self.assertEqual(await documents.get_snapshot(retained['sourceId']), '<html>shared</html>')
+
+        await self.service.link_to_product(
+            self.product_id, retained['documentId'], retained['sourceId'], candidate, task_id=self.task_id,
+        )
+        detail = products.get(self.product_id)
+        self.assertEqual([row['documentId'] for row in detail['sources']], [existing['documentId']])
+        self.assertEqual(detail['materials'][0]['status'], 'downloaded')
+        self.assertEqual(await documents.get_snapshot(detail['sources'][0]['id']), '<html>shared</html>')
+
     async def test_downloaded_status_is_not_overwritten_by_later_missing_or_failure(self):
         await self.service.ingest_candidate(self.company_id, self.candidate, product_id=self.product_id, task_id=self.task_id)
         await self.service.mark_not_found(self.product_id, 'clause', self.task_id + 1)

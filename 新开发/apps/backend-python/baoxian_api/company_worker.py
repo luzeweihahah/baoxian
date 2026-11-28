@@ -100,9 +100,14 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         version = 'historical' if candidate.get('versionStatus') == 'historical' else 'current'
         if shared:
             for shared_id in ids:
-                await self.ingestion.link_to_product(shared_id, result['documentId'], result['sourceId'], candidate, task_id=task_id)
+                linked_version = await self.ingestion.link_to_product(
+                    shared_id, result['documentId'], result['sourceId'], candidate, task_id=task_id,
+                )
+                if shared_id == ids[0]:
+                    version = linked_version
         if product_id is not None or shared:
-            return {**result, 'attributionStatus': 'linked', 'linkedProductIds': ids, 'versionStatus': version}
+            return {**result, 'attributionStatus': 'linked', 'linkedProductIds': ids,
+                    'versionStatus': result.get('versionStatus') or version}
 
         for pending_id in ids:
             await self.ingestion.mark_attribution_pending(pending_id, candidate['type'], task_id)
@@ -185,7 +190,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                         failed_errors[failed_id] = f"{ingested['message']} · {candidate['downloadUrl']}"
                 elif ingested['attributionStatus'] == 'pending':
                     pending_ids.update(candidate['productIds'])
-                elif ingested['versionStatus'] != 'historical':
+                elif candidate.get('versionStatus') != 'historical':
+                    # A successful download still counts for this task if a newer version is already current.
                     downloaded_ids.update(ingested['linkedProductIds'])
             await asyncio.to_thread(self._execute, "UPDATE crawl_task SET scope=JSON_SET(scope, '$.searchedPages', CAST(%s AS JSON), '$.searchedSalesStatuses', CAST(%s AS JSON), '$.searchedProductIds', CAST(%s AS JSON), '$.notFoundProductIds', CAST(%s AS JSON), '$.unsearchedProducts', CAST(%s AS JSON)),updated_at=UTC_TIMESTAMP() WHERE id=%s", (
                 json.dumps(result['searchedPages'], ensure_ascii=False),

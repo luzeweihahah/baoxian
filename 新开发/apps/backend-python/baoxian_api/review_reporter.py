@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 from datetime import datetime, timezone
 
 from .companies import MySQLCompanyService
+from .document_versions import ProductDocumentVersions
 from .ingestion import ProductIngestionService, normalize_product_name
 from .tasks import public_row
 
@@ -19,67 +20,16 @@ class MySQLReviewReporter(MySQLCompanyService):
         self.product_database_url = product_database_url
         self.crawl_database_url = database_url
 
-    def _product_table(self, table):
+    def _product_database(self):
         if self.product is None: raise RuntimeError('缺少产品数据库配置')
         product_options = self.product._connection_options
         if any(self._connection_options[key] != product_options[key] for key in ('host', 'port', 'user')):
             raise RuntimeError('产品库和运行库需位于同一 MySQL 实例并使用相同用户，才能原子处理待确认项')
         database = product_options['database'].replace('\x60', '\x60\x60')
-        return '\x60' + database + '\x60.\x60' + table + '\x60'
+        return '\x60' + database + '\x60'
 
-    def _receipt_order(self, cursor, document_table, snapshot, kind, digest):
-        # Snapshot IDs break ties within a second. Assignment can copy a snapshot
-        # to a deduplicated document, so use the first ID for the same receipt.
-        cursor.execute(f"""
-            SELECT MIN(s.id) AS receipt_id
-            FROM document_snapshot s JOIN {document_table} d ON d.id=s.document_id
-            WHERE s.task_id <=> %s AND s.fetched_at=%s AND CAST(s.download_url AS BINARY)=%s
-                AND s.snapshot_key=%s AND d.type=%s AND d.sha256=%s
-            """, (snapshot['task_id'], snapshot['fetched_at'], snapshot['download_url'],
-                  snapshot['snapshot_key'], kind, digest))
-        return snapshot['fetched_at'], cursor.fetchone()['receipt_id'] or snapshot['source_id']
-
-    def _current_source_versions(self, cursor, document_table, product_id, kind, download_url):
-        # A deduplicated row can carry evidence from more than one download URL.
-        cursor.execute(f"""
-            SELECT d.id, d.created_at, d.sha256,
-                s.id AS source_id, s.fetched_at, s.task_id, s.download_url, s.snapshot_key
-            FROM {document_table} d
-            LEFT JOIN document_snapshot s ON s.id=(
-                SELECT id FROM document_snapshot
-                WHERE document_id=d.id AND CAST(download_url AS BINARY)=%s
-                ORDER BY fetched_at,id LIMIT 1
-            )
-            WHERE d.product_id=%s AND d.type=%s AND d.link_status='current'
-                AND (s.id IS NOT NULL OR CAST(d.download_url AS BINARY)=%s)
-            """, (download_url, product_id, kind, download_url))
-        return cursor.fetchall()
-
-    def _source_version_changes(self, cursor, document_table, product_id, kind, original, snapshot, existing):
-        download_url = snapshot['download_url']
-        # Repeated downloads of the same hash from this URL retain its first
-        # observed version order, including when assignment reuses another row.
-        cursor.execute("""
-            SELECT id AS source_id, fetched_at, task_id, download_url, snapshot_key
-            FROM document_snapshot
-            WHERE document_id IN (%s,%s) AND CAST(download_url AS BINARY)=%s
-            ORDER BY fetched_at,id LIMIT 1
-            """, (original['id'], existing['id'] if existing else original['id'], download_url))
-        incoming = self._receipt_order(cursor, document_table, cursor.fetchone(), kind, original['sha256'])
-        obsolete = []
-        for peer in self._current_source_versions(cursor, document_table, product_id, kind, download_url):
-            if peer['sha256'] == original['sha256']:
-                continue
-            if peer['source_id'] is not None:
-                newer = self._receipt_order(cursor, document_table, peer, kind, peer['sha256']) > incoming
-            else:
-                # Legacy documents may predate snapshot retention. Compare
-                # their creation time, using document IDs within the same second.
-                newer = (peer['created_at'], peer['id']) > (incoming[0], original['id'])
-            if newer:
-                return True, []
-            obsolete.append(peer['id'])
-        return False, obsolete
+    def _product_table(self, table):
+        return self._product_database() + '.\x60' + table + '\x60'
 
     def resolve(self, item_id, resolution, operator='internal-token'):
         with self._connect() as connection:
@@ -114,51 +64,19 @@ class MySQLReviewReporter(MySQLCompanyService):
                         document_id, source_id = payload.get('documentId'), payload.get('sourceId')
                         if not document_id or not source_id: raise InvalidReviewResolutionError('该待确认项缺少已保存文件')
                         resolved_product_id = resolution['productId']
-                        product_table, document_table = self._product_table('product'), self._product_table('document')
-                        # Serialize confirmations for this product before reading its current versions.
-                        cursor.execute('SELECT * FROM ' + product_table + ' WHERE id=%s FOR UPDATE', (resolved_product_id,))
-                        product_row = cursor.fetchone()
+                        versions = ProductDocumentVersions(cursor, self._product_database())
+                        product_row = versions.lock_product(resolved_product_id)
                         if not product_row: raise InvalidReviewResolutionError('指定产品不存在')
                         product = public_row(product_row)
                         cursor.execute('SELECT * FROM document_snapshot WHERE id=%s FOR UPDATE', (source_id,))
                         snapshot = cursor.fetchone()
                         if not snapshot or snapshot['document_id'] != document_id: raise InvalidReviewResolutionError('该待确认项缺少对应快照')
-                        cursor.execute('SELECT * FROM ' + document_table + ' WHERE id=%s FOR UPDATE', (document_id,))
-                        original = cursor.fetchone()
+                        original = versions.lock_document(document_id)
                         if not original: raise InvalidReviewResolutionError('该待确认项缺少已保存文件')
                         candidate = payload['candidate']
                         if snapshot['download_url'] != candidate['downloadUrl']:
                             raise InvalidReviewResolutionError('该待确认项的下载地址与快照不一致')
-                        kind = candidate['type']
-                        historical = candidate.get('versionStatus') == 'historical'
-                        cursor.execute('SELECT id,link_status FROM ' + document_table + ' WHERE product_id=%s AND type=%s AND sha256=%s LIMIT 1', (resolved_product_id, kind, original['sha256']))
-                        existing = cursor.fetchone()
-                        obsolete = []
-                        if not historical:
-                            historical, obsolete = self._source_version_changes(
-                                cursor, document_table, resolved_product_id, kind, original, snapshot, existing,
-                            )
-                        link_status = 'historical' if historical else 'current'
-                        actual_id = existing['id'] if existing else None
-                        if actual_id is None and original['product_id'] is None:
-                            cursor.execute('UPDATE ' + document_table + ' SET product_id=%s,type=%s,link_status=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s AND product_id IS NULL', (resolved_product_id, kind, link_status, document_id))
-                            if cursor.rowcount: actual_id = document_id
-                        if actual_id is None:
-                            cursor.execute('INSERT INTO ' + document_table + ' (product_id,type,link_status,sha256,filename,mime_type,size,storage_key,source_url,download_url,page_title) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (resolved_product_id, kind, link_status, original['sha256'], original['filename'], original['mime_type'], original['size'], original['storage_key'], candidate.get('officialProductUrl') or original['source_url'], candidate['downloadUrl'], candidate['title']))
-                            actual_id = cursor.lastrowid
-                        if actual_id != document_id:
-                            cursor.execute('INSERT INTO document_snapshot (task_id,document_id,product_ids,source_url,download_url,snapshot_key,snapshot_kind,page_title,supporting_text,fetched_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (snapshot['task_id'], actual_id, json.dumps([resolved_product_id]), snapshot['source_url'], snapshot['download_url'], snapshot['snapshot_key'], snapshot['snapshot_kind'], snapshot['page_title'], snapshot['supporting_text'], snapshot['fetched_at']))
-                        official = candidate.get('officialProductUrl')
-                        if official:
-                            parsed = urlsplit(official)
-                            if parsed.scheme and parsed.netloc and (parsed.path not in ('', '/') or parsed.query):
-                                cursor.execute('UPDATE ' + product_table + ' SET official_product_url=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s', (official, resolved_product_id))
-                        if obsolete:
-                            cursor.execute(f"UPDATE {document_table} SET link_status='historical',updated_at=UTC_TIMESTAMP() WHERE id IN %s", (tuple(obsolete),))
-                        if existing and not historical and existing['link_status'] != link_status:
-                            cursor.execute(f'UPDATE {document_table} SET link_status=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s', (link_status, actual_id))
-                        if not historical:
-                            cursor.execute("INSERT INTO product_document_status (product_id,type,status,task_id) VALUES (%s,%s,'downloaded',%s) ON DUPLICATE KEY UPDATE status='downloaded',reason=NULL,task_id=VALUES(task_id),updated_at=UTC_TIMESTAMP()", (resolved_product_id, kind, item['task_id']))
+                        versions.assign(resolved_product_id, original, snapshot, candidate, item['task_id'])
                         product_ids = json.loads(snapshot['product_ids']) if isinstance(snapshot['product_ids'], str) else snapshot['product_ids']
                         if resolved_product_id not in product_ids:
                             cursor.execute('UPDATE document_snapshot SET product_ids=%s WHERE id=%s', (json.dumps([*product_ids, resolved_product_id]), source_id))

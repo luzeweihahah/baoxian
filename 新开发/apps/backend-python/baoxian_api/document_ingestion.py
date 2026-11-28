@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
+from .document_versions import ProductDocumentVersions
 
 
 class DocumentIngestionService:
@@ -26,7 +27,9 @@ class DocumentIngestionService:
         filename = urlsplit(candidate['downloadUrl']).path.rsplit('/', 1)[-1] or None
         with self.product._connect() as connection:
             with connection.cursor() as cursor:
-                cursor.execute('INSERT INTO document (product_id,type,link_status,sha256,filename,mime_type,size,storage_key,source_url,download_url,page_title) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (product_id, candidate['type'], 'historical' if candidate.get('versionStatus') == 'historical' else 'current', digest, filename, downloaded['contentType'], len(downloaded['body']), storage_key, candidate.get('officialProductUrl'), candidate['downloadUrl'], candidate['title']))
+                # A new product row becomes current only after evidence retention and version selection.
+                link_status = 'historical' if product_id is not None or candidate.get('versionStatus') == 'historical' else 'current'
+                cursor.execute('INSERT INTO document (product_id,type,link_status,sha256,filename,mime_type,size,storage_key,source_url,download_url,page_title) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (product_id, candidate['type'], link_status, digest, filename, downloaded['contentType'], len(downloaded['body']), storage_key, candidate.get('officialProductUrl'), candidate['downloadUrl'], candidate['title']))
                 document_id = cursor.lastrowid
                 cursor.execute('SELECT * FROM document WHERE id=%s', (document_id,))
                 return cursor.fetchone()
@@ -37,21 +40,30 @@ class DocumentIngestionService:
                 cursor.execute('INSERT INTO document_snapshot (task_id,document_id,product_ids,source_url,download_url,snapshot_key,snapshot_kind,page_title,supporting_text,fetched_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP())', (task_id, document_id, json.dumps(candidate['productIds']), candidate['sourcePageUrl'], candidate['downloadUrl'], snapshot_key, candidate.get('snapshotKind', 'webpage'), candidate['title'], candidate.get('sourceText')))
                 return cursor.lastrowid
 
-    def _link_existing(self, product_id, document_id, candidate, task_id):
-        historical = candidate.get('versionStatus') == 'historical'
-        with self.product._connect() as connection:
-            with connection.cursor() as cursor:
-                if candidate.get('officialProductUrl'):
-                    parsed = urlsplit(candidate['officialProductUrl'])
-                    if parsed.scheme and parsed.netloc and (parsed.path not in ('', '/') or parsed.query):
-                        cursor.execute('UPDATE product SET official_product_url=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s', (candidate['officialProductUrl'], product_id))
-                if not historical:
-                    cursor.execute("UPDATE document SET link_status='historical',updated_at=UTC_TIMESTAMP() WHERE product_id=%s AND type=%s AND download_url=%s AND id<>%s", (product_id, candidate['type'], candidate['downloadUrl'], document_id))
-                cursor.execute('UPDATE document SET link_status=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s', ('historical' if historical else 'current', document_id))
-        if not historical:
-            with self.crawl._connect() as connection:
+    def _link_existing(self, product_id, document_id, candidate, task_id, *, source_id=None):
+        product_database = qualified_database(self.crawl, self.product)
+        with self.crawl._connect() as connection:
+            try:
+                connection.begin()
                 with connection.cursor() as cursor:
-                    cursor.execute("INSERT INTO product_document_status (product_id,type,status,task_id) VALUES (%s,%s,'downloaded',%s) ON DUPLICATE KEY UPDATE status='downloaded',reason=NULL,task_id=VALUES(task_id),updated_at=UTC_TIMESTAMP()", (product_id, candidate['type'], task_id))
+                    versions = ProductDocumentVersions(cursor, product_database)
+                    if not versions.lock_product(product_id):
+                        raise ValueError('指定产品不存在')
+                    snapshot = None
+                    if source_id is not None:
+                        cursor.execute('SELECT * FROM document_snapshot WHERE id=%s FOR UPDATE', (source_id,))
+                        snapshot = cursor.fetchone()
+                    original = versions.lock_document(document_id)
+                    if original is None:
+                        raise ValueError('文件不存在')
+                    status = versions.assign(
+                        product_id, original, snapshot, candidate, task_id, automatic=True,
+                    )
+                connection.commit()
+                return status
+            except BaseException:
+                connection.rollback()
+                raise
 
     def _record_failure(self, company_id, product_id, task_id, candidate, reason, message):
         with self.crawl._connect() as connection:
@@ -105,43 +117,24 @@ class DocumentIngestionService:
             def update_source():
                 with self.product._connect() as connection:
                     with connection.cursor() as cursor:
-                        cursor.execute('UPDATE document SET source_url=%s WHERE id=%s', (candidate['officialProductUrl'], document['id']))
+                        cursor.execute("UPDATE document SET source_url=%s WHERE id=%s AND (source_url IS NULL OR source_url='')",
+                                       (candidate['officialProductUrl'], document['id']))
             await asyncio.to_thread(update_source)
         snapshot_body = candidate['snapshotHtml'].encode('utf-8')
         snapshot_key = f"snapshots/{hashlib.sha256(snapshot_body).hexdigest()}.html"
         await self.storage.put(snapshot_key, snapshot_body, 'text/html; charset=utf-8')
         source_id = await asyncio.to_thread(self._snapshot, task_id, document['id'], candidate, snapshot_key)
+        receipt = {'status': 'stored', 'documentId': document['id'], 'sourceId': source_id, 'sha256': digest}
         if product_id is not None:
-            await asyncio.to_thread(self._link_existing, product_id, document['id'], candidate, task_id)
-        return {'status': 'stored', 'documentId': document['id'], 'sourceId': source_id, 'sha256': digest}
+            receipt['versionStatus'] = await asyncio.to_thread(
+                self._link_existing, product_id, document['id'], candidate, task_id,
+            )
+        return receipt
 
     async def link_to_product(self, product_id, document_id, source_id, candidate, *, task_id=None):
-        def link():
-            with self.product._connect() as connection:
-                with connection.cursor() as cursor:
-                    cursor.execute('SELECT * FROM document WHERE id=%s', (document_id,))
-                    original = cursor.fetchone()
-                    if original is None:
-                        raise ValueError('文件不存在')
-                    cursor.execute('SELECT id FROM document WHERE product_id=%s AND type=%s AND sha256=%s LIMIT 1', (product_id, candidate['type'], original['sha256']))
-                    existing = cursor.fetchone()
-                    actual_id = existing['id'] if existing else None
-                    if actual_id is None and original['product_id'] is None:
-                        cursor.execute('UPDATE document SET product_id=%s,type=%s,link_status=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s AND product_id IS NULL', (product_id, candidate['type'], 'historical' if candidate.get('versionStatus') == 'historical' else 'current', document_id))
-                        if cursor.rowcount:
-                            actual_id = document_id
-                    if actual_id is None:
-                        cursor.execute('INSERT INTO document (product_id,type,link_status,sha256,filename,mime_type,size,storage_key,source_url,download_url,page_title) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (product_id, candidate['type'], 'historical' if candidate.get('versionStatus') == 'historical' else 'current', original['sha256'], original['filename'], original['mime_type'], original['size'], original['storage_key'], candidate.get('officialProductUrl') or original['source_url'], candidate['downloadUrl'], candidate['title']))
-                        actual_id = cursor.lastrowid
-            if actual_id != document_id:
-                with self.crawl._connect() as connection:
-                    with connection.cursor() as cursor:
-                        cursor.execute('SELECT * FROM document_snapshot WHERE id=%s', (source_id,))
-                        snapshot = cursor.fetchone()
-                        if snapshot:
-                            cursor.execute('INSERT INTO document_snapshot (task_id,document_id,product_ids,source_url,download_url,snapshot_key,snapshot_kind,page_title,supporting_text,fetched_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (snapshot['task_id'], actual_id, json.dumps([product_id]), snapshot['source_url'], snapshot['download_url'], snapshot['snapshot_key'], snapshot['snapshot_kind'], snapshot['page_title'], snapshot['supporting_text'], snapshot['fetched_at']))
-            self._link_existing(product_id, actual_id, candidate, task_id)
-        await asyncio.to_thread(link)
+        return await asyncio.to_thread(
+            self._link_existing, product_id, document_id, candidate, task_id, source_id=source_id,
+        )
 
     def _mark_status(self, product_id, kind, status, task_id, reason=None):
         with self.crawl._connect() as connection:

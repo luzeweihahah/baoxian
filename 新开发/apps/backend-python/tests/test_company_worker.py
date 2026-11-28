@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import threading
 import unittest
 from uuid import uuid4
 from unittest.mock import AsyncMock, patch
@@ -46,6 +47,88 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         async def download(url, **kwargs): return {'ok': True, 'body': b'%PDF-example', 'contentType': 'application/pdf', 'finalUrl': url}
         self.ingestion = DocumentIngestionService(test_database_url(), test_crawl_url(), MemoryStorage(), download)
         self.candidate = {'productIds': [self.product_id], 'type': 'clause', 'title': '条款', 'downloadUrl': 'https://example.test/' + self.name + '.pdf', 'sourcePageUrl': 'https://example.test/list', 'snapshotHtml': '<html>产品资料</html>'}
+
+    async def test_first_receipt_decides_worker_and_review_versions_in_both_completion_orders(self):
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, reporter)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        for kind, review_first in (('clause', True), ('prospectus', False)):
+            with self.subTest(review_first=review_first):
+                candidate = {**self.candidate, 'type': kind, 'versionStatus': 'current'}
+                older = {**candidate, 'officialProductUrl': 'https://example.test/product/old'}
+                newer = {**candidate, 'officialProductUrl': 'https://example.test/product/new', 'productIds': []}
+                self.ingestion.download = AsyncMock(side_effect=[
+                    {'ok': True, 'body': b'%PDF-' + version, 'contentType': 'application/pdf'}
+                    for version in (b'older', b'newer', b'older')
+                ])
+                recorded, release = threading.Event(), threading.Event()
+                real_link = self.ingestion._link_existing
+
+                def pause_after_retention(*args):
+                    recorded.set()
+                    if not release.wait(10):
+                        raise TimeoutError('Worker was not released')
+                    return real_link(*args)
+
+                with patch.object(self.ingestion, '_link_existing', side_effect=pause_after_retention):
+                    worker = asyncio.create_task(processor.acquire_candidate(
+                        self.company_id, older, task_id=self.task_id,
+                    ))
+                    try:
+                        self.assertTrue(await asyncio.to_thread(recorded.wait, 10))
+                        before = products.get(self.product_id)
+                        self.assertFalse(any(row['type'] == kind for row in before['sources']))
+                        saved_new = await processor.acquire_candidate(self.company_id, newer, task_id=self.task_id)
+                        assignment = {'action': 'assign', 'productId': self.product_id}
+                        if review_first:
+                            reporter.resolve(saved_new['reviewItemId'], assignment)
+                    finally:
+                        release.set()
+                        saved_old = await worker
+                if not review_first:
+                    self.assertEqual(saved_old['versionStatus'], 'current')
+                    reporter.resolve(saved_new['reviewItemId'], assignment)
+                else:
+                    self.assertEqual(saved_old['versionStatus'], 'historical')
+                self.assertLess(saved_old['sourceId'], saved_new['sourceId'])
+                replay = await processor.acquire_candidate(self.company_id, older, task_id=self.task_id)
+                self.assertEqual(replay['documentId'], saved_old['documentId'])
+                self.assertGreater(replay['sourceId'], saved_new['sourceId'])
+                self.assertEqual(replay['versionStatus'], 'historical')
+                detail = products.get(self.product_id)
+                self.assertEqual(detail['officialProductUrl'], newer['officialProductUrl'])
+                self.assertEqual([row['documentId'] for row in detail['sources'] if row['type'] == kind],
+                                 [saved_new['documentId']])
+                self.assertEqual([row['documentId'] for row in detail['history'] if row['type'] == kind],
+                                 [saved_old['documentId']])
+
+    async def test_review_historical_website_stays_with_its_source_evidence(self):
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, reporter)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        self.ingestion.download = AsyncMock(side_effect=[
+            {'ok': True, 'body': b'%PDF-' + version, 'contentType': 'application/pdf'}
+            for version in (b'old', b'new', b'archive')
+        ])
+        receipts = {}
+        for tag in ('old', 'new', 'archive'):
+            candidate = {
+                **self.candidate, 'productIds': [], 'officialProductUrl': f'https://example.test/product/{tag}',
+                'sourcePageUrl': f'https://example.test/catalog/{tag}', 'snapshotHtml': f'<html>{tag}</html>',
+                'versionStatus': 'historical' if tag == 'archive' else 'current',
+            }
+            receipts[tag] = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+        assignment = {'action': 'assign', 'productId': self.product_id}
+        for tag in ('new', 'old', 'archive'):
+            resolved = reporter.resolve(receipts[tag]['reviewItemId'], assignment)
+            self.assertEqual(resolved['item']['payload']['candidate']['officialProductUrl'],
+                             f'https://example.test/product/{tag}')
+            self.assertEqual(products.get(self.product_id)['officialProductUrl'], 'https://example.test/product/new')
+        detail = products.get(self.product_id)
+        self.assertEqual([row['documentId'] for row in detail['sources']], [receipts['new']['documentId']])
+        self.assertEqual({row['documentId']: row['sourceUrl'] for row in detail['history']}, {
+            receipts[tag]['documentId']: f'https://example.test/product/{tag}' for tag in ('old', 'archive')
+        })
 
     async def asyncTearDown(self):
         self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
