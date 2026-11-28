@@ -36,6 +36,7 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
         self.candidate = {'productIds': [self.product_id], 'type': 'clause', 'title': '保险条款', 'downloadUrl': 'https://example.test/' + self.name + '.pdf', 'sourcePageUrl': 'https://example.test/list', 'officialProductUrl': 'https://example.test/product/1', 'snapshotHtml': '<html>产品和条款</html>'}
 
     async def asyncTearDown(self):
+        self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
         self.cc.execute('DELETE FROM document_snapshot WHERE task_id=%s', (self.task_id,))
         self.cc.execute('DELETE FROM document_failure WHERE task_id=%s', (self.task_id,))
         self.cc.execute('DELETE FROM product_document_status WHERE product_id=%s', (self.product_id,))
@@ -176,6 +177,131 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.cc.fetchone()['status'], 'pending')
         finally:
             self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
+
+    async def test_review_assignment_keeps_latest_receipt_in_both_confirmation_orders(self):
+        from unittest.mock import AsyncMock
+        from baoxian_api.review_reporter import MySQLReviewReporter
+
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.storage)
+        app = create_app(internal_api_token='token', review_service=reporter, document_service=documents)
+        headers = {'Authorization': 'Bearer token'}
+        assignment = {'action': 'assign', 'productId': self.product_id}
+        with TestClient(app) as client:
+            for kind, order in (('clause', ('old', 'new')), ('prospectus', ('new', 'old'))):
+                with self.subTest(order=order):
+                    candidate = {**self.candidate, 'productIds': [], 'type': kind}
+                    arrivals = ('old', 'new', 'old', 'archive')
+                    self.service.download = AsyncMock(side_effect=[
+                        {'ok': True, 'body': b'%PDF-' + version.encode(), 'contentType': 'application/pdf'}
+                        for version in arrivals
+                    ])
+                    saved = {}
+                    for version in arrivals:
+                        evidence = {
+                            **candidate, 'snapshotHtml': f'<html>{version}</html>',
+                            'versionStatus': 'historical' if version == 'archive' else 'current',
+                        }
+                        receipt = await self.service.ingest_candidate(self.company_id, evidence, task_id=self.task_id)
+                        item = reporter.record_document_attribution(self.task_id, evidence, receipt['documentId'], receipt['sourceId'])
+                        # Both versions can arrive within the same database timestamp.
+                        self.cc.execute("UPDATE document_snapshot SET fetched_at='2026-01-01 00:00:00' WHERE id=%s", (receipt['sourceId'],))
+                        if version in saved:
+                            self.assertEqual(saved[version]['documentId'], receipt['documentId'])
+                            self.assertEqual(saved[version]['item']['id'], item['id'])
+                            self.assertNotEqual(saved[version]['sourceId'], receipt['sourceId'])
+                        else:
+                            saved[version] = {**receipt, 'item': item}
+                    for version in (*order, 'archive'):
+                        receipt = saved[version]
+                        path = f"/api/review-items/{receipt['item']['id']}/resolve"
+                        response = client.post(path, headers=headers, json=assignment)
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertEqual(response.json()['item']['payload']['sourceId'], receipt['sourceId'])
+                        for read_path, expected in (
+                            (f"/api/documents/{receipt['documentId']}/file", b'%PDF-' + version.encode()),
+                            (f"/api/document-sources/{receipt['sourceId']}/snapshot", f'<html>{version}</html>'.encode()),
+                        ):
+                            self.assertEqual(client.get(read_path).status_code, 401)
+                            result = client.get(read_path, headers=headers)
+                            self.assertEqual((result.status_code, result.content), (200, expected))
+                    self.pc.execute('SELECT id,link_status FROM document WHERE product_id=%s AND type=%s', (self.product_id, kind))
+                    self.assertEqual({row['id']: row['link_status'] for row in self.pc.fetchall()}, {
+                        saved['old']['documentId']: 'historical',
+                        saved['new']['documentId']: 'current',
+                        saved['archive']['documentId']: 'historical',
+                    })
+
+    async def test_review_uses_original_receipt_order_for_deduplicated_source(self):
+        from unittest.mock import AsyncMock
+        from baoxian_api.review_reporter import MySQLReviewReporter
+
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        assignment = {'action': 'assign', 'productId': self.product_id}
+        alias = {**self.candidate, 'downloadUrl': self.candidate['downloadUrl'] + '?mirror=1'}
+        current = await self.service.ingest_candidate(self.company_id, alias, product_id=self.product_id, task_id=self.task_id)
+        candidate = {**self.candidate, 'productIds': []}
+        self.service.download = AsyncMock(side_effect=[
+            {'ok': True, 'body': body, 'contentType': 'application/pdf'}
+            for body in (b'%PDF-example', b'%PDF-new', b'%PDF-example')
+        ])
+        old = await self.service.ingest_candidate(self.company_id, candidate, task_id=self.task_id)
+        new = await self.service.ingest_candidate(self.company_id, candidate, task_id=self.task_id)
+        self.cc.execute("UPDATE document_snapshot SET fetched_at='2026-01-01 00:00:00' WHERE id IN (%s,%s)", (old['sourceId'], new['sourceId']))
+        for receipt in (old, new):
+            item = reporter.record_document_attribution(self.task_id, candidate, receipt['documentId'], receipt['sourceId'])
+            reporter.resolve(item['id'], assignment)
+
+        # Reacquiring the old hash with changed attribution evidence creates a
+        # new review, while the version retains its first receipt from this URL.
+        revised = {**candidate, 'snapshotHtml': '<html>更新来源证据</html>'}
+        replay = await self.service.ingest_candidate(self.company_id, revised, task_id=self.task_id)
+        replay_item = reporter.record_document_attribution(self.task_id, revised, replay['documentId'], replay['sourceId'])
+        reporter.resolve(replay_item['id'], assignment)
+
+        # A historical observation of identical content must not demote the
+        # already-current row to which it is deduplicated.
+        historical_item = reporter.record_document_attribution(
+            self.task_id, {**candidate, 'versionStatus': 'historical'}, new['documentId'], new['sourceId'],
+        )
+        reporter.resolve(historical_item['id'], assignment)
+        self.pc.execute('SELECT id,link_status FROM document WHERE product_id=%s', (self.product_id,))
+        self.assertEqual({row['id']: row['link_status'] for row in self.pc.fetchall()}, {
+            current['documentId']: 'historical', new['documentId']: 'current',
+        })
+        self.cc.execute('SELECT id FROM document_snapshot WHERE document_id=%s AND download_url=%s ORDER BY id', (current['documentId'], candidate['downloadUrl']))
+        copies = self.cc.fetchall()
+        self.assertEqual(len(copies), 2)
+        self.assertGreater(copies[0]['id'], new['sourceId'])
+
+    async def test_review_compares_legacy_current_document_without_snapshot(self):
+        from unittest.mock import AsyncMock
+        from baoxian_api.review_reporter import MySQLReviewReporter
+
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        assignment = {'action': 'assign', 'productId': self.product_id}
+        legacy = await self.service.ingest_candidate(self.company_id, self.candidate, product_id=self.product_id, task_id=self.task_id)
+        self.cc.execute('DELETE FROM document_snapshot WHERE id=%s', (legacy['sourceId'],))
+        self.pc.execute("UPDATE document SET created_at='2026-01-02 00:00:00' WHERE id=%s", (legacy['documentId'],))
+        self.service.download = AsyncMock(side_effect=[
+            {'ok': True, 'body': body, 'contentType': 'application/pdf'}
+            for body in (b'%PDF-old', b'%PDF-new', b'%PDF-independent')
+        ])
+        independent = {**self.candidate, 'downloadUrl': self.candidate['downloadUrl'] + '?independent=1'}
+        candidate = {**self.candidate, 'productIds': []}
+        for evidence, fetched_at, expected_current in (
+            (candidate, '2026-01-01 00:00:00', legacy['documentId']),
+            (candidate, '2026-01-03 00:00:00', None),
+            ({**independent, 'productIds': []}, '2026-01-04 00:00:00', None),
+        ):
+            receipt = await self.service.ingest_candidate(self.company_id, evidence, task_id=self.task_id)
+            self.cc.execute('UPDATE document_snapshot SET fetched_at=%s WHERE id=%s', (fetched_at, receipt['sourceId']))
+            item = reporter.record_document_attribution(self.task_id, evidence, receipt['documentId'], receipt['sourceId'])
+            reporter.resolve(item['id'], assignment)
+            self.pc.execute("SELECT id FROM document WHERE product_id=%s AND download_url=%s AND link_status='current'", (self.product_id, evidence['downloadUrl']))
+            self.assertEqual(self.pc.fetchall(), [{'id': expected_current or receipt['documentId']}])
+        self.pc.execute("SELECT COUNT(*) AS n FROM document WHERE product_id=%s AND link_status='current'", (self.product_id,))
+        self.assertEqual(self.pc.fetchone()['n'], 2)
 
     async def test_review_assigns_existing_document_to_another_product_as_historical(self):
         from baoxian_api.review_reporter import MySQLReviewReporter
