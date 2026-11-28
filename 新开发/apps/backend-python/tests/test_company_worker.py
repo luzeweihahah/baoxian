@@ -130,6 +130,87 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
             receipts[tag]['documentId']: f'https://example.test/product/{tag}' for tag in ('old', 'archive')
         })
 
+    async def test_unassigned_first_receipt_keeps_replayed_pdf_historical(self):
+        from baoxian_api.documents import DocumentService
+
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, reporter)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.ingestion.storage)
+        self.ingestion.download = AsyncMock(side_effect=[
+            {'ok': True, 'body': b'%PDF-' + version + self.name.encode(), 'contentType': 'application/pdf'}
+            for version in (b'old', b'new', b'old')
+        ])
+        candidates = [
+            {**self.candidate, 'versionStatus': 'current', 'productIds': ids,
+             'officialProductUrl': f'https://example.test/product/{version}',
+             'sourcePageUrl': f'https://example.test/catalog/{page}', 'snapshotHtml': f'<p>{page}</p>'}
+            for version, page, ids in (
+                ('old', 'first', []), ('new', 'next', [self.product_id]), ('old', 'replay', [self.product_id]),
+            )
+        ]
+        pending, new, replay = [
+            await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+            for candidate in candidates
+        ]
+        self.assertEqual(pending['attributionStatus'], 'pending')
+        self.assertEqual(pending['reviewSourceId'], pending['sourceId'])
+        self.assertNotEqual(pending['documentId'], replay['documentId'])
+        source_ids = [receipt['sourceId'] for receipt in (pending, new, replay)]
+        self.assertLess(source_ids[0], source_ids[1])
+        self.assertLess(source_ids[1], source_ids[2])
+        self.assertEqual(replay['versionStatus'], 'historical')
+
+        item = next(item for item in reporter.list(status='pending') if item['id'] == pending['reviewItemId'])
+        self.assertEqual(item['payload']['candidate']['productIds'], [])
+        self.assertEqual(item['payload']['sourceId'], pending['sourceId'])
+        for confirm in (False, True):
+            with self.subTest(after_confirmation=confirm):
+                if confirm:
+                    result = reporter.resolve(item['id'], {'action': 'assign', 'productId': self.product_id})
+                    self.assertEqual(result['item']['resolvedProductId'], self.product_id)
+                detail = products.get(self.product_id)
+                self.assertEqual([row['documentId'] for row in detail['sources']], [new['documentId']])
+                self.assertEqual([row['documentId'] for row in detail['history']], [replay['documentId']])
+                self.assertEqual(detail['officialProductUrl'], candidates[1]['officialProductUrl'])
+                snapshots = await documents.list_task_snapshots(self.task_id)
+                # Confirmation copies the first receipt to the existing product document.
+                self.assertEqual(len(snapshots), 4 if confirm else 3)
+                self.assertEqual([row['id'] for row in snapshots[-3:]], source_ids[::-1])
+                for source_id, candidate in zip(source_ids, candidates):
+                    self.assertEqual(await documents.get_snapshot(source_id), candidate['snapshotHtml'])
+
+    async def test_pending_receipt_with_different_url_type_or_hash_does_not_backdate_pdf(self):
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, reporter)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        cases = (
+            ('url', 'clause', {'downloadUrl': self.candidate['downloadUrl'].removesuffix('.pdf') + '.PDF'}),
+            ('type', 'prospectus', {'type': 'rate_table'}),
+            ('hash', 'cash_value_table', {}),
+        )
+        for mismatch, kind, pending_fields in cases:
+            with self.subTest(mismatch=mismatch):
+                candidate = {**self.candidate, 'type': kind, 'versionStatus': 'current'}
+                pending_version = 'unrelated' if mismatch == 'hash' else 'replacement'
+                self.ingestion.download = AsyncMock(side_effect=[
+                    {'ok': True, 'body': f'%PDF-{self.name}-{kind}-{version}'.encode(),
+                     'contentType': 'application/pdf'}
+                    for version in (pending_version, 'current', 'replacement')
+                ])
+                pending = await processor.acquire_candidate(
+                    self.company_id, {**candidate, **pending_fields, 'productIds': []}, task_id=self.task_id,
+                )
+                current = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+                replacement = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+                self.assertEqual(pending['attributionStatus'], 'pending')
+                self.assertEqual(replacement['versionStatus'], 'current')
+                detail = products.get(self.product_id)
+                self.assertEqual([row['documentId'] for row in detail['sources'] if row['type'] == kind],
+                                 [replacement['documentId']])
+                self.assertEqual([row['documentId'] for row in detail['history'] if row['type'] == kind],
+                                 [current['documentId']])
+
     async def asyncTearDown(self):
         self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
         self.cc.execute('DELETE FROM document_snapshot WHERE task_id=%s', (self.task_id,))

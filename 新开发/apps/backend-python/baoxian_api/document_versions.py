@@ -18,27 +18,20 @@ class ProductDocumentVersions:
         self.cursor.execute(f'SELECT * FROM {self.document} WHERE id=%s FOR UPDATE', (document_id,))
         return self.cursor.fetchone()
 
-    def _first_receipt(self, document_ids, download_url, kind, digest):
-        # Copies retain the receipt's task, timestamp, URL and snapshot key.
-        # Resolve their IDs back to the first evidence, even within one second.
+    def _first_receipt(self, download_url, kind, digest):
+        # The same source can retain the same PDF before and after product attribution.
+        # Snapshot IDs break ties within a second and keep copies behind their originals.
         self.cursor.execute(f"""
-            SELECT s.fetched_at, MIN(IF(d.id IS NULL, s.id, receipt.id)) AS receipt_id
-            FROM document_snapshot s
-            JOIN document_snapshot receipt ON receipt.task_id <=> s.task_id
-                AND receipt.fetched_at=s.fetched_at AND receipt.snapshot_key=s.snapshot_key
-                AND CAST(receipt.download_url AS BINARY)=%s
-            LEFT JOIN {self.document} d ON d.id=receipt.document_id AND d.type=%s AND d.sha256=%s
-            WHERE s.document_id IN %s AND CAST(s.download_url AS BINARY)=%s
-            GROUP BY s.fetched_at ORDER BY s.fetched_at LIMIT 1
-            """, (download_url, kind, digest, document_ids, download_url))
+            SELECT s.fetched_at, s.id AS receipt_id
+            FROM {self.document} d JOIN document_snapshot s ON s.document_id=d.id
+            WHERE d.type=%s AND d.sha256=%s AND CAST(s.download_url AS BINARY)=%s
+            ORDER BY s.fetched_at, s.id LIMIT 1
+            """, (kind, digest, download_url))
         row = self.cursor.fetchone()
         return (row['fetched_at'], row['receipt_id']) if row else None
 
-    def _source_version_changes(self, product_id, kind, download_url, original, existing):
-        document_ids = (original['id'],)
-        if existing and existing['id'] != original['id']:
-            document_ids += (existing['id'],)
-        incoming = self._first_receipt(document_ids, download_url, kind, original['sha256'])
+    def _source_version_changes(self, product_id, kind, download_url, original):
+        incoming = self._first_receipt(download_url, kind, original['sha256'])
         self.cursor.execute(f"""
             SELECT d.id, d.created_at, d.sha256
             FROM {self.document} d
@@ -50,7 +43,7 @@ class ProductDocumentVersions:
             """, (product_id, kind, original['sha256'], download_url, download_url))
         obsolete = []
         for peer in self.cursor.fetchall():
-            receipt = self._first_receipt((peer['id'],), download_url, kind, peer['sha256'])
+            receipt = self._first_receipt(download_url, kind, peer['sha256'])
             if receipt and incoming:
                 newer = receipt > incoming
             else:
@@ -74,7 +67,7 @@ class ProductDocumentVersions:
         historical, obsolete = explicit_history, []
         if not explicit_history:
             historical, obsolete = self._source_version_changes(
-                product_id, kind, candidate['downloadUrl'], original, existing,
+                product_id, kind, candidate['downloadUrl'], original,
             )
         link_status = 'historical' if historical else 'current'
         official = candidate.get('officialProductUrl')
