@@ -27,6 +27,18 @@ class ProductNotFoundError(Exception):
     pass
 
 
+def list_company_catalog_products(database, company_id):
+    with database._connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT id, COALESCE(confirmed_name, name) AS name, '
+                'COALESCE(confirmed_sales_status, sales_status) AS salesStatus '
+                'FROM product WHERE company_id = %s ORDER BY id DESC',
+                (company_id,),
+            )
+            return cursor.fetchall()
+
+
 class MySQLProductService(MySQLCompanyService):
     def __init__(self, database_url, crawl_database_url):
         super().__init__(database_url)

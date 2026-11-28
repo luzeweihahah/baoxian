@@ -10,9 +10,9 @@ from threading import Event
 from urllib.parse import urlsplit
 
 from ..aia_adapter import AiaAdapter, DOCUMENTS, STATUS_QUERIES, _page_failure
+from ..aia_identity import catalog_product, expand_catalog_products, project_catalog_candidate
 from ..association import AssociationAdapter, SourceUnavailableError
 from ..companies import MySQLCompanyService
-from ..company_adapter import normalize_text
 from ..company_disclosures import AiaCompanyDisclosures, PERIOD_ID
 from ..company_gateway import CompanyHttpGateway
 from ..company_registry import domain_matches
@@ -68,13 +68,6 @@ def _tool(handler, description, properties=None, *, required=()):
 
 _STRING = {'type': 'string'}
 _CANDIDATE = {'candidate_id': _STRING}
-
-
-def _catalog_product(product):
-    # Apply the same corrections as the existing company Worker task scope.
-    confirmed_name, confirmed_status = product.get('confirmedName'), product.get('confirmedSalesStatus')
-    return {'id': product['id'], 'name': confirmed_name if confirmed_name is not None else product['name'],
-            'salesStatus': confirmed_status if confirmed_status is not None else product.get('salesStatus') or 'unknown'}
 
 
 async def _verified_aia_company(company_id, company_service):
@@ -156,17 +149,13 @@ class _ProductTask:
                 'status': 'page_read', 'queryScope': scope, 'pageRecordCount': len(records)}
 
     async def query_product_catalog(self, sales_status, page_index=0, page_size=20, keyword=''):
-        products = [_catalog_product(product) for product in await self._load_products()]
+        products = [catalog_product(product) for product in await self._load_products()]
         writable_ids = {product['id'] for product in products}
         if isinstance(sales_status, str) and sales_status in STATUS_QUERIES:
-            statuses = STATUS_QUERIES[sales_status][2]
-            names = {normalize_text(product['name']) for product in products if product['salesStatus'] in statuses}
-            if names:
-                company_products = await asyncio.to_thread(self.services.products.list, company_id=self.scope.company['id'])
-                for product in map(_catalog_product, company_products):
-                    if (product['id'] not in writable_ids and product['salesStatus'] in statuses
-                            and normalize_text(product['name']) in names):
-                        products.append(product)
+            products = await expand_catalog_products(
+                products, lambda: self.services.products.list(company_id=self.scope.company['id']),
+                sales_statuses=(sales_status,),
+            )
         result = await self._read_source(
             self.services.catalog.query_catalog, self.scope.company, products, sales_status=sales_status,
             page_index=page_index, page_size=page_size, keyword=keyword,
@@ -179,10 +168,7 @@ class _ProductTask:
             result['failure'] = {**result['failure'], 'productIds': query_scope['productIds'], 'queryScope': query_scope}
         candidates = []
         for candidate in result['candidates']:
-            identity_ids = candidate['productIds']
-            product_ids = [product_id for product_id in identity_ids if product_id in writable_ids]
-            if identity_ids != product_ids:
-                candidate = {**candidate, 'productIds': product_ids, 'identityCandidateProductIds': identity_ids}
+            candidate = project_catalog_candidate(candidate, writable_ids)
             candidate_id = sha256(_json_bytes(candidate)).hexdigest()
             self.candidates[candidate_id] = candidate
             candidates.append(self._candidate_receipt(candidate_id))

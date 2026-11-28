@@ -2,7 +2,11 @@ import asyncio
 import json
 from urllib.parse import urlsplit
 
+from .aia_adapter import AiaAdapter
+from .aia_identity import catalog_product, expand_catalog_products, project_catalog_candidate
+from .company_registry import CompanyRegistry, domain_matches
 from .companies import MySQLCompanyService
+from .products import list_company_catalog_products
 from .tasks import MySQLTaskService, TaskNotFoundError
 
 
@@ -110,6 +114,32 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             'reviewSourceId': item['payload']['sourceId'], 'versionStatus': version,
         }
 
+    async def _discover_documents(self, company, products):
+        is_aia = isinstance(self.adapter, AiaAdapter)
+        if isinstance(self.adapter, CompanyRegistry):
+            host = urlsplit(company.get('officialSiteUrl') or '').hostname or ''
+            is_aia = domain_matches(host, 'aia.com.cn')
+        if not is_aia:
+            return await self.adapter.discover_documents(company, products)
+
+        catalog_products = await expand_catalog_products(
+            [catalog_product(product) for product in products],
+            lambda: list_company_catalog_products(self.ingestion.product, company['id']),
+        )
+        result = await self.adapter.discover_documents(company, catalog_products)
+        writable_ids = {product['id'] for product in products}
+
+        def writable(product_ids):
+            return [product_id for product_id in product_ids if product_id in writable_ids]
+
+        for field in ('searchedProductIds', 'notFoundProductIds', 'unsearchedProductIds'):
+            result[field] = writable(result[field])
+        for failure in result['pageFailures']:
+            failure['productIds'] = writable(failure['productIds'])
+            failure['queryScope']['productIds'] = failure['productIds']
+        result['candidates'] = [project_catalog_candidate(candidate, writable_ids) for candidate in result['candidates']]
+        return result
+
     async def process(self, task_id):
         task = await asyncio.to_thread(self.tasks.get, task_id)
         if task['status'] in ('completed', 'cancelled'):
@@ -132,7 +162,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             if not changed:
                 await restore_previous()
                 return
-            result = await self._await_with_cancellation(task_id, self.adapter.discover_documents(company, products))
+            result = await self._await_with_cancellation(task_id, self._discover_documents(company, products))
             failed_count = 0
             failed_ids, failed_errors, downloaded_ids, pending_ids = set(), {}, set(), set()
             unsearched_ids = set(result.get('unsearchedProductIds') or [])

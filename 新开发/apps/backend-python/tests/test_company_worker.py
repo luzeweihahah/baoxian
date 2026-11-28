@@ -295,19 +295,32 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         from baoxian_api.app import create_app
         from baoxian_api.queue import BullMQTaskQueue
         from baoxian_api.settings import MySQLSettingsService
+        aia_payload = {'success': True, 'product_publish': {'totalPage': 1, 'records': [
+            {'productName': self.name, 'productItem': self.candidate['downloadUrl']},
+        ]}}
         cases = [
-            ('https://www.aia.com.cn', {'success': True, 'product_publish': {'totalPage': 1, 'records': [{'productName': self.name, 'productItem': 'terms/example'}]}}, 'cws.aia.com.cn'),
-            ('https://www.e-chinalife.com', {'count': 1, 'list': [{'productname': self.name, 'clause': '/example.pdf'}]}, 'www.e-chinalife.com'),
+            ('https://www.aia.com.cn', aia_payload, 'cws.aia.com.cn', False),
+            ('https://www.e-chinalife.com', {'count': 1, 'list': [{'productname': self.name, 'clause': '/example.pdf'}]}, 'www.e-chinalife.com', False),
+            ('https://www.aia.com.cn', aia_payload, 'cws.aia.com.cn', True),
         ]
-        for site, payload, expected_host in cases:
-            with self.subTest(site=site):
+        for site, payload, expected_host, ambiguous in cases:
+            with self.subTest(site=site, ambiguous=ambiguous):
+                if ambiguous:
+                    self.pc.execute(
+                        "INSERT INTO product (company_id,name,normalized_name,sales_status,status_fetched_at,source_url,category_code,category_name,confirmed_name,confirmed_sales_status) "
+                        "VALUES (%s,'原名称','原名称','off_sale',UTC_TIMESTAMP(),'https://example.test','test','测试',%s,'on_sale')",
+                        (self.company_id, self.name),
+                    )
+                    self.other_product_id = self.pc.lastrowid
                 self.pc.execute('UPDATE company SET official_site_url=%s WHERE id=%s', (site, self.company_id))
                 queue_name = 'python-tdd-' + uuid4().hex
                 queue = BullMQTaskQueue(test_redis_url(), queue_name)
                 settings = MySQLSettingsService(test_crawl_url())
                 tasks = MySQLTaskService(test_crawl_url(), settings=settings, queue=queue)
                 products = MySQLProductService(test_database_url(), test_crawl_url())
-                app = create_app(internal_api_token='token', company_service=MySQLCompanyService(test_database_url()), product_service=products, task_service=tasks)
+                app = create_app(internal_api_token='token', company_service=MySQLCompanyService(test_database_url()), product_service=products, task_service=tasks,
+                                 review_service=MySQLReviewReporter(test_crawl_url(), test_database_url()))
+                headers = {'Authorization': 'Bearer token'}
                 hosts = []
                 def respond(request):
                     hosts.append(request.url.host)
@@ -318,22 +331,52 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                         runtime = await create_runtime({'DATABASE_URL': test_database_url(), 'CRAWL_DATABASE_URL': test_crawl_url(), 'REDIS_URL': test_redis_url(), 'CRAWL_QUEUE_NAME': queue_name}, client=source_client, storage=MemoryStorage(), download=self.ingestion.download, enable_refresh=False, enable_recovery=False)
                         try:
                             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as api:
-                                created = await api.post('/api/crawl-tasks', headers={'Authorization': 'Bearer token'}, json={'type': 'company_documents', 'companyId': self.company_id, 'productIds': [self.product_id]})
+                                created = await api.post('/api/crawl-tasks', headers=headers, json={'type': 'company_documents', 'companyId': self.company_id, 'productIds': [self.product_id]})
                                 self.assertEqual(created.status_code, 202)
                                 created_id = created.json()['id']
                                 async def wait_done():
                                     while True:
-                                        response = await api.get(f'/api/crawl-tasks/{created_id}', headers={'Authorization': 'Bearer token'})
+                                        response = await api.get(f'/api/crawl-tasks/{created_id}', headers=headers)
                                         task = response.json()
                                         if task['status'] in ('completed', 'failed', 'partial_failed', 'cancelled'): return task
                                         await asyncio.sleep(.05)
                                 task = await asyncio.wait_for(wait_done(), 12)
                                 self.assertEqual((task['status'], task['readCount']), ('completed', 1))
                                 self.assertEqual(hosts, [expected_host])
+                                if ambiguous:
+                                    self.assertEqual(task['scope']['searchedProductIds'], [self.product_id])
+                                    self.assertEqual(task['scope']['notFoundProductIds'], [])
+                                    self.assertEqual(len(task['units']), 1)
+                                    reviews = await api.get('/api/review-items?status=pending&type=document_attribution', headers=headers)
+                                    items = [item for item in reviews.json()['items'] if item['taskId'] == created_id]
+                                    self.assertEqual(len(items), 1)
+                                    review = items[0]
+                                    candidate = review['payload']['candidate']
+                                    self.assertEqual(candidate['productIds'], [self.product_id])
+                                    self.assertEqual(candidate['identityCandidateProductIds'], [self.product_id, self.other_product_id])
+                                    self.assertEqual(candidate['matchStatus'], 'ambiguous')
+                                    document_id = review['payload']['documentId']
+                                    self.pc.execute('SELECT product_id FROM document WHERE id=%s', (document_id,))
+                                    self.assertIsNone(self.pc.fetchone()['product_id'])
+                                    self.cc.execute('SELECT document_id, product_ids FROM document_snapshot WHERE id=%s',
+                                                    (review['payload']['sourceId'],))
+                                    snapshot = self.cc.fetchone()
+                                    self.assertEqual(snapshot['document_id'], document_id)
+                                    self.assertEqual(json.loads(snapshot['product_ids']), [self.product_id])
+                                    selected_materials = {material['type']: material['status'] for material in products.get(self.product_id)['materials']}
+                                    self.assertEqual(selected_materials['clause'], 'attribution_pending')
+                                    outside = products.get(self.other_product_id)
+                                    self.assertEqual(outside['integrationStatus'], 'not_started')
+                                    self.assertEqual({material['status'] for material in outside['materials']}, {'not_run'})
+                                    resolved = await api.post(f"/api/review-items/{review['id']}/resolve", headers=headers,
+                                                              json={'action': 'assign', 'productId': self.other_product_id})
+                                    self.assertEqual(resolved.status_code, 200)
+                                    self.pc.execute('SELECT product_id FROM document WHERE id=%s', (document_id,))
+                                    self.assertEqual(self.pc.fetchone()['product_id'], self.other_product_id)
                                 self.cc.execute('SELECT COUNT(*) AS n FROM document_snapshot WHERE task_id=%s', (created_id,))
                                 self.assertEqual(self.cc.fetchone()['n'], 1)
                                 self.pc.execute('SELECT COUNT(*) AS n FROM document WHERE product_id=%s', (self.product_id,))
-                                self.assertEqual(self.pc.fetchone()['n'], 1)
+                                self.assertEqual(self.pc.fetchone()['n'], 0 if ambiguous else 1)
                         finally:
                             await runtime.close()
                 finally:

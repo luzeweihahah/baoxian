@@ -229,6 +229,45 @@ describe('中台列表交互', () => {
     expect(fetchMock.mock.calls.find((call) => call[1]?.method === 'POST')?.[1]?.body).toBe(JSON.stringify({ action: 'select_site', siteUrl: 'https://candidate.example' }));
   });
 
+  it.each([
+    { identityIds: [17647, 17648], expectedIds: [17647, 17648], selectedId: 17648 },
+    { identityIds: undefined, expectedIds: [17647], selectedId: 17647 },
+  ])('资料归属候选 $expectedIds 可选并提交', async ({ identityIds, expectedIds, selectedId }) => {
+    const items = [{
+      id: 7,
+      type: 'document_attribution',
+      payload: {
+        candidate: { title: '同名条款', type: 'clause', productIds: [17647], identityCandidateProductIds: identityIds },
+      },
+    }];
+    const products = [
+      { id: 17647, name: '同名产品', companyName: '友邦人寿' },
+      { id: 17648, name: '协会原名', confirmedName: '同名产品', companyName: '友邦人寿' },
+    ];
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => ({
+      ok: true,
+      json: async () => ({ items: url === '/api/products' ? products : options?.method ? [] : items }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ReviewPage token="test" />);
+    const select = await screen.findByRole('combobox');
+    const confirm = screen.getByRole('button', { name: '指定到产品' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    for (const id of expectedIds) {
+      expect(await within(select).findByRole('option', { name: `#${id} 友邦人寿 · 同名产品` })).toBeTruthy();
+    }
+    expect(within(select).getAllByRole('option')).toHaveLength(expectedIds.length + 1);
+    if (identityIds) {
+      expect(screen.getByText(/这些产品名称相同/)).toBeTruthy();
+      expect(screen.getByText(/候选产品：.*#17647.*#17648/)).toBeTruthy();
+    }
+    fireEvent.change(select, { target: { value: String(selectedId) } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/review-items/7/resolve', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ action: 'assign', productId: selectedId }),
+    })));
+  });
 
   it('两种报告分别每页展示十条', async () => {
     const coverage = Array.from({ length: 11 }, (_, i) => ({ taskId: i + 1, categoryCode: '00', categoryName: '人寿', status: 'completed', pageFrom: 1, pageTo: 1, reportedTotal: 1, readCount: 1, uniqueCount: 1, duplicateCount: 0, failedUnits: 0, failures: [] }));

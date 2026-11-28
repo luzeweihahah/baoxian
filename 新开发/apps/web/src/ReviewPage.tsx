@@ -44,6 +44,7 @@ interface ReviewItem {
       sourcePageUrl: string;
       officialProductUrl?: string;
       productIds: number[];
+      identityCandidateProductIds?: number[];
     };
     productId?: number;
     field?: string;
@@ -73,6 +74,7 @@ const typeLabels: Record<string, string> = {
 interface ProductLite {
   id: number;
   name: string;
+  confirmedName?: string | null;
   companyName: string;
 }
 
@@ -332,24 +334,18 @@ export default function ReviewPage({ token }: { token: string }) {
 
           if (item.type === 'document_attribution') {
             const candidate = item.payload.candidate;
-            const candidateProducts = (candidate?.productIds ?? []).map(
-              (productId) => {
-                const product = products.find(
-                  (itemProduct) => itemProduct.id === productId,
-                );
-                return {
-                  id: productId,
-                  label: productLabel(productId),
-                  name: product?.name ?? null,
-                  companyName: product?.companyName ?? null,
-                };
-              },
-            );
-            const sameName =
-              candidateProducts.length > 1 &&
-              new Set(
-                candidateProducts.map((product) => product.name ?? ''),
-              ).size < candidateProducts.length;
+            const candidateIds = candidate?.identityCandidateProductIds ?? candidate?.productIds ?? [];
+            const candidateProducts = candidateIds.map((productId) => {
+              const product = products.find((itemProduct) => itemProduct.id === productId);
+              const name = product?.confirmedName ?? product?.name;
+              return {
+                id: productId,
+                label: product ? `#${productId} ${product.companyName} · ${name}` : `#${productId}`,
+                name,
+              };
+            });
+            const names = candidateProducts.flatMap(({ name }) => name ? [name] : []);
+            const sameName = new Set(names).size < names.length;
             const conflictText =
               candidateProducts.length > 1
                 ? `矛盾：同一份文件同时匹配到 ${candidateProducts.length} 个产品，系统无法自动判断归属${
