@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import re
+from base64 import b32encode
 from copy import deepcopy
 from datetime import date
 from io import BytesIO
@@ -29,6 +30,11 @@ RATIO_LABELS = {'coreSolvencyRatio': '核心偿付能力充足率', 'comprehensi
 
 def _digest(body):
     return hashlib.sha256(body).hexdigest()
+
+
+def _digest_filename(digest):
+    # Encode the full hash with a compact alphabet safe on case-insensitive filesystems.
+    return b32encode(bytes.fromhex(digest)).decode('ascii').rstrip('=').lower()
 
 
 def _json_bytes(value):
@@ -255,7 +261,7 @@ class AiaCompanyDisclosures:
         else:
             await asyncio.to_thread(self._discover_page, page, result)
         receipt_id = _digest(_json_bytes(result))
-        result = await self._write_result(result, f'discovery/{receipt_id}.json')
+        result = await self._write_result(result, f'd/{_digest_filename(receipt_id)}.json')
         self._candidates.update({candidate['candidateId']: deepcopy(candidate) for candidate in result['candidates']})
         return result
 
@@ -290,7 +296,7 @@ class AiaCompanyDisclosures:
 
     def _save_source(self, body, url, final_url, suffix):
         sha256 = _digest(body)
-        relative_path = f'sources/{sha256}.{suffix}'
+        relative_path = f's/{_digest_filename(sha256)}.{suffix}'
         path = self.output_dir / relative_path
         if not path.exists() or _digest(path.read_bytes()) != sha256:
             _write_file(path, body)
@@ -312,7 +318,7 @@ class AiaCompanyDisclosures:
         else:
             await self._acquire_report(candidate, result)
         receipt_id = _digest(_json_bytes(result))
-        return await self._write_result(result, f'acquisitions/{receipt_id}.json')
+        return await self._write_result(result, f'a/{_digest_filename(receipt_id)}.json')
 
     def _acquire_profile(self, candidate, result):
         source = candidate['disclosure']

@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Event
 from urllib.parse import urlsplit
 
-from ..aia_adapter import AiaAdapter, DOCUMENTS, STATUS_QUERIES
+from ..aia_adapter import AiaAdapter, DOCUMENTS, STATUS_QUERIES, _page_failure
 from ..association import AssociationAdapter, SourceUnavailableError
 from ..companies import MySQLCompanyService
 from ..company_adapter import normalize_text
@@ -258,39 +258,58 @@ class _ProductTask:
         ]
 
     def _catalog_gaps(self):
-        # A last page alone cannot establish a negative result for a paged query.
+        # Keep the reported totals across retries. Use the latest receipt per page for coverage.
         groups = {}
         for query in self.catalog_queries:
             scope = query['queryScope']
             key = (scope['salesStatus'], scope['keyword'], scope['pageSize'], tuple(scope['productIds']))
-            groups.setdefault(key, {})[scope['pageIndex']] = query
+            groups.setdefault(key, []).append(query)
         searched, failed, complete, matched = set(), set(), set(), set()
-        for (_, _, _, ids), pages in groups.items():
+        conflicts = []
+        for (_, _, _, ids), queries in groups.items():
             covered_ids = set(ids)
-            first = pages.get(0, {})
-            total = first.get('totalPages')
+            pages = {query['queryScope']['pageIndex']: query for query in queries}
+            total = pages.get(0, {}).get('totalPages')
             if any(page['failure'] for page in pages.values()):
                 failed.update(ids)
             good_pages = {index: page for index, page in pages.items() if page['status'] in ('complete', 'partial')}
             if good_pages:
                 searched.update(ids)
-            for page in pages.values():
+            for page in queries:
                 matched.update(covered_ids.intersection(page['matchedProductIds']))
+
+            reported = [page for page in queries if page['totalPages'] is not None]
+            if reported:
+                reference = pages[0] if total is not None else reported[0]
+                expected = reference['totalPages']
+                reference_index = reference['queryScope']['pageIndex']
+                mismatches = [page for page in reported if page['totalPages'] != expected]
+                if mismatches:
+                    failed.update(ids)
+                    for page in mismatches:
+                        actual = page['totalPages']
+                        conflicts.append(_page_failure(
+                            page, 'pagination_mismatch', f'第 {reference_index + 1} 页报告 {expected} 页，当页报告 {actual} 页',
+                            referencePageIndex=reference_index, expectedTotalPages=expected, actualTotalPages=actual,
+                        ))
+                    continue
             if total is not None and len(good_pages) >= max(1, total) and all(
-                index in good_pages and good_pages[index]['totalPages'] == total for index in range(max(1, total))
+                index in good_pages for index in range(max(1, total))
             ):
                 complete.update(covered_ids)
-        return [{'productId': product_id, 'status': (
+        gaps = [{'productId': product_id, 'status': (
             'not_found' if product_id in complete else 'query_failed' if product_id in failed
             else 'partial' if product_id in searched else 'unsearched'
         )} for product_id in self.scope.product_ids if product_id not in matched]
+        return gaps, conflicts
 
     def delivery(self):
         materials = list(self.acquisitions.values())
         linked = {(product_id, item['candidate']['type']) for item in materials
                   if item.get('attributionStatus') == 'linked' for product_id in item['linkedProductIds']}
+        gaps, conflicts = self._catalog_gaps()
         return {
-            'catalogQueries': self.catalog_queries, 'catalogGaps': self._catalog_gaps(),
+            'catalogQueries': self.catalog_queries, 'catalogGaps': gaps, 'catalogPaginationConflicts': conflicts,
             'acquisitions': materials,
             'pendingAttribution': [item for item in materials if item.get('attributionStatus') == 'pending'],
             'downloadFailures': self.download_failures,

@@ -163,6 +163,83 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             {'productId': 9, 'status': 'partial'}, {'productId': 10, 'status': 'unsearched'},
         ])
 
+    async def test_additional_page_with_different_total_invalidates_negative_coverage(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope
+
+        company = _aia_company(42)
+        records = [
+            {'id': product_id, 'companyId': 42, 'name': name, 'salesStatus': 'off_sale'}
+            for product_id, name in enumerate(('alpha', 'alpha plus', 'beta', 'gamma'), start=7)
+        ]
+        products = Mock(list=Mock(side_effect=lambda company_id, product_id=None: [
+            item for item in records if product_id in (None, item['id'])
+        ]))
+        unrelated_row = {'productName': '官网独有'}
+        matching_row = {'productName': 'alpha plus', 'productItem': '/terms.pdf'}
+        gateway = Mock(fetch_page=AsyncMock(side_effect=[
+            _catalog_page([unrelated_row], total=1),
+            _catalog_page([unrelated_row, matching_row], total=2),
+            _catalog_page([unrelated_row], total=1),
+        ]))
+        processor = Mock(acquire_candidate=AsyncMock(return_value={
+            'status': 'stored', 'attributionStatus': 'linked', 'linkedProductIds': [8],
+        }))
+
+        def model(goal, system, config, task_id, tools):
+            handlers = _tools(tools)
+            query = handlers['query_product_catalog']
+            alpha = {'sales_status': '停售', 'keyword': 'alpha'}
+            first = query(alpha)
+            extra = query({**alpha, 'page_index': 1})
+            self.assertEqual((first['status'], first['totalPages']), ('complete', 1))
+            self.assertEqual((extra['status'], extra['totalPages']), ('partial', 2))
+            candidate, = extra['candidates']
+            handlers['acquire_product_document']({'candidate_id': candidate['candidateId']})
+            query({'sales_status': '停售', 'keyword': 'beta'})
+            return {'status': 'completed'}
+
+        result = await self._product_turn(ProductScope(company, (7, 8, 9, 10)),
+                                          products, gateway, processor, model)
+        delivery = result['delivery']
+        self.assertEqual(delivery['catalogGaps'], [
+            {'productId': 7, 'status': 'query_failed'}, {'productId': 9, 'status': 'not_found'},
+            {'productId': 10, 'status': 'unsearched'},
+        ])
+        conflict, = delivery['catalogPaginationConflicts']
+        self.assertEqual(conflict['code'], 'pagination_mismatch')
+        self.assertEqual((conflict['expectedTotalPages'], conflict['actualTotalPages']), (1, 2))
+        self.assertEqual(conflict['queryScope'], delivery['catalogQueries'][1]['queryScope'])
+        self.assertEqual(conflict['productIds'], [7, 8])
+        self.assertEqual(delivery['catalogQueries'][1]['rows'], [unrelated_row, matching_row])
+        acquisition, = delivery['acquisitions']
+        self.assertEqual(acquisition['candidate']['productIds'], [8])
+
+    async def test_consistent_multiple_pages_establish_negative_coverage(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope
+
+        company = _aia_company(42)
+        records = [
+            {'id': product_id, 'name': name, 'salesStatus': 'off_sale'}
+            for product_id, name in [(7, 'alpha'), (8, 'beta')]
+        ]
+        products = Mock(list=Mock(side_effect=lambda company_id, product_id=None: [
+            item for item in records if product_id in (None, item['id'])
+        ]))
+        page = _catalog_page([{'productName': '官网独有'}], total=2)
+        gateway = Mock(fetch_page=AsyncMock(return_value=page))
+
+        def model(goal, system, config, task_id, tools):
+            query = _tools(tools)['query_product_catalog']
+            for keyword, index in [('alpha', 1), ('alpha', 0), ('beta', 1)]:
+                query({'sales_status': '停售', 'keyword': keyword, 'page_index': index})
+            return {'status': 'completed'}
+
+        result = await self._product_turn(ProductScope(company, (7, 8)), products, gateway, Mock(), model)
+        self.assertEqual(result['delivery']['catalogGaps'], [
+            {'productId': 7, 'status': 'not_found'}, {'productId': 8, 'status': 'partial'},
+        ])
+        self.assertEqual(result['delivery']['catalogPaginationConflicts'], [])
+
     async def test_fixed_tools_require_verified_company(self):
         from baoxian_api.agent_runtime.upstream import DisclosureScope, ProductScope, ProductServices, run_upstream
 

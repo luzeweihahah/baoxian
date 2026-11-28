@@ -101,7 +101,9 @@ class CompanyDisclosureTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_acquires_pdf_in_deep_task_dir_and_keeps_explicit_rating_periods(self):
         self.output = (self.output / 'orca' / 'workspaces' / '保险项目' / 'upstream-review-engineering'
-                       / '新开发' / '.runtime' / 'task-20261127-04d0055' / 'd')
+                       / '新开发' / '.runtime')
+        self.output = self.output / ('t' * (194 - len(str(self.output)) - 3)) / 'd'
+        self.assertEqual(len(str(self.output)), 194)
         self.service = AiaCompanyDisclosures(132, gateway=self.service.gateway, output_dir=self.output)
         directory_html = listing(('2026年3季度偿付能力报告摘要（更正）', '/corrected.pdf', '2026-11-13'))
         self.html(SOLVENCY_URL, directory_html)
@@ -133,14 +135,14 @@ class CompanyDisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['facts']['riskRatings'][-1]['evidence']['page'], 3)
         source = result['original']
         self.assertEqual(source['sha256'], hashlib.sha256(body).hexdigest())
-        self.assertEqual(source['path'], f"sources/{source['sha256']}.pdf")
         self.assertEqual(source['sha256'], core['evidence']['sha256'])
         self.assertEqual(source['path'], core['evidence']['path'])
         self.assertEqual((self.output / source['path']).read_bytes(), body)
         listing_source = result['candidate']['disclosure']
         self.assertEqual((self.output / listing_source['path']).read_bytes(), directory_html.encode('utf-8'))
-        self.assertEqual(Path(result['resultPath']).parent, Path('acquisitions'))
+        self.assertEqual(listing_source['sha256'], hashlib.sha256(directory_html.encode('utf-8')).hexdigest())
         self.assertEqual(self.waits, [('www.aia.com.cn', 2)] * 2)
+        self.read_result(discovery)
         self.read_result(result)
 
     async def test_query_failure_is_distinct_from_a_searched_period_without_a_match(self):
