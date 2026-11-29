@@ -171,6 +171,12 @@ class SavedLayoutsTests(unittest.TestCase):
                     initial = self.client.post(path, headers=self.auth)
                     self.assertEqual(initial.status_code, 200, initial.text)
                     self.assertEqual(initial.json()['status'], expected_status)
+                    self.assertEqual(self.client.post(path, headers=self.auth).content, initial.content)
+                    batch = self.client.post(self.batch, headers=self.auth)
+                    self.assertEqual(batch.status_code, 200, batch.text)
+                    item = next(item for item in batch.json()['items'] if item['documentId'] == row['id'])
+                    self.assertEqual(item, {'documentId': row['id'], 'type': row['type'],
+                                            'state': 'reused', 'layoutStatus': expected_status})
                     for prior_status in ('completed', 'completed_with_warnings', 'partial'):
                         with self.subTest(kind=row['type'], new=expected_status, prior=prior_status):
                             prior = ('{"status":"' + prior_status + '"}').encode()
@@ -313,6 +319,27 @@ class AssociationSavedLayoutsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((rejected['state'], rejected['reason']), ('failed', 'existing_saved_layout_conflict'))
         self.assertNotIn('saved_layout_key', rejected)
         self.assertEqual(await self.service.get_saved_layout(401), ordinary_body)
+
+    async def test_association_binds_layout_first_saved_by_ordinary_entry(self):
+        attachment, saved_key = await self.bind_attachment()
+        ordinary = DocumentService('mysql://localhost/product', 'mysql://localhost/crawl', self.storage)
+        with patch.object(ordinary, '_query', self.service._query), patch(
+            'baoxian_api.documents._parse_text_layout', side_effect=self.completed_layout,
+        ) as parse_ordinary, patch('baoxian_api.association_layouts._parse_text_layout') as parse_association:
+            first, = await ordinary.parse_product_documents(12)
+            self.assertEqual(first, {'documentId': 401, 'type': 'clause', 'state': 'saved',
+                                     'layoutStatus': 'completed'})
+            ordinary_body = await ordinary.parse_document(401)
+            saved, = await self.service.parse_association_attachments([attachment])
+            self.assertEqual((saved['state'], saved['saved_layout_key']), ('saved', saved_key))
+            self.assertEqual(self.storage.objects[saved['layout_key']], ordinary_body)
+            self.assertEqual(self.storage.objects[saved_key], ordinary_body)
+            read = await self.service.get_association_layout(saved['evidence_key'])
+            self.assertEqual(read['layout'], json.loads(ordinary_body))
+            reused, = await self.service.parse_association_attachments([attachment])
+            self.assertEqual(reused, {**saved, 'state': 'reused'})
+            parse_ordinary.assert_called_once()
+            parse_association.assert_not_called()
 
     async def test_independent_read_and_reuse_check_pdf_and_page_object_bytes(self):
         attachment, _ = await self.bind_attachment()

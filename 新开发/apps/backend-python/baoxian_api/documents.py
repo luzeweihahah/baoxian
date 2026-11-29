@@ -148,6 +148,11 @@ class DocumentService:
         obj = await self._storage_call(self.storage.get, key)
         return obj['body']
 
+    async def _reuse_saved_layout(self, key, summarize):
+        body = await self._read_saved_layout(key)
+        status = _layout_status(await asyncio.to_thread(json.loads, body)) if summarize else None
+        return 'reused', body, status
+
     def _layout_lock(self, key):
         return self._layout_locks.setdefault(key, asyncio.Lock())
 
@@ -165,9 +170,7 @@ class DocumentService:
         key = _layout_key(row)
         async with self._layout_lock(key):
             if not force and await self._storage_call(self.storage.exists, key):
-                body = await self._read_saved_layout(key)
-                status = _layout_status(await asyncio.to_thread(json.loads, body)) if summarize else None
-                return 'reused', body, status
+                return await self._reuse_saved_layout(key, summarize)
             source = await self._storage_call(self.storage.get, row['storage_key'])
             parser = _parse_numeric_layout if kind in NUMERIC_LAYOUT_TYPES else _parse_text_layout
             layout = await asyncio.to_thread(parser, source['body'], row['id'], LAYOUT_TYPES[kind], row['sha256'])
@@ -187,7 +190,10 @@ class DocumentService:
                     reason = ('本次未能解析任何页面' if status == 'failed' else '本次仅解析了部分页面')
                     raise TextLayoutError(f'{reason}，已保留之前的结果')
             body = await asyncio.to_thread(lambda: json.dumps(layout, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
-            await self._storage_call(self.storage.put, key, body, 'application/json')
+            if force:
+                await self._storage_call(self.storage.put, key, body, 'application/json')
+            elif not await self._storage_call(self.storage.put_if_absent, key, body, 'application/json'):
+                return await self._reuse_saved_layout(key, summarize)
             return 'saved', body, _layout_status(layout) if summarize else None
 
     async def parse_document(self, document_id, force=False):

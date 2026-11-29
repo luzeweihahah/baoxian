@@ -32,12 +32,16 @@ def minio_settings():
 
 class StorageTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        env = minio_settings()
+        self.minio_env = minio_settings()
         self.bucket = 'python-tdd-' + uuid4().hex
-        self.storage = MinioStorage(env.get('MINIO_ENDPOINT', '127.0.0.1'), int(env.get('MINIO_PORT', '9000')),
-                                    env.get('MINIO_USE_SSL') == 'true', env['MINIO_ACCESS_KEY'],
-                                    env['MINIO_SECRET_KEY'], self.bucket)
+        self.storage = self._new_storage()
         self.addAsyncCleanup(self._remove_test_bucket)
+
+    def _new_storage(self):
+        env = self.minio_env
+        return MinioStorage(env.get('MINIO_ENDPOINT', '127.0.0.1'), int(env.get('MINIO_PORT', '9000')),
+                            env.get('MINIO_USE_SSL') == 'true', env['MINIO_ACCESS_KEY'],
+                            env['MINIO_SECRET_KEY'], self.bucket)
 
     async def _remove_test_bucket(self):
         def cleanup():
@@ -58,6 +62,82 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         outcomes = await asyncio.gather(*(self.storage.put_if_absent('winner', value, 'text/plain') for value in racers))
         self.assertEqual(outcomes.count(True), 1)
         self.assertEqual((await self.storage.get('winner'))['body'], racers[outcomes.index(True)])
+
+    async def test_cross_instance_nonforce_save_reuses_association_winner(self):
+        image_file = BytesIO()
+        with Image.new('RGB', (36, 48), 'white') as image:
+            image.save(image_file, 'PNG')
+            pdf = image_pdf([image])
+        pixels = image_file.getvalue()
+        page = AttachmentPage(1, sha256(pixels).hexdigest(), pixels)
+        digest = sha256(pdf).hexdigest()
+        source_key = f'documents/{digest}.pdf'
+        await self.storage.put(source_key, pdf, 'application/pdf')
+
+        ordinary_storage = self._new_storage()
+        ordinary = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', ordinary_storage)
+        association = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', self.storage)
+
+        def association_layout(_body, _identity, kind, source_hash):
+            return {'schema': 'document-content-v1', 'status': 'completed_with_warnings',
+                    'document_type': kind, 'source_sha256': source_hash,
+                    'pages': [{'page_number': 1, 'status': 'completed', 'width': 18, 'height': 24}]}
+
+        for index, (candidate_status, batch) in enumerate((
+            ('completed', False), ('failed', False), ('completed', True), ('failed', True),
+        ), 401):
+            with self.subTest(candidate_status=candidate_status, batch=batch):
+                row = dict(id=index, type='clause', sha256=digest, mime_type='application/pdf',
+                           storage_key=source_key)
+                official_key = f'layouts/v1/{index}/clause/{digest}.json'
+                attachment = RetainedAttachment('controlled', 'retained.pdf', 'clause', 1, (page,),
+                                                document_id=index, pdf_sha256=digest)
+                paused, resume = asyncio.Event(), asyncio.Event()
+                read = ordinary_storage.get
+
+                async def pause_source_read(key):
+                    if key == source_key:
+                        paused.set()
+                        await resume.wait()
+                    return await read(key)
+
+                def ordinary_layout(*args):
+                    layout = association_layout(*args)
+                    layout['status'] = candidate_status
+                    if candidate_status == 'failed':
+                        layout['pages'][0]['status'] = 'needs_ocr'
+                    return layout
+
+                with patch.object(ordinary_storage, 'get', side_effect=pause_source_read), patch.object(
+                    ordinary, '_query', return_value=[row],
+                ), patch.object(association, '_query', return_value=[row]), patch(
+                    'baoxian_api.association_layouts._parse_text_layout', side_effect=association_layout,
+                ) as parse_association, patch(
+                    'baoxian_api.documents._parse_text_layout', side_effect=ordinary_layout,
+                ) as parse_ordinary:
+                    pending = asyncio.create_task(ordinary.parse_product_documents(12) if batch else
+                                                  ordinary.parse_document(index))
+                    try:
+                        await asyncio.wait_for(paused.wait(), 5)
+                        self.assertFalse(await self.storage.exists(official_key))
+                        saved, = await association.parse_association_attachments([attachment])
+                        self.assertEqual((saved['state'], saved['saved_layout_key']), ('saved', official_key))
+                        winner = await association.get_saved_layout(index)
+                    finally:
+                        resume.set()
+                        result = await pending
+                    expected = [{'documentId': index, 'type': 'clause', 'state': 'reused',
+                                 'layoutStatus': 'completed_with_warnings'}] if batch else winner
+                    self.assertEqual(result, expected)
+                    self.assertEqual(json.loads(winner)['status'], 'completed_with_warnings')
+                    self.assertEqual(await ordinary.get_saved_layout(index), winner)
+                    self.assertEqual((await self.storage.get(saved['layout_key']))['body'], winner)
+                    self.assertEqual((await association.get_association_layout(saved['evidence_key']))['layout'],
+                                     json.loads(winner))
+                    reused, = await association.parse_association_attachments([attachment])
+                    self.assertEqual(reused, {**saved, 'state': 'reused'})
+                    parse_ordinary.assert_called_once()
+                    parse_association.assert_called_once()
 
     @unittest.skipUnless(os.getenv('ASSOCIATION_OCR_RETAINED_ROOT'), 'retained association image directory required')
     async def test_association_ocr_retained_inputs_write_and_read_in_isolated_bucket(self):
