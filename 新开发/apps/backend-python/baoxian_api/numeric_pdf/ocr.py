@@ -2,8 +2,8 @@
 from functools import lru_cache
 from pathlib import Path
 import importlib.metadata
-import importlib.util
 import io
+import os
 import re
 from dataclasses import replace
 from time import perf_counter
@@ -12,28 +12,72 @@ from .common import file_hash, stable_hash
 from .preflight import transform_bbox
 
 
-def ocr_versions():
-    versions = {}
-    for name in ("rapidocr-onnxruntime", "onnxruntime", "opencv-python", "pypdfium2", "Pillow"):
-        try:
-            versions[name] = importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
-            versions[name] = "not_installed"
-    spec = importlib.util.find_spec("rapidocr_onnxruntime")
-    versions["ocr_models"] = ({p.name: file_hash(p) for p in sorted(
-        Path(spec.origin).parent.glob("models/*.onnx"))} if spec else {})
-    return versions
+MODEL_SOURCE = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx"
+MODEL_FILES = {
+    "Det": ("PP-OCRv6/det/PP-OCRv6_det_small.onnx",
+            "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f"),
+    "Cls": ("PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+            "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"),
+    "Rec": ("PP-OCRv6/rec/PP-OCRv6_rec_small.onnx",
+            "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"),
+}
+
+
+class RapidCpuEngine:
+    def __init__(self, engine, evidence):
+        self.engine = engine
+        self.evidence = evidence
+
+    def __call__(self, image):
+        output = self.engine(image)
+        rows = [] if output.boxes is None else [
+            (polygon.tolist(), text, float(score))
+            for polygon, text, score in zip(output.boxes, output.txts, output.scores, strict=True)
+        ]
+        return rows, [elapsed for elapsed in output.elapse_list if elapsed is not None]
+
+    def text_rec(self, crops):
+        from rapidocr.ch_ppocr_rec.typings import TextRecInput
+
+        # The recognizer consumes OpenCV BGR arrays. These crops come from a PIL RGB image.
+        output = self.engine.text_rec(TextRecInput(img=[crop[:, :, ::-1].copy() for crop in crops]))
+        return list(zip(output.txts, output.scores, strict=True)), output.elapse
 
 
 @lru_cache(maxsize=1)
 def get_engine():
     try:
-        from rapidocr_onnxruntime import RapidOCR
+        import onnxruntime
+        from rapidocr import RapidOCR
     except ImportError as exc:
-        raise RuntimeError("ocr_dependency_missing: install insurance-rag[ocr]") from exc
-    # Preserve weak predictions too; the quality gate marks their confidence.
-    return RapidOCR(text_score=0.0, det_use_cuda=False, cls_use_cuda=False,
-                    rec_use_cuda=False, intra_op_num_threads=2, inter_op_num_threads=1)
+        raise RuntimeError("ocr_dependency_missing: install baoxian-api-python[ocr]") from exc
+    model_dir = os.environ.get("BAOXIAN_OCR_MODEL_DIR")
+    if not model_dir:
+        raise RuntimeError("ocr_model_missing: set BAOXIAN_OCR_MODEL_DIR to the prepared ONNX directory")
+    params = {
+        "Global.text_score": 0.0,
+        "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+        "EngineConfig.onnxruntime.use_cuda": False,
+        "EngineConfig.onnxruntime.use_dml": False,
+    }
+    weights = {}
+    for stage, (relative_path, expected_hash) in MODEL_FILES.items():
+        path = (Path(model_dir) / Path(relative_path).name).resolve()
+        if not path.is_file():
+            raise RuntimeError(f"ocr_model_missing: {path.name}")
+        digest = file_hash(path)
+        if digest != expected_hash:
+            raise RuntimeError(f"ocr_model_hash_mismatch: {path.name}")
+        params[f"{stage}.model_path"] = str(path)
+        weights[path.name] = digest
+    evidence = {
+        "name": "rapidocr", "version": importlib.metadata.version("rapidocr"),
+        "model": "PP-OCRv6 small det/rec + PP-OCRv4 mobile cls",
+        "device": "cpu", "weights": weights, "model_source": MODEL_SOURCE,
+        "onnxruntime": onnxruntime.__version__,
+    }
+    return RapidCpuEngine(RapidOCR(params=params), evidence)
 
 
 def render_page(raw_page, config):
@@ -113,9 +157,8 @@ def short_text_retry(raw_page, image, predictions, config, engine):
         retry_image=render_page(raw_page,replace(config,ocr_dpi=300))
     except ValueError as exc:
         return predictions,[],{'status':'render_limit','reason':str(exc)}
-    import numpy as np
     try:
-        alternative,_=engine(np.asarray(retry_image))
+        alternative,_=engine(retry_image)
     except Exception as exc:
         return predictions,[],{'status':'retry_failed','reason':type(exc).__name__,
                                'elapsed_seconds':perf_counter()-started}
@@ -144,9 +187,8 @@ def short_text_retry(raw_page, image, predictions, config, engine):
 
 def recognize_page(raw_page, page, info, config, parse_key, artifact_dir=None):
     engine = get_engine()
-    import numpy as np
     image = render_page(raw_page, config)
-    result, timing = engine(np.asarray(image))
+    result, timing = engine(image)
     original_count = len(result or [])
     result,retry_evidence,retry_details=short_text_retry(raw_page,image,result or [],config,engine)
     if retry_evidence:
@@ -182,6 +224,7 @@ def recognize_page(raw_page, page, info, config, parse_key, artifact_dir=None):
                                                    render_size=[image.width, image.height],
                                                    dpi=config.ocr_dpi, extraction_scope="rendered_mediabox")))
     details = dict(engine="rapidocr_onnx_cpu", recognized_count=len(result or []), original_detected_count=original_count,
+                   engine_evidence=engine.evidence,
                    short_text_retry=retry_details,short_text_retry_sources=retry_evidence,
                    column_split_sources=split_sources, column_split_elapsed=split_elapsed,
                    retained_count=len(blocks), elapsed_seconds=[float(v) for v in (timing or [])],

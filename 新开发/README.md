@@ -30,7 +30,7 @@
 
 经同一 API 鉴权后，请求 `GET /api/documents/{document_id}/parsed-content`。接口按原件哈希校验后返回 `document-content-v1`，包括页面状态、章节、正文段落、分块和表格。分块保留原页、坐标和原文字符区间。说明书利益演示表走表格识别，按上述二维网格格式返回，分块中的 `table_reference` 通过 `table_id` 指向表格。原页文字仍可用于溯源。结果通过接口返回，不新增写库路径。
 
-含扫描页的文档会尝试旧版 OCR。旧版 RapidOCR 需 Python 3.11 或 3.12，并安装 `apps/backend-python[ocr]`。当前 Python 3.14 服务未装该依赖，需 OCR 的扫描页标为 `needs_ocr`，页面标记 `ocr_dependency_missing`。解析结构及来源可供核查，业务表头含义和跨页归属仍需复核。
+含扫描页的文档会尝试本地 RapidOCR。安装 `apps/backend-python[ocr]` 并通过 `BAOXIAN_OCR_MODEL_DIR` 指定权重目录，已在 Windows Python 3.14 上验证。扫描页会保留 OCR 坐标、识别置信度和模型哈希。依赖或模型不可用时，扫描页标为 `needs_ocr`，页面诊断记录原因。解析结构及来源可供核查，业务表头含义和跨页归属仍需复核。 [OCR 安装、权重与评估](apps/backend-python/tests/fixtures/association_ocr_eval/engine-measurement.md)
 
 ## 产品资料一键解析
 

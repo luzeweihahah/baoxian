@@ -18,10 +18,12 @@ dependencies = [
 
 [project.optional-dependencies]
 ocr = [
-  "rapidocr-onnxruntime==1.4.4",
-  "onnxruntime==1.23.2",
-  "opencv-python==4.11.0.86",
-  "Shapely==2.1.2",
+  "rapidocr==3.10.0",
+  "onnxruntime==1.32.0",
+  "opencv-python-headless==5.1.0.95",
+  "numpy==2.4.6; python_version < '3.12'",
+  "numpy==2.5.5; python_version >= '3.12'",
+  "Shapely==2.2.0",
   "pyclipper==1.4.0",
 ]
 
