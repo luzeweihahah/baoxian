@@ -6,15 +6,17 @@ import json
 import os
 import unittest
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from minio.error import S3Error
 from PIL import Image
 
 from baoxian_api.app import create_app
 from baoxian_api.association_layouts import AttachmentPage, RetainedAttachment
-from baoxian_api.documents import DocumentService, SavedLayoutNotFoundError
+from baoxian_api.documents import DocumentService, NumericLayoutError, SavedLayoutNotFoundError, TextLayoutError
 from baoxian_api.numeric_pdf.image_pdf import image_pdf
 from baoxian_api.storage import MinioStorage
 
@@ -62,6 +64,23 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         outcomes = await asyncio.gather(*(self.storage.put_if_absent('winner', value, 'text/plain') for value in racers))
         self.assertEqual(outcomes.count(True), 1)
         self.assertEqual((await self.storage.get('winner'))['body'], racers[outcomes.index(True)])
+
+    async def test_conditional_replacement_uses_object_etag(self):
+        key = 'layout.json'
+        other = self._new_storage()
+        await self.storage.put(key, b'old', 'application/json')
+        first = await self.storage.get_if_present(key)
+        self.assertEqual(first['body'], b'old')
+        self.assertEqual(first['contentType'], 'application/json')
+        self.assertTrue(await other.put_if_match(key, b'new', 'text/plain', first['etag']))
+        self.assertFalse(await self.storage.put_if_match(key, b'stale', 'application/json', first['etag']))
+        self.assertEqual(await self.storage.get(key), {'body': b'new', 'contentType': 'text/plain'})
+        await asyncio.to_thread(other.client.remove_object, self.bucket, key)
+        self.assertFalse(await self.storage.put_if_match(key, b'stale', 'application/json', first['etag']))
+        self.assertIsNone(await self.storage.get_if_present(key))
+        with self.assertRaises(S3Error) as error:
+            await self.storage.get(key)
+        self.assertEqual(error.exception.code, 'NoSuchKey')
 
     async def test_cross_instance_nonforce_save_reuses_association_winner(self):
         image_file = BytesIO()
@@ -138,6 +157,155 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(reused, {**saved, 'state': 'reused'})
                     parse_ordinary.assert_called_once()
                     parse_association.assert_called_once()
+
+    async def test_cross_instance_force_save_preserves_usable_winner(self):
+        image_file = BytesIO()
+        with Image.new('RGB', (36, 48), 'white') as image:
+            image.save(image_file, 'PNG')
+            pdf = image_pdf([image])
+        pixels = image_file.getvalue()
+        page = AttachmentPage(1, sha256(pixels).hexdigest(), pixels)
+        digest = sha256(pdf).hexdigest()
+        source_key = f'documents/{digest}.pdf'
+        await self.storage.put(source_key, pdf, 'application/pdf')
+
+        other_storage = self._new_storage()
+        first = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', other_storage)
+        other = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', self.storage)
+        loop = asyncio.get_running_loop()
+
+        def layout(_body, _identity, kind, source_hash, status, marker):
+            return {'schema': 'mapping-input-v1' if kind == 'premium_rate' else 'document-content-v1',
+                    'status': status, 'document_type': kind, 'source_sha256': source_hash,
+                    'review_reasons': [marker], 'tables': [],
+                    'pages': [{'page_number': 1, 'status': 'needs_ocr' if status == 'failed' else 'completed',
+                               'width': 18, 'height': 24}]}
+
+        for index, (initial, damage, kind) in enumerate((
+            ('missing', 'partial', 'clause'), ('missing', 'failed', 'clause'),
+            ('failed', 'partial', 'clause'), ('failed', 'failed', 'clause'),
+            ('failed', 'partial', 'rate_table'),
+        ), 601):
+            with self.subTest(initial=initial, damage=damage, kind=kind):
+                key = f'layouts/v1/{index}/{kind}/{digest}.json'
+                row = dict(id=index, type=kind, sha256=digest, mime_type='application/pdf', storage_key=source_key)
+                attachment = RetainedAttachment('force-controlled', 'retained.pdf', 'clause', 1, (page,),
+                                                document_id=index, pdf_sha256=digest)
+                paused, resume = asyncio.Event(), Event()
+                read, stat = other_storage.client.get_object, other_storage.client.stat_object
+
+                def pause(method, bucket, object_key, *args, **kwargs):
+                    try:
+                        response = method(bucket, object_key, *args, **kwargs)
+                    except S3Error as error:
+                        if object_key == key and initial == 'missing' and error.code == 'NoSuchKey':
+                            wait_for_winner()
+                        raise
+                    if object_key == key and initial == 'failed' and method == read:
+                        wait_for_winner()
+                    return response
+
+                def wait_for_winner():
+                    if not resume.is_set():
+                        loop.call_soon_threadsafe(paused.set)
+                        if not resume.wait(10):
+                            raise TimeoutError('force race did not resume')
+
+                def better(*args):
+                    return layout(*args, 'completed', 'other-instance')
+
+                parser = ('baoxian_api.documents._parse_numeric_layout' if kind == 'rate_table'
+                          else 'baoxian_api.documents._parse_text_layout')
+                error_type = NumericLayoutError if kind == 'rate_table' else TextLayoutError
+                if kind == 'rate_table':
+                    reason = 'numeric_ocr_partial_previous_layout_retained'
+                else:
+                    prefix = '本次仅解析了部分页面' if damage == 'partial' else '本次未能解析任何页面'
+                    reason = f'{prefix}，已保留之前的结果'
+
+                with patch.object(first, '_query', return_value=[row]), patch.object(
+                    other, '_query', return_value=[row],
+                ), patch('baoxian_api.association_layouts._parse_text_layout', side_effect=better):
+                    if initial == 'failed':
+                        await self.storage.put(key, b'{"status":"failed"}', 'application/json')
+                    with patch.object(other_storage.client, 'get_object', side_effect=lambda *a, **kw: pause(read, *a, **kw)), patch.object(
+                        other_storage.client, 'stat_object', side_effect=lambda *a, **kw: pause(stat, *a, **kw),
+                    ), patch(parser, side_effect=lambda *a: layout(*a, damage, 'late-force')) as parse_late:
+                        pending = asyncio.create_task(first.parse_document(index, force=True))
+                        try:
+                            await asyncio.wait_for(paused.wait(), 5)
+                            if initial == 'missing':
+                                saved, = await other.parse_association_attachments([attachment])
+                                self.assertEqual((saved['state'], saved['saved_layout_key']), ('saved', key))
+                                await other.get_association_layout(saved['evidence_key'])
+                            else:
+                                with patch(parser, side_effect=better):
+                                    await other.parse_document(index, force=True)
+                            winner = await other.get_saved_layout(index)
+                        finally:
+                            resume.set()
+                            try:
+                                await pending
+                            except error_type as error:
+                                rejected = str(error)
+                            else:
+                                rejected = None
+                        parse_late.assert_called_once()
+                    final = await first.get_saved_layout(index)
+                    print(json.dumps(dict(key=key, observed=initial, forced=damage, rejected=rejected,
+                                          winner_sha256=sha256(winner).hexdigest(),
+                                          final_sha256=sha256(final).hexdigest(),
+                                          final_status=json.loads(final)['status'])), flush=True)
+                    self.assertEqual(json.loads(winner)['status'], 'completed')
+                    self.assertEqual(final, winner)
+                    self.assertEqual(rejected, reason)
+                    if initial == 'missing':
+                        self.assertEqual((await self.storage.get(saved['layout_key']))['body'], winner)
+                        self.assertEqual((await other.get_association_layout(saved['evidence_key']))['layout'],
+                                         json.loads(winner))
+                        reused, = await other.parse_association_attachments([attachment])
+                        self.assertEqual(reused, {**saved, 'state': 'reused'})
+                        print(json.dumps(dict(evidence_key=saved['evidence_key'], association_retry=reused['state'],
+                                              layout_key=reused['layout_key'], saved_layout_key=key)), flush=True)
+
+    async def test_force_save_rechecks_deleted_or_changed_failed_object(self):
+        first = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', self.storage)
+        other = self._new_storage()
+        source_key = 'documents/test.pdf'
+        digest = sha256(b'pdf').hexdigest()
+        await self.storage.put(source_key, b'pdf', 'application/pdf')
+        for index, (change, status, expected_matches) in enumerate((
+            ('missing', 'partial', 0), ('missing', 'failed', 0),
+            ('same_failed', 'partial', 1), ('same_failed', 'failed', 1),
+            ('deleted', 'partial', 1), ('changed_failed', 'partial', 2),
+        ), 701):
+            with self.subTest(change=change, status=status):
+                key = f'layouts/v1/{index}/clause/{digest}.json'
+                row = dict(id=index, type='clause', sha256=digest, mime_type='application/pdf', storage_key=source_key)
+                if change != 'missing':
+                    await other.put(key, b'{"status":"failed","review_reasons":["original"]}', 'application/json')
+                attempted_etags = []
+                put_if_match = self.storage.put_if_match
+
+                async def change_before_write(object_key, body, content_type, etag):
+                    if not attempted_etags:
+                        if change == 'deleted':
+                            await asyncio.to_thread(other.client.remove_object, self.bucket, key)
+                        elif change == 'changed_failed':
+                            await other.put(key, b'{"status":"failed","review_reasons":["new"]}', content_type)
+                    attempted_etags.append(etag)
+                    return await put_if_match(object_key, body, content_type, etag)
+
+                layout = {'status': status, 'source_sha256': digest}
+                with patch.object(first, '_query', return_value=[row]), patch.object(
+                    self.storage, 'put_if_match', side_effect=change_before_write,
+                ), patch('baoxian_api.documents._parse_text_layout', return_value=layout) as parse:
+                    saved = await first.parse_document(index, force=True)
+                    self.assertEqual(await first.get_saved_layout(index), saved)
+                    parse.assert_called_once()
+                self.assertEqual(json.loads(saved), layout)
+                self.assertEqual(len(attempted_etags), expected_matches)
+                self.assertEqual(len(set(attempted_etags)), len(attempted_etags))
 
     @unittest.skipUnless(os.getenv('ASSOCIATION_OCR_RETAINED_ROOT'), 'retained association image directory required')
     async def test_association_ocr_retained_inputs_write_and_read_in_isolated_bucket(self):

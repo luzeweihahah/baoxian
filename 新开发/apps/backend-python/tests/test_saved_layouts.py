@@ -31,6 +31,12 @@ class MemoryStorage:
         self.reads.append(key)
         return {'body': self.objects[key]}
 
+    async def get_if_present(self, key):
+        if key not in self.objects:
+            return None
+        result = await self.get(key)
+        return {**result, 'etag': hashlib.md5(result['body']).hexdigest()}
+
     async def put(self, key, body, content_type):
         if self.reject_type and f'/{self.reject_type}/' in key:
             raise OSError('storage write failed')
@@ -38,6 +44,13 @@ class MemoryStorage:
 
     async def put_if_absent(self, key, body, content_type):
         if key in self.objects:
+            return False
+        await self.put(key, body, content_type)
+        return True
+
+    async def put_if_match(self, key, body, content_type, etag):
+        existing = self.objects.get(key)
+        if existing is None or hashlib.md5(existing).hexdigest() != etag:
             return False
         await self.put(key, body, content_type)
         return True
@@ -149,6 +162,7 @@ class SavedLayoutsTests(unittest.TestCase):
                     self.storage.objects[key] = prior
                     failed = self.client.post(f'{path}?force=true', headers=self.auth)
                     self.assertEqual(failed.status_code, 422, failed.text)
+                    self.assertEqual(failed.json()['reason'], 'numeric_ocr_partial_previous_layout_retained')
                     self.assertEqual(self.client.get(path, headers=self.auth).content, prior)
 
     def test_force_text_reparse_preserves_complete_and_partial_saved_results(self):
@@ -183,6 +197,8 @@ class SavedLayoutsTests(unittest.TestCase):
                             self.storage.objects[key] = prior
                             response = self.client.post(f'{path}?force=true', headers=self.auth)
                             self.assertEqual(response.status_code, 422)
+                            reason = ('本次未能解析任何页面' if expected_status == 'failed' else '本次仅解析了部分页面')
+                            self.assertEqual(response.json()['reason'], f'{reason}，已保留之前的结果')
                             self.assertEqual(self.client.get(path, headers=self.auth).content, prior)
 
 

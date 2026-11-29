@@ -163,6 +163,23 @@ class DocumentService:
             raise SavedLayoutNotFoundError(document_id)
         return await self._read_saved_layout(key)
 
+    async def _save_partial_or_failed_layout(self, key, body, kind, status):
+        while True:
+            existing = await self._storage_call(self.storage.get_if_present, key)
+            if existing is None:
+                if await self._storage_call(self.storage.put_if_absent, key, body, 'application/json'):
+                    return
+                continue
+
+            layout = await asyncio.to_thread(json.loads, existing['body'])
+            if layout.get('status') != 'failed':
+                if kind in NUMERIC_LAYOUT_TYPES:
+                    raise NumericLayoutError('numeric_ocr_partial_previous_layout_retained')
+                reason = ('本次未能解析任何页面' if status == 'failed' else '本次仅解析了部分页面')
+                raise TextLayoutError(f'{reason}，已保留之前的结果')
+            if await self._storage_call(self.storage.put_if_match, key, body, 'application/json', existing['etag']):
+                return
+
     async def _parse_and_save(self, row, force, summarize=False):
         kind = row['type']
         if kind not in LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
@@ -182,15 +199,10 @@ class DocumentService:
                                    if reason in ('ocr_no_text_detected', 'ocr_no_additional_text', 'ocr_grid_missing')), None)
                 raise NumericLayoutError(reason or 'numeric_ocr_no_usable_grid')
             status = layout.get('status')
-            if force and status in ('partial', 'failed') and await self._storage_call(self.storage.exists, key):
-                existing = await self._read_saved_layout(key)
-                if (await asyncio.to_thread(json.loads, existing)).get('status') != 'failed':
-                    if kind in NUMERIC_LAYOUT_TYPES:
-                        raise NumericLayoutError('numeric_ocr_partial_previous_layout_retained')
-                    reason = ('本次未能解析任何页面' if status == 'failed' else '本次仅解析了部分页面')
-                    raise TextLayoutError(f'{reason}，已保留之前的结果')
             body = await asyncio.to_thread(lambda: json.dumps(layout, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
-            if force:
+            if force and status in ('partial', 'failed'):
+                await self._save_partial_or_failed_layout(key, body, kind, status)
+            elif force:
                 await self._storage_call(self.storage.put, key, body, 'application/json')
             elif not await self._storage_call(self.storage.put_if_absent, key, body, 'application/json'):
                 return await self._reuse_saved_layout(key, summarize)

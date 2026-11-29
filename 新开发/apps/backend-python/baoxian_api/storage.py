@@ -25,29 +25,50 @@ class MinioStorage:
 
     async def put_if_absent(self, key, body, content_type):
         """Atomically create an immutable object without replacing a concurrent write."""
+        return await self._put_conditionally(key, body, content_type, 'If-None-Match', '*')
+
+    async def put_if_match(self, key, body, content_type, etag):
+        """Replace an object only while it matches the ETag from a read."""
+        return await self._put_conditionally(key, body, content_type, 'If-Match', etag)
+
+    async def _put_conditionally(self, key, body, content_type, condition, value):
         await self._ensure_bucket()
         try:
-            # minio 7.2.20's public put_object treats If-None-Match as user metadata.
+            # minio 7.2.20's public put_object treats conditional headers as user metadata.
             await asyncio.to_thread(self.client._put_object, self.bucket, key, body, {
-                'Content-Type': content_type, 'If-None-Match': '*',
+                'Content-Type': content_type, condition: value,
             })
         except S3Error as error:
-            if error.code == 'PreconditionFailed':
+            if error.code == 'PreconditionFailed' or (condition == 'If-Match' and error.code == 'NoSuchKey'):
                 return False
             raise
         return True
 
     async def get(self, key):
+        return await self._get(key)
+
+    async def get_if_present(self, key):
+        """Read an object's bytes and ETag together, or return None for a missing key."""
+        try:
+            return await self._get(key, include_etag=True)
+        except S3Error as error:
+            if error.code == 'NoSuchKey':
+                return None
+            raise
+
+    async def _get(self, key, include_etag=False):
         await self._ensure_bucket()
         def read():
             response = self.client.get_object(self.bucket, key)
             try:
-                body = response.read()
+                result = {'body': response.read(),
+                          'contentType': response.headers.get('Content-Type') or 'application/octet-stream'}
+                if include_etag:
+                    result['etag'] = response.headers['ETag']
+                return result
             finally:
                 response.close()
                 response.release_conn()
-            stat = self.client.stat_object(self.bucket, key)
-            return {'body': body, 'contentType': stat.content_type or 'application/octet-stream'}
         return await asyncio.to_thread(read)
 
     async def exists(self, key):
