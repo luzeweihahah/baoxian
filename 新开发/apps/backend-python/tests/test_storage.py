@@ -14,7 +14,7 @@ from PIL import Image
 
 from baoxian_api.app import create_app
 from baoxian_api.association_layouts import AttachmentPage, RetainedAttachment
-from baoxian_api.documents import DocumentService
+from baoxian_api.documents import DocumentService, SavedLayoutNotFoundError
 from baoxian_api.numeric_pdf.image_pdf import image_pdf
 from baoxian_api.storage import MinioStorage
 
@@ -85,10 +85,45 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         rate = replace(rate, document_id=401, pdf_sha256=source_hash)
         row = dict(id=401, type=rate.type, sha256=source_hash, mime_type='application/pdf', storage_key=source_key)
         service = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', self.storage)
+        official_key = f'layouts/v1/401/rate_table/{source_hash}.json'
+        original_put = self.storage.client._put_object
+
+        def reject_put(bucket, key, *args, suffix):
+            if key.endswith(suffix):
+                # Send the matched write to a nonexistent bucket on the isolated server.
+                bucket += '-missing'
+            return original_put(bucket, key, *args)
 
         with patch.object(service, '_query', return_value=[row]) as document_query:
-            terms, rate_result, unreadable, prospectus = await service.parse_association_attachments(
-                [clause, rate, real_cash, brochure])
+            with patch.object(self.storage.client, '_put_object',
+                              side_effect=lambda *args: reject_put(*args, suffix='/evidence.json')), self.assertLogs():
+                evidence_failed, = await service.parse_association_attachments([rate])
+            staged_key = evidence_failed['failed_object_key']
+            self.assertEqual(evidence_failed['reason'], 'storage_error')
+            self.assertTrue(staged_key.endswith('/evidence.json'))
+            self.assertFalse(await self.storage.exists(staged_key))
+            self.assertFalse(await self.storage.exists(official_key))
+            with patch.object(self.storage.client, '_put_object',
+                              side_effect=lambda *args: reject_put(*args, suffix=official_key)), self.assertLogs():
+                publication_failed, = await service.parse_association_attachments([rate])
+            self.assertEqual(publication_failed['failed_object_key'], official_key)
+            self.assertTrue(await self.storage.exists(staged_key))
+            for failed in (evidence_failed, publication_failed):
+                self.assertEqual((failed['state'], failed['reason']), ('failed', 'storage_error'))
+                self.assertNotIn('saved_layout_key', failed)
+                self.assertNotIn('evidence_key', failed)
+                self.assertEqual(failed['layout_key'].rsplit('/layouts/', 1)[0], staged_key.rsplit('/', 1)[0])
+                obj = await self.storage.get(failed['layout_key'])
+                self.assertEqual(sha256(obj['body']).hexdigest(), failed['layout_sha256'])
+            with self.assertRaises(SavedLayoutNotFoundError):
+                await service.get_association_layout(staged_key)
+            with self.assertRaises(SavedLayoutNotFoundError):
+                await service.get_saved_layout(401)
+            rate_result, = await service.parse_association_attachments([rate])
+            self.assertEqual((rate_result['state'], rate_result['evidence_key']), ('saved', staged_key))
+            self.assertEqual(rate_result['saved_layout_key'], official_key)
+            self.assertEqual(rate_result['layout_key'], publication_failed['layout_key'])
+            terms, unreadable, prospectus = await service.parse_association_attachments([clause, real_cash, brochure])
             self.assertEqual([r['status'] for r in (terms, rate_result, unreadable, prospectus)],
                              ['partial', 'completed_with_warnings', 'failed', 'partial'])
             self.assertEqual(unreadable['attempted_pages'], [1, 2, 3])
@@ -117,14 +152,28 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('saved_layout_key', model_failed)
             self.assertEqual(await service.get_saved_layout(401), response.content)
 
-        original_put = self.storage.client._put_object
-        def reject_commit(bucket, key, *args):
-            if key.endswith('/evidence.json'):
-                # A real S3 error from the isolated server at the final publication step.
-                bucket += '-missing'
-            return original_put(bucket, key, *args)
+            rate_evidence = (await service.get_association_layout(staged_key))['evidence']
+            integrity_failures = []
+            for kind, key in (('pdf', source_key), ('image', rate_evidence['pages'][0]['image_key'])):
+                original = await self.storage.get(key)
+                for fault in ('hash_mismatch', 'missing'):
+                    if fault == 'missing':
+                        await asyncio.to_thread(self.storage.client.remove_object, self.bucket, key)
+                    else:
+                        await self.storage.put(key, b'tampered', original['contentType'])
+                    try:
+                        reason = f'source_{kind}_{fault}'
+                        with self.assertRaisesRegex(ValueError, reason):
+                            await service.get_association_layout(staged_key)
+                        rejected, = await service.parse_association_attachments([rate])
+                        self.assertEqual((rejected['state'], rejected['reason']), ('failed', reason))
+                        integrity_failures.append(rejected)
+                    finally:
+                        await self.storage.put(key, original['body'], original['contentType'])
+            self.assertEqual(await service.get_saved_layout(401), response.content)
 
-        with patch.object(self.storage.client, '_put_object', side_effect=reject_commit):
+        with patch.object(self.storage.client, '_put_object',
+                          side_effect=lambda *args: reject_put(*args, suffix='/evidence.json')):
             with self.assertLogs('baoxian_api.documents', level='ERROR'):
                 failed_write, = await service.parse_association_attachments([cash])
         self.assertEqual(failed_write['reason'], 'storage_error')
@@ -176,6 +225,7 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
             Path(report).write_text(json.dumps({
                 'endpoint': f'{os.getenv("MINIO_ENDPOINT")}:{os.getenv("MINIO_PORT")}', 'bucket': self.bucket,
                 'receipts': [terms, rate_result, unreadable, prospectus, cash_result, replay, model_failed,
-                             failed_write, *binding_failures], 'objects': stored,
+                             failed_write, *binding_failures, evidence_failed, publication_failed,
+                             *integrity_failures], 'objects': stored,
                 'page_evidence': {name: value['evidence']['pages'] for name, value in readbacks.items()},
             }, ensure_ascii=False, indent=2), encoding='utf-8')

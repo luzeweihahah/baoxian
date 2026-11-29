@@ -84,9 +84,7 @@ def _read_images(attachment):
     return images, pages
 
 
-def _check_image_pdf(body, digest, images):
-    if _digest(body) != digest:
-        raise AttachmentError('file_hash_mismatch')
+def _check_image_pdf(body, images):
     if list(images) != list(range(1, len(images) + 1)):
         raise AttachmentError('pdf_requires_contiguous_page_prefix')
     try:
@@ -135,9 +133,9 @@ async def _bound_pdf(service, attachment, images):
         return None, None, None
     if not key or not attachment.pdf_sha256:
         raise AttachmentError('pdf_binding_required')
-    obj = await service._storage_call(service.storage.get, key)
-    await asyncio.to_thread(_check_image_pdf, obj['body'], attachment.pdf_sha256, images)
-    return obj['body'], key, row
+    body = await _read_verified_object(service, key, attachment.pdf_sha256, 'source_pdf')
+    await asyncio.to_thread(_check_image_pdf, body, images)
+    return body, key, row
 
 
 def _describe_layout(layout, evidence, pages):
@@ -181,6 +179,40 @@ async def _put(service, key, body, content_type='application/json'):
         raise
 
 
+async def _read_verified_object(service, key, digest, kind):
+    if not await service._storage_call(service.storage.exists, key):
+        raise AttachmentError(f'{kind}_missing')
+    body = await service._read_saved_layout(key)
+    if _digest(body) != digest:
+        raise AttachmentError(f'{kind}_hash_mismatch')
+    return body
+
+
+async def _put_verified_object(service, key, body, digest, kind, content_type='application/json'):
+    if not await _put(service, key, body, content_type):
+        await _read_verified_object(service, key, digest, kind)
+
+
+async def _confirm_publication(service, evidence, layout_body, publish=False):
+    # Older evidence used saved_layout_key directly. Newly written evidence records the target
+    # until the formal object is confirmed, including when a retry resumes an interrupted write.
+    key = evidence.pop('publication_target', None) or evidence.get('saved_layout_key')
+    if not key:
+        return False
+    if key != _layout_key({'id': evidence['document_id'], 'type': evidence['type'],
+                           'sha256': evidence['source_sha256']}) or layout_body is None:
+        raise AttachmentError('invalid_evidence_saved_layout_key')
+    created = False
+    if not await service._storage_call(service.storage.exists, key):
+        if not publish:
+            raise SavedLayoutNotFoundError(key)
+        created = await _put(service, key, layout_body)
+    if not created and _digest(await service._read_saved_layout(key)) != evidence['layout_sha256']:
+        raise AttachmentError('existing_saved_layout_conflict')
+    evidence['saved_layout_key'] = key
+    return created
+
+
 async def _existing_layout(service, key, row, pages, evidence):
     body = await service._read_saved_layout(key)
     try:
@@ -212,30 +244,35 @@ async def _process(service, attachment, receipt):
     base = f'{PREFIX}{attachment.termsno}/{attachment.attachment_id}/{version}'
     scope = f'{base}/documents/{row["id"]}/{row["sha256"]}' if row else base
     reuse_key = f'{scope}/{"review-evidence" if missing else "evidence"}.json'
+    saved_key = _layout_key(row) if row and not missing else None
     evidence = {
         'schema': EVIDENCE_SCHEMA, **receipt, 'source_version': version, 'pages': pages,
         'coordinate_space': 'top-left PDF points; scale by image_size / layout_size',
         'review_required': True,
     }
-    lock = service._layout_locks.setdefault(reuse_key, asyncio.Lock())
-    async with lock:
+    async with service._layout_lock(saved_key or reuse_key):
         exists = service.storage.exists
         if await service._storage_call(exists, reuse_key):
-            stored = await read_layout(service, reuse_key)
-            return _receipt(stored['evidence'], reuse_key, 'reused')
+            stored, layout_body, _ = await _read_evidence(service, reuse_key)
+            _copy_progress(receipt, stored)
+            receipt.update({key: stored[key] for key in
+                            ('source_sha256', 'source_pdf_key', 'layout_sha256', 'layout_key') if key in stored})
+            published = await _confirm_publication(service, stored, layout_body, publish=True)
+            return _receipt(stored, reuse_key, 'saved' if published else 'reused')
         if body is None:
             body = await asyncio.to_thread(image_pdf, (images.get(n) for n in range(1, max(images) + 1)))
-            pdf_key = f'{base}/sources/{_digest(body)}.pdf'
-            await _put(service, pdf_key, body, 'application/pdf')
-        digest = _digest(body)
+            digest = _digest(body)
+            pdf_key = f'{base}/sources/{digest}.pdf'
+            await _put_verified_object(service, pdf_key, body, digest, 'source_pdf', 'application/pdf')
+        else:
+            digest = attachment.pdf_sha256
         evidence.update(source_sha256=digest, source_pdf_key=pdf_key)
         receipt.update(source_sha256=digest, source_pdf_key=pdf_key)
         for entry, page in zip(pages, attachment.pages, strict=True):
             key = f'{base}/pages/{page.number}-{page.sha256}'
-            await _put(service, key, page.image, entry['content_type'])
+            await _put_verified_object(service, key, page.image, page.sha256, 'source_image', entry['content_type'])
             entry['image_key'] = key
 
-        saved_key = _layout_key(row) if row and not missing else None
         if saved_key and await service._storage_call(exists, saved_key):
             layout_body = await _existing_layout(service, saved_key, row, pages, evidence)
         else:
@@ -249,17 +286,13 @@ async def _process(service, attachment, receipt):
                 evidence.update(status='failed', reason=str(error),
                                 attempted_pages=[page['source_page'] for page in pages])
                 layout_body = None
-            _copy_progress(receipt, evidence)
-            if saved_key and evidence['status'] in READABLE:
-                if not await _put(service, saved_key, layout_body):
-                    layout_body = await _existing_layout(service, saved_key, row, pages, evidence)
         _copy_progress(receipt, evidence)
         if saved_key and evidence['status'] in READABLE:
-            evidence['saved_layout_key'] = receipt['saved_layout_key'] = saved_key
+            evidence['publication_target'] = saved_key
         if layout_body is not None:
             layout_digest = _digest(layout_body)
             layout_key = f'{scope}/layouts/{layout_digest}.json'
-            await _put(service, layout_key, layout_body)
+            await _put_verified_object(service, layout_key, layout_body, layout_digest, 'layout')
             evidence.update(layout_key=layout_key, layout_sha256=layout_digest)
             receipt.update(layout_key=layout_key, layout_sha256=layout_digest)
         evidence_body = _json_bytes(evidence)
@@ -267,8 +300,9 @@ async def _process(service, attachment, receipt):
         key = reuse_key if all_retained_read else f'{scope}/review/{_digest(evidence_body)}.json'
         created = await _put(service, key, evidence_body)
         if not created:
-            evidence = (await read_layout(service, key))['evidence']
-        state = 'failed' if evidence['status'] == 'failed' else 'saved' if created else 'reused'
+            evidence, layout_body, _ = await _read_evidence(service, key)
+        published = await _confirm_publication(service, evidence, layout_body, publish=True)
+        state = 'failed' if evidence['status'] == 'failed' else 'saved' if created or published else 'reused'
         return _receipt(evidence, key, state)
 
 
@@ -300,7 +334,7 @@ async def parse_attachments(service, attachments):
     return receipts
 
 
-async def read_layout(service, evidence_key):
+async def _read_evidence(service, evidence_key):
     if not evidence_key.startswith(PREFIX) or not evidence_key.endswith('.json'):
         raise AttachmentError('invalid_evidence_key')
     if not await service._storage_call(service.storage.exists, evidence_key):
@@ -319,15 +353,22 @@ async def read_layout(service, evidence_key):
         raise AttachmentError('invalid_evidence_key')
     if not isinstance(evidence, dict) or evidence.get('schema') != EVIDENCE_SCHEMA:
         raise AttachmentError('invalid_evidence_schema')
-    layout = None
+    layout = body = None
     if key := evidence.get('layout_key'):
         digest = evidence['layout_sha256']
         if key != f'{scope}/layouts/{digest}.json':
             raise AttachmentError('invalid_evidence_layout_key')
-        body = await service._read_saved_layout(key)
-        if _digest(body) != digest:
-            raise AttachmentError('layout_hash_mismatch')
+        body = await _read_verified_object(service, key, digest, 'layout')
         layout = json.loads(body)
         if layout.get('source_sha256') != evidence.get('source_sha256'):
             raise AttachmentError('layout_source_mismatch')
+    await _read_verified_object(service, evidence['source_pdf_key'], evidence['source_sha256'], 'source_pdf')
+    for page in evidence['pages']:
+        await _read_verified_object(service, page['image_key'], page['sha256'], 'source_image')
+    return evidence, body, layout
+
+
+async def read_layout(service, evidence_key):
+    evidence, body, layout = await _read_evidence(service, evidence_key)
+    await _confirm_publication(service, evidence, body)
     return {'evidence': evidence, 'layout': layout}

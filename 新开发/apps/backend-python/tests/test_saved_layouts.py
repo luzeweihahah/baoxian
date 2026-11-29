@@ -1,6 +1,8 @@
+import asyncio
 import hashlib
 from dataclasses import replace
 from io import BytesIO
+import json
 import unittest
 from unittest.mock import patch
 
@@ -10,8 +12,10 @@ from pypdf import PdfReader, PdfWriter
 from PIL import Image
 
 from baoxian_api.app import create_app
-from baoxian_api.documents import DocumentService
-from test_numeric_pdf_layout import scanned_tables, table_pdf
+from baoxian_api.documents import DocumentService, SavedLayoutNotFoundError
+from baoxian_api.numeric_pdf.common import stable_hash
+from baoxian_api.numeric_pdf.image_pdf import image_pdf
+from test_numeric_pdf_layout import pdf_with_content, scanned_tables, table_pdf
 
 
 class MemoryStorage:
@@ -147,6 +151,34 @@ class SavedLayoutsTests(unittest.TestCase):
                     self.assertEqual(failed.status_code, 422, failed.text)
                     self.assertEqual(self.client.get(path, headers=self.auth).content, prior)
 
+    def test_force_text_reparse_preserves_complete_and_partial_saved_results(self):
+        native = pdf_with_content(
+            b'BT /F1 12 Tf 40 160 Td (1.1 Coverage terms and exclusions for the first page) Tj ET'
+        )
+        scanned = scanned_tables(grid=False)
+        writer = PdfWriter()
+        for source in (native, scanned):
+            writer.add_page(PdfReader(BytesIO(source)).pages[0])
+        output = BytesIO()
+        writer.write(output)
+        with patch('baoxian_api.numeric_pdf.ocr.get_engine', side_effect=RuntimeError('ocr_model_missing: test')):
+            for row in (self.rows[0], self.rows[3]):
+                path = f'/api/documents/{row["id"]}/saved-layout'
+                for body, expected_status in ((output.getvalue(), 'partial'), (scanned, 'failed')):
+                    row['sha256'] = hashlib.sha256(body).hexdigest()
+                    self.storage.objects[row['storage_key']] = body
+                    key = f'layouts/v1/{row["id"]}/{row["type"]}/{row["sha256"]}.json'
+                    initial = self.client.post(path, headers=self.auth)
+                    self.assertEqual(initial.status_code, 200, initial.text)
+                    self.assertEqual(initial.json()['status'], expected_status)
+                    for prior_status in ('completed', 'completed_with_warnings', 'partial'):
+                        with self.subTest(kind=row['type'], new=expected_status, prior=prior_status):
+                            prior = ('{"status":"' + prior_status + '"}').encode()
+                            self.storage.objects[key] = prior
+                            response = self.client.post(f'{path}?force=true', headers=self.auth)
+                            self.assertEqual(response.status_code, 422)
+                            self.assertEqual(self.client.get(path, headers=self.auth).content, prior)
+
 
 class AssociationSavedLayoutsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -159,6 +191,152 @@ class AssociationSavedLayoutsTests(unittest.IsolatedAsyncioTestCase):
         self.attachment = RetainedAttachment('source-record', 'retained.PDF', 'clause', 1, (self.page,))
         self.storage = MemoryStorage()
         self.service = DocumentService('mysql://localhost/product', 'mysql://localhost/crawl', self.storage)
+
+    async def bind_attachment(self):
+        with Image.open(BytesIO(self.page.image)) as source:
+            pdf = image_pdf([source.convert('RGB')])
+        digest = hashlib.sha256(pdf).hexdigest()
+        row = dict(id=401, type='clause', mime_type='application/pdf', sha256=digest,
+                   storage_key='documents/source.pdf')
+        await self.storage.put(row['storage_key'], pdf, 'application/pdf')
+        self.enterContext(patch.object(self.service, '_query', return_value=[row]))
+        attachment = replace(self.attachment, document_id=row['id'], pdf_sha256=digest)
+        return attachment, f'layouts/v1/401/clause/{digest}.json'
+
+    @staticmethod
+    def completed_layout(_body, identity, kind, digest):
+        return {
+            'schema': 'document-content-v1', 'status': 'completed', 'document_type': kind,
+            'document_version_id': stable_hash(['document-version-v1', str(identity), digest]),
+            'source_sha256': digest,
+            'pages': [{'page_number': 1, 'status': 'completed', 'width': 18, 'height': 24}],
+        }
+
+    async def test_bound_evidence_write_failure_keeps_official_key_absent_until_retry(self):
+        attachment, saved_key = await self.bind_attachment()
+        put = self.storage.put_if_absent
+
+        async def fail_evidence(key, *args):
+            if key.endswith('/evidence.json'):
+                raise OSError('evidence write failed')
+            return await put(key, *args)
+
+        with patch('baoxian_api.association_layouts._parse_text_layout', side_effect=self.completed_layout):
+            with patch.object(self.storage, 'put_if_absent', side_effect=fail_evidence), self.assertLogs():
+                failed, = await self.service.parse_association_attachments([attachment])
+            self.assertEqual(failed['reason'], 'storage_error')
+            self.assertNotIn('saved_layout_key', failed)
+            self.assertNotIn('evidence_key', failed)
+            self.assertFalse(await self.storage.exists(failed['failed_object_key']))
+            with self.assertRaises(SavedLayoutNotFoundError):
+                await self.service.get_saved_layout(401)
+            saved, = await self.service.parse_association_attachments([attachment])
+        self.assertEqual(saved['evidence_key'], failed['failed_object_key'])
+        self.assertEqual(saved['layout_key'], failed['layout_key'])
+        self.assertEqual(saved['saved_layout_key'], saved_key)
+        self.assertEqual(await self.service.get_saved_layout(401), self.storage.objects[saved['layout_key']])
+
+    async def test_bound_official_write_failure_resumes_staged_evidence_under_same_key(self):
+        attachment, saved_key = await self.bind_attachment()
+        put = self.storage.put_if_absent
+        staged = None
+
+        async def fail_official(key, *args):
+            nonlocal staged
+            if key == saved_key:
+                staged = next((name for name in self.storage.objects if name.endswith('/evidence.json')), None)
+                raise OSError('official write failed')
+            return await put(key, *args)
+
+        with patch('baoxian_api.association_layouts._parse_text_layout', side_effect=self.completed_layout) as parse:
+            with patch.object(self.storage, 'put_if_absent', side_effect=fail_official), self.assertLogs():
+                failed, = await self.service.parse_association_attachments([attachment])
+            self.assertIsNotNone(staged)
+            self.assertEqual(failed['failed_object_key'], saved_key)
+            self.assertNotIn('saved_layout_key', failed)
+            self.assertNotIn('evidence_key', failed)
+            with self.assertRaises(SavedLayoutNotFoundError):
+                await self.service.get_association_layout(staged)
+            with self.assertRaises(SavedLayoutNotFoundError):
+                await self.service.get_saved_layout(401)
+            saved, = await self.service.parse_association_attachments([attachment])
+            reused, = await self.service.parse_association_attachments([attachment])
+        self.assertEqual(parse.call_count, 1)
+        self.assertEqual(saved['state'], 'saved')
+        self.assertEqual(saved['evidence_key'], staged)
+        self.assertEqual(reused, {**saved, 'state': 'reused'})
+        evidence = json.loads(self.storage.objects[staged])
+        evidence['saved_layout_key'] = evidence.pop('publication_target')
+        self.storage.objects[staged] = json.dumps(evidence).encode()
+        self.assertEqual((await self.service.get_association_layout(staged))['evidence']['saved_layout_key'], saved_key)
+
+    async def test_association_and_ordinary_entry_share_official_key_lock(self):
+        attachment, saved_key = await self.bind_attachment()
+        reached_evidence, unblock = asyncio.Event(), asyncio.Event()
+        ordinary_requested, ordinary_parsing = asyncio.Event(), asyncio.Event()
+        put = self.storage.put_if_absent
+        loop = asyncio.get_running_loop()
+
+        async def pause_evidence(key, *args):
+            if key.endswith('/evidence.json'):
+                reached_evidence.set()
+                await unblock.wait()
+            return await put(key, *args)
+
+        async def ordinary():
+            ordinary_requested.set()
+            return await self.service.parse_document(401, force=True)
+
+        def ordinary_layout(*args):
+            loop.call_soon_threadsafe(ordinary_parsing.set)
+            return {**self.completed_layout(*args), 'review_reasons': ['ordinary_run']}
+
+        with patch.object(self.storage, 'put_if_absent', side_effect=pause_evidence), patch(
+            'baoxian_api.association_layouts._parse_text_layout', side_effect=self.completed_layout,
+        ), patch('baoxian_api.documents._parse_text_layout', side_effect=ordinary_layout):
+            association_task = asyncio.create_task(self.service.parse_association_attachments([attachment]))
+            await asyncio.wait_for(reached_evidence.wait(), 5)
+            ordinary_task = asyncio.create_task(ordinary())
+            await ordinary_requested.wait()
+            try:
+                with self.assertRaises(TimeoutError):
+                    await asyncio.wait_for(ordinary_parsing.wait(), 0.2)
+                self.assertFalse(await self.storage.exists(saved_key))
+            finally:
+                unblock.set()
+                (association_result,), ordinary_body = await asyncio.gather(association_task, ordinary_task)
+        self.assertEqual(association_result['state'], 'saved')
+        self.assertEqual(await self.service.get_saved_layout(401), ordinary_body)
+        with self.assertRaisesRegex(ValueError, 'existing_saved_layout_conflict'):
+            await self.service.get_association_layout(association_result['evidence_key'])
+        rejected, = await self.service.parse_association_attachments([attachment])
+        self.assertEqual((rejected['state'], rejected['reason']), ('failed', 'existing_saved_layout_conflict'))
+        self.assertNotIn('saved_layout_key', rejected)
+        self.assertEqual(await self.service.get_saved_layout(401), ordinary_body)
+
+    async def test_independent_read_and_reuse_check_pdf_and_page_object_bytes(self):
+        attachment, _ = await self.bind_attachment()
+        with patch('baoxian_api.association_layouts._parse_text_layout', side_effect=self.completed_layout) as parse:
+            saved, = await self.service.parse_association_attachments([attachment])
+            read = await self.service.get_association_layout(saved['evidence_key'])
+            for name, key in (('pdf', saved['source_pdf_key']),
+                              ('image', read['evidence']['pages'][0]['image_key'])):
+                original = self.storage.objects[key]
+                for fault in ('hash_mismatch', 'missing'):
+                    with self.subTest(source=name, fault=fault):
+                        if fault == 'missing':
+                            del self.storage.objects[key]
+                        else:
+                            self.storage.objects[key] = b'corrupted'
+                        reason = f'source_{name}_{fault}'
+                        try:
+                            with self.assertRaisesRegex(ValueError, reason):
+                                await self.service.get_association_layout(saved['evidence_key'])
+                            failed, = await self.service.parse_association_attachments([attachment])
+                            self.assertEqual((failed['state'], failed['reason']), ('failed', reason))
+                        finally:
+                            self.storage.objects[key] = original
+        self.assertEqual(parse.call_count, 1)
 
     async def test_complete_layout_is_bound_to_verified_ordered_pixels_and_reused(self):
         response = {
