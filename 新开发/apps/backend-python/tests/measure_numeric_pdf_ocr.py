@@ -39,7 +39,7 @@ def project_page(page, page_ids, entry, layout, numeric):
 
     source = (page.get('ocr', {}).get('blocks', []) if numeric else
               [block for block in layout['blocks'] if block['page_number'] == number
-               and block['block_type'] == 'paragraph'])
+               and block['block_type'] in ('paragraph', 'heading')])
     text = [{'text': block['raw_text'], 'bbox': pixels(block['native_bounding_box'])} for block in source]
     result = {'text_blocks': [block for block in text if valid(block['bbox'])], 'tables': [], 'cells': []}
     all_tables = {table['table_id']: table for table in layout['tables']}
@@ -130,15 +130,26 @@ def measure(manifest_path, retained_root, directory):
                           'recorded_pages': len(entries), 'original_pages': document['original_page_count'],
                           'tables': len(layout['tables']), 'chunks': len(layout.get('chunks', []))})
         page_ids = {number: entry['page_id'] for number, entry in enumerate(entries, 1)}
+        grids = {table['page'] for table in layout['tables'] if table['grid']}
         for index, (entry, page) in enumerate(zip(entries, layout['pages'], strict=True), 1):
             ocr = page.get('ocr', {})
             evidence = ocr.get('engine_evidence', evidence)
             reasons = page['review_reasons']
+            box_count = ocr.get('original_detected_count', 0)
+            if box_count:
+                ocr_status = 'boxes_detected'
+            elif ocr.get('status') == 'failed':
+                ocr_status = 'engine_failed'
+            else:
+                ocr_status = 'no_boxes' if ocr else 'not_run'
             record = {'page_id': entry['page_id'], 'image_sha256': entry['image_sha256'],
-                      'review_required': bool(reasons), 'phase': 'warm' if records else 'cold'}
+                      'review_required': bool(reasons), 'phase': 'warm' if records else 'cold',
+                      'ocr_status': ocr_status, 'ocr_box_count': box_count}
             if index in ocr_timings:
                 record['elapsed_ms'], record['peak_rss_bytes'] = ocr_timings[index]
-            if ocr.get('status') == 'failed':
+            if numeric and index not in grids and (box_count or 'ocr_grid_missing' in reasons):
+                record.update(status='business_failed', error=', '.join(reasons) or 'no usable grid')
+            elif ocr.get('status') == 'failed':
                 error = ocr.get('error', 'ocr_failed')
                 status = 'engine_unavailable' if error.startswith(('ocr_model_', 'ocr_dependency_')) else 'error'
                 record.update(status=status, error=error)

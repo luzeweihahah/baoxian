@@ -1,4 +1,5 @@
 """Full-page native baseline using the already installed PDF libraries."""
+from collections import defaultdict
 from io import BytesIO
 import re
 
@@ -171,20 +172,62 @@ def extract_document(body, config, parse_key, document_type):
     from .numbered_columns import annotate_catalog_blocks
     annotate_catalog_blocks(blocks,parse_key)
     return dict(page_count=count, pages=pages, blocks=blocks,
-                sections=detect_sections(blocks, parse_key), tables=tables,
+                sections=detect_sections(blocks, parse_key, ocr_brochure=document_type == "brochure"), tables=tables,
                 errors=[p["error"] for p in pages if p["status"] == "failed"])
 
 
 CHINESE_HEADING = re.compile(r"^\s*第\s*([零〇一二三四五六七八九十百千\d](?:\s*[零〇一二三四五六七八九十百千\d])*)\s*(章|节|条)\s*")
 DECIMAL_HEADING = re.compile(r"^\s*(\d+(?:\.\d+)+)[、.\s]")
+STANDALONE_LABEL = re.compile(r"[\u3400-\u9fff]{2,20}[:：]")
+CONTENTS_CAPTION = re.compile(r"^[(（]?本目录仅供")
 
 
-def detect_sections(blocks, parse_key):
+def brochure_heading_candidates(blocks):
+    """Use separated OCR label lines as reviewable brochure section candidates."""
+    pages = defaultdict(list)
+    for block in blocks:
+        if block["extraction_method"] == "rapidocr_onnx_cpu":
+            pages[block["page_number"]].append(block)
+    headings, contents = set(), set()
+    for number, page in pages.items():
+        if any(CONTENTS_CAPTION.match(re.sub(r"\s+", "", block["raw_text"])) for block in page):
+            contents.add(number)
+            continue
+        for block in page:
+            if not STANDALONE_LABEL.fullmatch(re.sub(r"\s+", "", block["normalized_text"])):
+                continue
+            left, top, right, bottom = block["native_bounding_box"]
+            height = bottom - top
+            if height <= 0:
+                continue
+            prior, following = [], []
+            inline = False
+            for other in page:
+                if other is block:
+                    continue
+                x0, y0, x1, y1 = other["native_bounding_box"]
+                if right - height <= x0 <= right + 2 * height and top <= (y0 + y1) / 2 <= bottom:
+                    inline = True
+                    break
+                if x0 <= left + height and x1 > left:
+                    if y1 <= top:
+                        prior.append(y1)
+                    elif y0 >= bottom:
+                        following.append(y0)
+            if (not inline and following and min(following) - bottom <= 3 * height
+                    and top - max(prior, default=0) >= height / 2):
+                headings.add(block["block_id"])
+    return headings, contents
+
+
+def detect_sections(blocks, parse_key, *, ocr_brochure=False):
     """Candidates only: preserve numbering and never invent missing clauses."""
     sections, stack = [], []
     current_clause = None
     previous_page = None
     toc_pages={b['page_number'] for b in blocks if re.sub(r'\s+','',b.get('raw_text','')) in ('目录','条款目录')}
+    label_ids, contents_pages = brochure_heading_candidates(blocks) if ocr_brochure else (set(), set())
+    toc_pages.update(contents_pages)
     for block in blocks:
         if previous_page is not None and block["page_number"] > previous_page + 1:
             stack = []
@@ -205,6 +248,7 @@ def detect_sections(blocks, parse_key):
         chinese = CHINESE_HEADING.match(text)
         decimal = DECIMAL_HEADING.match(text)
         level, clause_number = None, None
+        method = "numbering_rule"
         if chinese:
             level = {"章": 1, "节": 2, "条": 3}[chinese[2]]
             if chinese[2] == "条":
@@ -212,6 +256,8 @@ def detect_sections(blocks, parse_key):
         elif decimal:
             level = len(decimal[1].split("."))
             clause_number = decimal[1]
+        elif block["block_id"] in label_ids:
+            level, method = 1, "ocr_standalone_label"
         if level is not None and len(text) <= 150:
             while stack and stack[-1]["level"] >= level:
                 stack.pop()
@@ -221,7 +267,7 @@ def detect_sections(blocks, parse_key):
                            level=level, heading=text, clause_id=current_clause, clause_number=clause_number,
                            section_path=[s["heading"] for s in stack] + [text],
                            page_start=block["page_number"], page_end=block["page_number"],
-                           block_ids=[], review_status="pending_review", detection_method="numbering_rule")
+                           block_ids=[], review_status="pending_review", detection_method=method)
             sections.append(section)
             stack.append(section)
             block["block_type"] = "heading"

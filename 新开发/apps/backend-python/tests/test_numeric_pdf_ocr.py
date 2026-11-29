@@ -10,12 +10,46 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from baoxian_api.numeric_pdf import ocr
+from baoxian_api.numeric_pdf.image_pdf import image_pdf
 from baoxian_api.numeric_pdf.text_document import parse_text_document
 
 
 class LocalOcrTests(unittest.TestCase):
     def tearDown(self):
         ocr.get_engine.cache_clear()
+
+    def test_scanned_brochure_marks_standalone_titles_and_preserves_source(self):
+        image = Image.new("RGB", (500, 500), "white")
+        body = image_pdf([image, image], 180)
+
+        def recognize(_raw, page, info, config, parse_key):
+            lines_by_page = [
+                [(40, 30, 220, "（本目录仅供查阅之用）"), (40, 80, 105, "合同概要：")],
+                [(40, 35, 105, "合同概要："), (40, 55, 280, "这里是说明书的正文。"),
+                 (40, 85, 105, "保障范围："), (40, 105, 90, "保险期间："),
+                 (95, 105, 280, "本合同的期限见保单。"),
+                 (40, 125, 190, "条款内容以合同为准。")],
+            ]
+            rows = [([[x, y], [right, y], [right, y + 10], [x, y + 10]], line, .95)
+                    for x, y, right, line in lines_by_page[page.page_number - 1]]
+            engine = Mock(return_value=(rows, [.1]))
+            engine.evidence = {}
+            with patch.object(ocr, "get_engine", return_value=engine), patch.object(
+                ocr, "render_page", return_value=image
+            ):
+                return ocr.recognize_page(None, page, info, config, parse_key)
+
+        with patch("baoxian_api.numeric_pdf.native.recognize_page", side_effect=recognize):
+            layout = parse_text_document(body, 1, "brochure", hashlib.sha256(body).hexdigest())
+
+        self.assertEqual([(s["heading"], s["page_start"]) for s in layout["sections"]],
+                         [("合同概要：", 2), ("保障范围：", 2)])
+        headings = [b for b in layout["blocks"] if b["block_type"] == "heading"]
+        self.assertEqual([b["raw_text"] for b in headings], ["合同概要：", "保障范围："])
+        self.assertEqual(headings[0]["original_reference"]["render_pixel_bbox"], [40, 35, 105, 45])
+        self.assertEqual(headings[0]["extraction_confidence"], .95)
+        self.assertTrue(any(chunk["section_id"] == layout["sections"][0]["section_id"]
+                            for chunk in layout["chunks"]))
 
     def test_missing_or_modified_weights_fail_before_inference(self):
         with tempfile.TemporaryDirectory() as model_dir, patch.dict(

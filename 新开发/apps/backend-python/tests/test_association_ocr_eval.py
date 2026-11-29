@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -24,6 +25,50 @@ class AssociationOcrEvalTests(unittest.TestCase):
 
     def load_replay(self):
         return json.loads((FIXTURES / "controlled-replay.json").read_text(encoding="utf-8"))
+
+    def test_measurement_counts_ocr_boxes_without_grid_as_business_failure(self):
+        from measure_numeric_pdf_ocr import EVAL, measure
+
+        manifest_path = FIXTURES / "manifest.json"
+        manifest = EVAL["load_manifest"](manifest_path)
+        source = next(doc for doc in manifest["source_documents"] if doc["document_id"] == "enumerated-rate")
+        entry = next(page for page in manifest["pages"] if page["document_id"] == source["document_id"])
+
+        def parse(_body, _doc, _kind, digest):
+            from baoxian_api.numeric_pdf import raster_numeric
+            from types import SimpleNamespace
+
+            raster_numeric.recognize_page(None, SimpleNamespace(page_number=1))
+            return {
+                "schema": "mapping-input-v1", "source_sha256": digest, "status": "failed", "tables": [],
+                "pages": [{"page": 1, "width": 320, "height": 190, "status": "needs_review",
+                           "review_reasons": ["ocr_grid_missing"],
+                           "ocr": {"status": "completed", "original_detected_count": 1, "blocks": [
+                               {"raw_text": "123", "native_bounding_box": [20, 30, 50, 70]},
+                           ]}}],
+            }
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            EVAL, {"load_manifest": lambda _: {"pages": [entry], "source_documents": [source]},
+                   "verify_images": lambda *_: None}
+        ), patch("measure_numeric_pdf_ocr._parse_numeric_layout", side_effect=parse), patch(
+            "measure_numeric_pdf_ocr.recognize_page"
+        ):
+            run = measure(manifest_path, FIXTURES, Path(directory))
+
+        page = run["pages"][0]
+        self.assertEqual(page["status"], "business_failed")
+        self.assertEqual(page["ocr_box_count"], 1)
+        self.assertEqual(page["error"], "ocr_grid_missing")
+        self.assertNotIn("result", page)
+        result = self.run_score(run)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)["runs"][0]["summary"]
+        self.assertEqual(summary["page_status"]["business_failed"], 1)
+        self.assertEqual(summary["ocr_status"]["boxes_detected"], 1)
+        self.assertEqual(summary["performance"]["cold"]["samples"], 1)
+        self.assertEqual(summary["numeric"]["expected_values"], 52)
+        self.assertEqual(summary["numeric"]["detected_values"], 0)
 
     def test_replay_counts_exact_values_across_missing_and_failed_pages(self):
         result = self.run_score(self.load_replay())

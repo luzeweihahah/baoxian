@@ -14,7 +14,8 @@ import unicodedata
 
 FIXTURES = Path(__file__).resolve().parents[1] / "apps/backend-python/tests/fixtures/association_ocr_eval"
 NUMBER = re.compile(r"[+\-−]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")
-PAGE_STATUSES = {"ok", "partial", "error", "engine_unavailable", "unreadable", "missing_input"}
+PAGE_STATUSES = {"ok", "partial", "error", "engine_unavailable", "unreadable", "missing_input", "business_failed"}
+OCR_STATUSES = {"boxes_detected", "no_boxes", "engine_failed", "not_run"}
 NUMERIC_COUNTS = (
     "expected_values", "detected_values", "exact_values", "expected_nonvalues",
     "exact_nonvalues", "extra_values", "reviewed_slots",
@@ -107,6 +108,14 @@ def validate_run(run, pages, manifest_hash):
         require(record["image_sha256"] == page["image_sha256"], f"image_sha256 mismatch: {page_id}")
         status = record["status"]
         require(status in PAGE_STATUSES, f"invalid status at {page_id}: {status}")
+        if "ocr_status" in record or "ocr_box_count" in record:
+            ocr_status = record.get("ocr_status")
+            box_count = record.get("ocr_box_count")
+            require(ocr_status in OCR_STATUSES and nonnegative_int(box_count)
+                    and (box_count > 0) == (ocr_status == "boxes_detected"),
+                    f"invalid raw OCR observation at {page_id}")
+        require(status != "business_failed" or track == "end_to_end",
+                f"business_failed requires end_to_end at {page_id}")
         if status != "ok":
             require(isinstance(record.get("error"), str) and record["error"].strip(),
                     f"missing error reason at {page_id}")
@@ -183,7 +192,7 @@ def score_page(page, record, track, matches):
     report = {key: page[key] for key in ("page_id", "document_id", "source_page", "group", "split",
                                        "image_sha256", "readability", "uncovered")}
     report["status"] = status
-    for key in ("error", "phase", "elapsed_ms", "peak_rss_bytes", "review_required"):
+    for key in ("error", "phase", "elapsed_ms", "peak_rss_bytes", "review_required", "ocr_status", "ocr_box_count"):
         if key in record:
             report[key] = record[key]
     text = []
@@ -300,10 +309,12 @@ def summarize(rows, track):
     extra_tables = sum(row["extra_tables"] or 0 for row in rows)
     passed = sum(check["correct"] for check in checks)
     reported_reviews = [row["review_required"] for row in rows if "review_required" in row]
+    ocr_statuses = Counter(row["ocr_status"] for row in rows if "ocr_status" in row)
     rss = [row["peak_rss_bytes"] for row in rows if row.get("peak_rss_bytes") is not None]
     return {
         "scheduled_pages": len(rows),
         "page_status": dict(Counter(row["status"] for row in rows)),
+        **({"ocr_status": dict(ocr_statuses)} if ocr_statuses else {}),
         "text": text,
         "numeric": numeric,
         "structure": {"supported": track == "end_to_end", "passed": passed,
@@ -315,7 +326,7 @@ def summarize(rows, track):
         "performance": {
             phase: timing([row["elapsed_ms"] for row in rows
                            if row.get("phase") == phase and row.get("elapsed_ms") is not None
-                           and row["status"] in {"ok", "partial"}])
+                           and row["status"] in {"ok", "partial", "business_failed"}])
             for phase in ("cold", "warm")
         } | {"peak_rss_bytes": max(rss, default=None), "rss_samples": len(rss)},
     }

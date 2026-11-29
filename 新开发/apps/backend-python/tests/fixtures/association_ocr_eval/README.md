@@ -36,7 +36,8 @@ python -X utf8 -m unittest discover -s 新开发/apps/backend-python/tests -p te
 输入为 `association-ocr-manifest-v1` 与一份或多份落盘的 `association-ocr-run-v1`。清单的正文窗口、格地址及结构项供评分使用。生成候选时只使用固定样本与引擎或解析器实际输出，正文、格坐标、行列和续表引用均按候选自身结果投影。比较引擎时复用同一清单字节、原图、拆分、硬件与冷/热口径，分别保存每次跑的逐页结果，然后用重复的 `--run` 在同一份报告里评分。
 
 - 运行根对象包含 `schema`、唯一 `run_id`、`kind`（`measurement` 或 `replay`）、`track`（`engine` 或 `end_to_end`）、`manifest_sha256`（清单文件字节的 SHA-256）、`engine` 和 `pages`。引擎对象含 `name`、`version`、`model`、`device`（可为 null）与 `weights`（模型文件标签到小写 SHA-256 的映射，无权重信息时为空对象）。
-- 每页含 `page_id`、`image_sha256`、`status`。可选 `phase` 为 `cold` 或 `warm`，`elapsed_ms` 为实际运行该页毫秒数，`peak_rss_bytes` 为同一测量口径的进程峰值常驻字节数，`review_required` 为页级布尔值。首个包含惰性初始化的 OCR 调用记为冷启动。状态为 `ok` 或 `partial` 时提供 `result`；除 `ok` 外均提供非空 `error`。其余状态 `error`、`engine_unavailable`、`unreadable`、`missing_input` 仅记录状态。页 ID 重复、未知或哈希不一致会拒绝该运行。
+- 每页含 `page_id`、`image_sha256`、`status`。可选 `phase` 为 `cold` 或 `warm`，`elapsed_ms` 为实际运行该页毫秒数，`peak_rss_bytes` 为同一测量口径的进程峰值常驻字节数，`review_required` 为页级布尔值。首个包含惰性初始化的 OCR 调用记为冷启动。状态为 `ok` 或 `partial` 时提供 `result`。除 `ok` 外均提供非空 `error`。端到端数值页有 OCR 检测记录而无可用格网时记为 `business_failed`。其他失败状态为 `error`、`engine_unavailable`、`unreadable`、`missing_input`。页 ID 重复、未知或哈希不一致会拒绝该运行。
+- 端到端实测记录 `ocr_status` 和 `ocr_box_count`。检测框状态为 `boxes_detected`、`no_boxes`、`engine_failed` 或 `not_run`，正数框计数来自引擎的初次检测。报告分别汇总页级产物状态和 OCR 检测状态。离线测量生成的逐份 layout 保存原始识别框、坐标和置信度。
 - 坐标为原始 PNG 像素，左上原点，`bbox` 为 `[x0,y0,x1,y1]`，终边界排除。缩放、旋转或裁片识别后须换算回原图坐标。
 - `engine` 的 `result` 只含 `text_blocks`。每条为 `{text,bbox}`，可附 `confidence`（0–1）和 `review_required`。将多边形取轴对齐外接框，按预计阅读顺序记录。文字窗口保留候选顺序；原始框中心落在数值格区域时，以该检测的整段原文核对数值。
 - `end_to_end` 的 `result` 含 `text_blocks`、`tables`、`cells`。正文为产物实际顺序和坐标。表含 `table_id`（页内唯一）、`bbox`、`rows`、`columns`、`header_rows`（0 起）、`headers`（与表头行对应的二维原文）、`merges`（按行列排序的 `[row,column,row_span,column_span]` 列表）、`continuation_of`（`null` 或 `[page_id,table_id]`），若产物明确提供单位可附 `unit`。格含 `table_id`、从 0 起的 `row`、`column`、`bbox`、`raw`（原值文本，可为空串）及可选 `review_required`。表通过候选表框中心与金标区域一对一匹配；格须同时匹配像素区域、物理表及行列。合并覆盖位置和未观察格可以省略。
@@ -48,7 +49,7 @@ python -X utf8 -m unittest discover -s 新开发/apps/backend-python/tests -p te
 - 正文 CER 为字符编辑距离之和除以金标字符总数。只消除空白和 Unicode NFKC 的表现差异，保留标点。区域按框中心投影，同一区域按记录顺序拼接。缺页、失败使用空候选。
 - 数值覆盖率为有非空观测的金标数值格数除以全部金标数值格数。精确率按已命中格计算，同时报告全部金标上的精确值比例和含多报分母的精确率。按十进制比较，保留正负号及小数语义，接受表意相同的千分位和末尾零。错列、漏格、同格重复、作用域内额外数字、错误小数点、单位混入和负号均可定位或扣计。空格、占位横线与数值零分别评分；对原始 OCR，`ok` 页的空格无检测即为正确。
 - 结构按可判定的存在、行列、合并、表头、续表及可选单位逐项计分。完整表集内多报表加入结构分母。原始 OCR 只提供文字与位置，结构保留相同分母并标为 `supported: false`。端到端表将续表目标解析为实际候选表 ID 后核对。
-- 报告保留缺交、显式缺输入、不可读、引擎不可用、部分成功和执行失败。页面失败时，可评分金标仍计入分母。零分母输出 `null`。冷/热耗时分别汇报样本数、中位数和 nearest-rank p95。峰值内存取已报告样本最大值。复核布尔值由产物提供，报告页级覆盖情况和格级标记比例。
+- 报告保留缺交、显式缺输入、不可读、引擎不可用、部分成功、业务产物失败和执行失败。页面失败时，可评分金标仍计入分母。零分母输出 `null`。冷/热耗时分别汇报样本数、中位数和 nearest-rank p95，纳入已计时的 `ok`、`partial` 和 `business_failed` 页。峰值内存取已报告样本最大值。复核布尔值由产物提供，报告页级覆盖情况和格级标记比例。
 
 OCR-01 实测 14 个图哈希、4 个可复现栅格、2 条回放轨道、4 项 OCR 回归。现有数值评估回归通过 5 项，原件绑定依赖的历史目录未配置，1 项跳过。仓库未配置文档检查入口，本文件相对链接另行检查。实际 RapidOCR/PaddleOCR 计时与模型对照见 [OCR-02 引擎实测](engine-measurement.md)。
 
