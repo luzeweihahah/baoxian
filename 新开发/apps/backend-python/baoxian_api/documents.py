@@ -169,6 +169,19 @@ class DocumentService:
             source = await self._storage_call(self.storage.get, row['storage_key'])
             parser = _parse_numeric_layout if kind in NUMERIC_LAYOUT_TYPES else _parse_text_layout
             layout = await asyncio.to_thread(parser, source['body'], row['id'], LAYOUT_TYPES[kind], row['sha256'])
+            if kind in NUMERIC_LAYOUT_TYPES and layout.get('status') == 'failed':
+                reason = next((page['ocr']['error'] for page in layout['pages']
+                               if page.get('ocr', {}).get('error')), None)
+                if reason is None:
+                    reason = next((reason for page in layout['pages'] for reason in page['review_reasons']
+                                   if reason in ('ocr_no_text_detected', 'ocr_no_additional_text', 'ocr_grid_missing')), None)
+                raise NumericLayoutError(reason or 'numeric_ocr_no_usable_grid')
+            if kind in NUMERIC_LAYOUT_TYPES and force and layout.get('status') == 'partial':
+                if await self._storage_call(self.storage.exists, key):
+                    existing = await self._read_saved_layout(key)
+                    status = _layout_status(await asyncio.to_thread(json.loads, existing))
+                    if status != 'failed':
+                        raise NumericLayoutError('numeric_ocr_partial_previous_layout_retained')
             body = await asyncio.to_thread(lambda: json.dumps(layout, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
             # Keep a readable result if a reparse cannot extract any pages.
             if force and layout.get('status') == 'failed' and await self._storage_call(self.storage.exists, key):

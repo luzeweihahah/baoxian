@@ -1,12 +1,15 @@
 import hashlib
+from io import BytesIO
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from pypdf import PdfReader, PdfWriter
+
 from baoxian_api.app import create_app
 from baoxian_api.documents import DocumentService
-from test_numeric_pdf_layout import table_pdf
+from test_numeric_pdf_layout import scanned_tables, table_pdf
 
 
 class MemoryStorage:
@@ -103,3 +106,36 @@ class SavedLayoutsTests(unittest.TestCase):
     def test_empty_product_and_missing_product_have_distinct_results(self):
         self.assertEqual(self.client.post('/api/products/13/parsed-layouts', headers=self.auth).json(), {'items': []})
         self.assertEqual(self.client.post('/api/products/14/parsed-layouts', headers=self.auth).status_code, 404)
+
+    def test_ocr_failure_does_not_save_or_replace_numeric_layout(self):
+        row = self.rows[1]
+        path = '/api/documents/2/saved-layout'
+        scanned = scanned_tables(grid=False)
+        row.update(sha256=hashlib.sha256(scanned).hexdigest())
+        self.storage.objects[row['storage_key']] = scanned
+        with patch('baoxian_api.numeric_pdf.ocr.get_engine', side_effect=RuntimeError('ocr_model_missing: local')):
+            failed = self.client.post(path, headers=self.auth)
+        self.assertEqual(failed.status_code, 422, failed.text)
+        self.assertEqual(failed.json()['reason'], 'ocr_model_missing')
+        self.assertEqual(self.client.get(path, headers=self.auth).status_code, 404)
+
+        writer = PdfWriter()
+        for source in (table_pdf(), scanned):
+            writer.add_page(PdfReader(BytesIO(source)).pages[0])
+        output = BytesIO()
+        writer.write(output)
+        body = output.getvalue()
+        row.update(sha256=hashlib.sha256(body).hexdigest())
+        self.storage.objects[row['storage_key']] = body
+        key = f'layouts/v1/2/rate_table/{row["sha256"]}.json'
+        with patch('baoxian_api.numeric_pdf.ocr.get_engine', side_effect=RuntimeError('ocr_model_missing: local')):
+            partial = self.client.post(path, headers=self.auth)
+            self.assertEqual(partial.status_code, 200, partial.text)
+            self.assertEqual(partial.json()['status'], 'partial')
+            self.assertEqual([page['status'] for page in partial.json()['pages']], ['completed', 'needs_ocr'])
+            for prior in (b'{"status":"completed_with_warnings","tables":[]}', partial.content):
+                with self.subTest(prior_status=prior[:80]):
+                    self.storage.objects[key] = prior
+                    failed = self.client.post(f'{path}?force=true', headers=self.auth)
+                    self.assertEqual(failed.status_code, 422, failed.text)
+                    self.assertEqual(self.client.get(path, headers=self.auth).content, prior)

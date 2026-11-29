@@ -13,6 +13,11 @@ from .tables import extract_native_tables, extract_raster_tables
 from .ocr import recognize_page
 
 
+def page_needs_ocr(info, config):
+    return (info["content_type"] in ("scanned", "mixed")
+            or info.get("suspicious_char_ratio", 0) > config.suspicious_char_ratio)
+
+
 def extract_document(body, config, parse_key, document_type):
     if not body.startswith(b"%PDF-"):
         raise ValueError("invalid_pdf_signature")
@@ -101,9 +106,7 @@ def extract_document(body, config, parse_key, document_type):
                     info["layout_method"] = "whitespace_xy_cut"
                     if "multi_column_candidate" in info.get("layout_flags", []):
                         info["review_reasons"].append("heuristic_reading_order_needs_review")
-                needs_ocr = config.ocr_mode == "force" or (config.ocr_mode == "auto" and (
-                    info["content_type"] in ("scanned", "mixed") or
-                    info.get("suspicious_char_ratio", 0) > config.suspicious_char_ratio))
+                needs_ocr = config.ocr_mode == "force" or (config.ocr_mode == "auto" and page_needs_ocr(info, config))
                 if needs_ocr:
                     try:
                         ocr_blocks, rendered, details = recognize_page(reader.pages[index], page, info,
