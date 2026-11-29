@@ -1,0 +1,241 @@
+{
+  "schema": "association-ocr-run-v1",
+  "kind": "replay",
+  "manifest_sha256": "bff2446a67ba5aea8a348b2c1a8b9dffc7966379aab36d1130f08a816b5eebfe",
+  "engine": {
+    "name": "synthesized replay",
+    "version": null,
+    "model": null,
+    "weights": {},
+    "device": null
+  },
+  "run_id": "controlled-engine-replay",
+  "track": "engine",
+  "pages": [
+    {
+      "page_id": "enumerated-rate-p001",
+      "image_sha256": "f6811c9cd8c8ff166cb365020e379786613dfbeb2a402845e7ea1ee32b6851f6",
+      "status": "ok",
+      "result": {
+        "text_blocks": [
+          {
+            "bbox": [
+              48,
+              50,
+              620,
+              140
+            ],
+            "text": "Sum assured per CNY 10000 annual premium\nAge 35: Male / Age 35: Female"
+          },
+          {
+            "bbox": [
+              60,
+              208,
+              150,
+              256
+            ],
+            "text": "34"
+          },
+          {
+            "bbox": [
+              290,
+              208,
+              420,
+              256
+            ],
+            "text": "3"
+          },
+          {
+            "bbox": [
+              420,
+              208,
+              600,
+              256
+            ],
+            "text": "7542.5"
+          },
+          {
+            "bbox": [
+              60,
+              256,
+              150,
+              304
+            ],
+            "text": "35"
+          },
+          {
+            "bbox": [
+              290,
+              256,
+              420,
+              304
+            ],
+            "text": "3"
+          },
+          {
+            "bbox": [
+              420,
+              256,
+              600,
+              304
+            ],
+            "text": "7721"
+          },
+          {
+            "bbox": [
+              60,
+              304,
+              150,
+              352
+            ],
+            "text": "60"
+          },
+          {
+            "bbox": [
+              290,
+              304,
+              420,
+              352
+            ],
+            "text": "3"
+          },
+          {
+            "bbox": [
+              420,
+              304,
+              600,
+              352
+            ],
+            "text": "-"
+          }
+        ]
+      }
+    },
+    {
+      "page_id": "continuation-p001",
+      "image_sha256": "9d30b2d5716fc1653c0eec32c9606ed6b70cffb2eac9634ae77150265cfafb85",
+      "status": "ok",
+      "result": {
+        "text_blocks": [
+          {
+            "bbox": [
+              48,
+              50,
+              620,
+              140
+            ],
+            "text": "Cash value per CNY 10000 annual premium\nMale / Pay 3 years / Term 10 years"
+          },
+          {
+            "bbox": [
+              60,
+              208,
+              270,
+              256
+            ],
+            "text": "0"
+          },
+          {
+            "bbox": [
+              270,
+              208,
+              460,
+              256
+            ],
+            "text": "0"
+          },
+          {
+            "bbox": [
+              60,
+              256,
+              270,
+              304
+            ],
+            "text": "1"
+          }
+        ]
+      }
+    },
+    {
+      "page_id": "continuation-p002",
+      "image_sha256": "710f4ba4b9ad6cbbc62be5af7861ae34b00bbf3e8af4ef16637f068a2d853231",
+      "status": "ok",
+      "result": {
+        "text_blocks": [
+          {
+            "bbox": [
+              60,
+              160,
+              270,
+              208
+            ],
+            "text": "2"
+          },
+          {
+            "bbox": [
+              270,
+              160,
+              460,
+              208
+            ],
+            "text": "312.5"
+          },
+          {
+            "bbox": [
+              60,
+              208,
+              270,
+              256
+            ],
+            "text": "3"
+          },
+          {
+            "bbox": [
+              270,
+              208,
+              460,
+              256
+            ],
+            "text": "315"
+          }
+        ]
+      }
+    },
+    {
+      "page_id": "continuation-p003",
+      "image_sha256": "4836ee4f1916e06ad18eb045514ce33038b60a73cf0b06b02b84195b98343aba",
+      "status": "ok",
+      "result": {
+        "text_blocks": [
+          {
+            "bbox": [
+              60,
+              208,
+              270,
+              256
+            ],
+            "text": "4"
+          },
+          {
+            "bbox": [
+              270,
+              208,
+              460,
+              256
+            ],
+            "text": "424"
+          },
+          {
+            "bbox": [
+              60,
+              256,
+              270,
+              304
+            ],
+            "text": "5"
+          }
+        ]
+      }
+    }
+  ]
+}
