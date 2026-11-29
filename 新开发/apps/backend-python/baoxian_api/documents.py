@@ -196,6 +196,17 @@ class DocumentService:
         _, body, _ = await self._parse_and_save(row, force)
         return body
 
+    async def parse_association_attachments(self, attachments):
+        """Process trusted, already retained association attachments without collection."""
+        from .association_layouts import parse_attachments
+
+        return await parse_attachments(self, attachments)
+
+    async def get_association_layout(self, evidence_key):
+        from .association_layouts import read_layout
+
+        return await read_layout(self, evidence_key)
+
     async def parse_product_documents(self, product_id):
         items = []
         for row in await self._current_layout_documents(product_id):

@@ -51,3 +51,21 @@ python -X utf8 -m unittest discover -s 新开发/apps/backend-python/tests -p te
 - 报告保留缺交、显式缺输入、不可读、引擎不可用、部分成功和执行失败。页面失败时，可评分金标仍计入分母。零分母输出 `null`。冷/热耗时分别汇报样本数、中位数和 nearest-rank p95。峰值内存取已报告样本最大值。复核布尔值由产物提供，报告页级覆盖情况和格级标记比例。
 
 OCR-01 实测 14 个图哈希、4 个可复现栅格、2 条回放轨道、4 项 OCR 回归。现有数值评估回归通过 5 项，原件绑定依赖的历史目录未配置，1 项跳过。仓库未配置文档检查入口，本文件相对链接另行检查。实际 RapidOCR/PaddleOCR 计时与模型对照见 [OCR-02 引擎实测](engine-measurement.md)。
+
+## OCR-04 存储验收
+
+调用 `DocumentService.parse_association_attachments(attachments)`，每项使用 [RetainedAttachment](../../../baoxian_api/association_layouts.py)，传入 `termsno`、附件标识、文档类型、原始页数以及严格按原页号升序排列的图像字节与 SHA-256。对于已授权的文档 ID，同时传入登记的 PDF SHA-256。服务读取登记的 PDF，校验哈希、页序和全页图像像素。独立附件可传入 `pdf_storage_key` 和 `pdf_sha256` 绑定已留存的图片 PDF，也可由页图无损组装 PDF。
+
+回执逐份报告状态、尝试解析的原页、可用页、缺页、复核原因和成功写入的对象键。用 `get_association_layout(evidence_key)` 读取证据和校验过字节哈希的 layout。证据含原始页图键、哈希和像素尺寸，以及 layout 原页号和左上原点的 PDF 尺寸。完整且已绑定的结果还沿用 `GET /api/documents/{id}/saved-layout`。来源的页集或哈希变化形成另一版本。完整的来源与所有留存页可读的缺页样本都可以重用同一回执。OCR 失败的页可在重试时重新识别，既有对象通过 MinIO 条件创建保留。缺页或解析失败只提交协会复核证据，不发布到文档 saved-layout 键。
+
+从仓库根目录运行。启动独立 MinIO，设置其 `MINIO_ENDPOINT`、`MINIO_PORT`、`MINIO_USE_SSL`、`MINIO_ACCESS_KEY` 和 `MINIO_SECRET_KEY`，并按 [OCR-02](engine-measurement.md) 准备 Python 环境及 `BAOXIAN_OCR_MODEL_DIR`。
+
+```powershell
+$env:PYTHONPATH = '新开发/apps/backend-python;新开发/apps/backend-python/tests'
+$env:ASSOCIATION_OCR_RETAINED_ROOT = 'C:/Users/zx/Desktop/保险项目/新开发/.runtime/hermes-tool-demo'
+New-Item -ItemType Directory -Force '新开发/.runtime/ocr04' | Out-Null
+$env:ASSOCIATION_OCR_STORAGE_REPORT = '新开发/.runtime/ocr04/minio-evidence.json'
+& $rapidPy -X utf8 -m unittest -v test_saved_layouts test_storage
+```
+
+测试用随机桶，保存并读回条款、费率、说明书和受控现金价值表。太平现金价值表的三张留存页用来验证识别失败的记录。报告保留 MinIO 端点、桶、对象键、字节 SHA-256、输入页覆盖、拒绝写入和重试回执，测试结束后清理随机桶。

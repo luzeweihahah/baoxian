@@ -23,6 +23,20 @@ class MinioStorage:
         await self._ensure_bucket()
         await asyncio.to_thread(self.client.put_object, self.bucket, key, io.BytesIO(body), len(body), content_type=content_type)
 
+    async def put_if_absent(self, key, body, content_type):
+        """Atomically create an immutable object without replacing a concurrent write."""
+        await self._ensure_bucket()
+        try:
+            # minio 7.2.20's public put_object treats If-None-Match as user metadata.
+            await asyncio.to_thread(self.client._put_object, self.bucket, key, body, {
+                'Content-Type': content_type, 'If-None-Match': '*',
+            })
+        except S3Error as error:
+            if error.code == 'PreconditionFailed':
+                return False
+            raise
+        return True
+
     async def get(self, key):
         await self._ensure_bucket()
         def read():

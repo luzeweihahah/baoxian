@@ -1,36 +1,181 @@
 import asyncio
+from dataclasses import replace
+from hashlib import sha256
+from io import BytesIO
+import json
 import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from baoxian_api.app import create_app
+from baoxian_api.association_layouts import AttachmentPage, RetainedAttachment
+from baoxian_api.documents import DocumentService
+from baoxian_api.numeric_pdf.image_pdf import image_pdf
 from baoxian_api.storage import MinioStorage
 
 
 def minio_settings():
     env = {}
     path = Path(__file__).resolve().parents[3] / '.env'
-    for line in path.read_text(encoding='utf-8').splitlines():
-        key, sep, value = line.partition('=')
-        if sep: env[key.strip()] = value.strip().strip('\"\'')
+    if path.exists():
+        for line in path.read_text(encoding='utf-8').splitlines():
+            key, sep, value = line.partition('=')
+            if sep: env[key.strip()] = value.strip().strip('\"\'')
     env.update({key: value for key, value in os.environ.items() if key.startswith('MINIO_')})
     return env
 
 
 class StorageTests(unittest.IsolatedAsyncioTestCase):
-    async def test_isolated_bucket_preserves_bytes_and_content_type(self):
+    async def asyncSetUp(self):
         env = minio_settings()
-        bucket = 'python-tdd-' + uuid4().hex
-        storage = MinioStorage(env.get('MINIO_ENDPOINT', '127.0.0.1'), int(env.get('MINIO_PORT', '9000')), env.get('MINIO_USE_SSL') == 'true', env['MINIO_ACCESS_KEY'], env['MINIO_SECRET_KEY'], bucket)
+        self.bucket = 'python-tdd-' + uuid4().hex
+        self.storage = MinioStorage(env.get('MINIO_ENDPOINT', '127.0.0.1'), int(env.get('MINIO_PORT', '9000')),
+                                    env.get('MINIO_USE_SSL') == 'true', env['MINIO_ACCESS_KEY'],
+                                    env['MINIO_SECRET_KEY'], self.bucket)
+        self.addAsyncCleanup(self._remove_test_bucket)
+
+    async def _remove_test_bucket(self):
+        def cleanup():
+            client, bucket = self.storage.client, self.bucket
+            if client.bucket_exists(bucket):
+                for obj in client.list_objects(bucket, recursive=True):
+                    client.remove_object(bucket, obj.object_name)
+                client.remove_bucket(bucket)
+        await asyncio.to_thread(cleanup)
+
+    async def test_isolated_bucket_preserves_bytes_and_content_type(self):
         key = 'documents/test.pdf'
-        try:
-            await storage.put(key, b'%PDF-example', 'application/pdf')
-            result = await storage.get(key)
-            self.assertEqual(result, {'body': b'%PDF-example', 'contentType': 'application/pdf'})
-        finally:
-            if bucket.startswith('python-tdd-'):
-                def cleanup():
-                    if storage.client.bucket_exists(bucket):
-                        storage.client.remove_object(bucket, key)
-                        storage.client.remove_bucket(bucket)
-                await asyncio.to_thread(cleanup)
+        await self.storage.put(key, b'%PDF-example', 'application/pdf')
+        result = await self.storage.get(key)
+        self.assertEqual(result, {'body': b'%PDF-example', 'contentType': 'application/pdf'})
+
+        racers = (b'first', b'second')
+        outcomes = await asyncio.gather(*(self.storage.put_if_absent('winner', value, 'text/plain') for value in racers))
+        self.assertEqual(outcomes.count(True), 1)
+        self.assertEqual((await self.storage.get('winner'))['body'], racers[outcomes.index(True)])
+
+    @unittest.skipUnless(os.getenv('ASSOCIATION_OCR_RETAINED_ROOT'), 'retained association image directory required')
+    async def test_association_ocr_retained_inputs_write_and_read_in_isolated_bucket(self):
+        root = Path(__file__).parent / 'fixtures/association_ocr_eval'
+        retained = Path(os.environ['ASSOCIATION_OCR_RETAINED_ROOT'])
+        manifest = json.loads((root / 'manifest.json').read_bytes())
+        types = {'terms': 'clause', 'premium_rate': 'rate_table', 'cash_value': 'cash_value_table', 'brochure': 'prospectus'}
+
+        def attachment(doc):
+            source = retained if doc['group'] == 'retained' else root
+            pages = tuple(AttachmentPage(p['source_page'], p['image_sha256'], (source / p['image']).read_bytes())
+                          for p in manifest['pages'] if p['document_id'] == doc['document_id'])
+            return RetainedAttachment(doc.get('termsno', 'controlled'), doc.get('attachment_id', doc['document_id']),
+                                      types[doc['document_type']], doc['original_page_count'], pages)
+
+        inputs = {doc['document_id']: attachment(doc) for doc in manifest['source_documents']}
+        clause, rate, real_cash, brochure, cash = (inputs[name] for name in
+            ('taiping-03', 'taiping-04', 'taiping-05', 'taiping-06', 'continuation'))
+
+        with Image.open(BytesIO(rate.pages[0].image)) as image:
+            source_pdf = image_pdf([image.convert('RGB')])
+        source_hash = sha256(source_pdf).hexdigest()
+        source_key = f'documents/{source_hash}.pdf'
+        await self.storage.put(source_key, source_pdf, 'application/pdf')
+        rate = replace(rate, document_id=401, pdf_sha256=source_hash)
+        row = dict(id=401, type=rate.type, sha256=source_hash, mime_type='application/pdf', storage_key=source_key)
+        service = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', self.storage)
+
+        with patch.object(service, '_query', return_value=[row]) as document_query:
+            terms, rate_result, unreadable, prospectus = await service.parse_association_attachments(
+                [clause, rate, real_cash, brochure])
+            self.assertEqual([r['status'] for r in (terms, rate_result, unreadable, prospectus)],
+                             ['partial', 'completed_with_warnings', 'failed', 'partial'])
+            self.assertEqual(unreadable['attempted_pages'], [1, 2, 3])
+            self.assertEqual(unreadable['reason'], 'ocr_grid_missing')
+            self.assertNotIn('layout_key', unreadable)
+            replay, = await service.parse_association_attachments([rate])
+            self.assertEqual(replay, {**rate_result, 'state': 'reused'})
+            query_before_http = document_query.call_count
+            with TestClient(create_app(internal_api_token='test-token', document_service=service)) as client:
+                response = client.get('/api/documents/401/saved-layout', headers={'Authorization': 'Bearer test-token'})
+            self.assertEqual(document_query.call_count, query_before_http + 1)
+            self.assertEqual(response.status_code, 200, response.text)
+
+            wrong_document = replace(rate, pdf_sha256='0' * 64)
+            wrong_page = replace(rate, pages=(replace(clause.pages[0], number=1),))
+            binding_failures = await service.parse_association_attachments([wrong_document, wrong_page])
+            self.assertEqual([item['reason'] for item in binding_failures],
+                             ['document_source_mismatch', 'pdf_page_image_mismatch'])
+
+            incomplete_rate = replace(rate, expected_pages=2)
+            with patch('baoxian_api.numeric_pdf.ocr.get_engine', side_effect=RuntimeError('ocr_model_missing: test')):
+                model_failed, = await service.parse_association_attachments([incomplete_rate])
+            self.assertTrue(model_failed['reason'].startswith('ocr_model_missing'))
+            self.assertEqual(model_failed['missing_pages'], [2])
+            self.assertEqual(model_failed['processed_pages'], [])
+            self.assertNotIn('saved_layout_key', model_failed)
+            self.assertEqual(await service.get_saved_layout(401), response.content)
+
+        original_put = self.storage.client._put_object
+        def reject_commit(bucket, key, *args):
+            if key.endswith('/evidence.json'):
+                # A real S3 error from the isolated server at the final publication step.
+                bucket += '-missing'
+            return original_put(bucket, key, *args)
+
+        with patch.object(self.storage.client, '_put_object', side_effect=reject_commit):
+            with self.assertLogs('baoxian_api.documents', level='ERROR'):
+                failed_write, = await service.parse_association_attachments([cash])
+        self.assertEqual(failed_write['reason'], 'storage_error')
+        self.assertFalse(await self.storage.exists(failed_write['failed_object_key']))
+        self.assertNotIn('evidence_key', failed_write)
+        self.assertEqual(failed_write['processed_pages'], [1, 2, 3])
+        cash_result, = await service.parse_association_attachments([cash])
+        self.assertEqual(cash_result['evidence_key'], failed_write['failed_object_key'])
+        self.assertEqual(cash_result['state'], 'saved')
+
+        readbacks = {}
+        for item, original, schema in (
+            (terms, clause, 'document-content-v1'), (rate_result, rate, 'mapping-input-v1'),
+            (prospectus, brochure, 'document-content-v1'), (cash_result, cash, 'mapping-input-v1'),
+        ):
+            fetched = await service.get_association_layout(item['evidence_key'])
+            layout, evidence = fetched['layout'], fetched['evidence']
+            self.assertEqual(layout['schema'], schema)
+            self.assertEqual(layout['source_sha256'], evidence['source_sha256'])
+            self.assertEqual([p['source_page'] for p in evidence['pages']], [p.number for p in original.pages])
+            for page, original_page in zip(evidence['pages'], original.pages, strict=True):
+                image = await self.storage.get(page['image_key'])
+                self.assertEqual(sha256(image['body']).hexdigest(), original_page.sha256)
+                self.assertTrue(all(d > 0 for d in page['layout_size']))
+            obj = await self.storage.get(item['layout_key'])
+            self.assertEqual(sha256(obj['body']).hexdigest(), item['layout_sha256'])
+            source_obj = await self.storage.get(evidence['source_pdf_key'])
+            self.assertEqual(sha256(source_obj['body']).hexdigest(), item['source_sha256'])
+            if schema == 'mapping-input-v1':
+                self.assertTrue(layout['tables'])
+                self.assertTrue(all(table['grid'] for table in layout['tables']))
+                self.assertTrue(all(table['bbox'][2] > table['bbox'][0] for table in layout['tables']))
+            else:
+                self.assertTrue(layout['chunks'])
+                self.assertTrue(any(block['native_bounding_box'][2] > block['native_bounding_box'][0]
+                                    for block in layout['blocks'] if block.get('native_bounding_box')))
+            readbacks[item['type']] = fetched
+        self.assertEqual(await self.storage.get(rate_result['saved_layout_key']),
+                         {'body': response.content, 'contentType': 'application/json'})
+        self.assertIsNone((await service.get_association_layout(model_failed['evidence_key']))['layout'])
+        self.assertIsNone((await service.get_association_layout(unreadable['evidence_key']))['layout'])
+        if report := os.getenv('ASSOCIATION_OCR_STORAGE_REPORT'):
+            objects = await asyncio.to_thread(lambda: list(self.storage.client.list_objects(self.bucket, recursive=True)))
+            stored = {}
+            for obj in objects:
+                hit = await self.storage.get(obj.object_name)
+                stored[obj.object_name] = {'sha256': sha256(hit['body']).hexdigest(), 'size': len(hit['body']),
+                                           'content_type': hit['contentType']}
+            Path(report).write_text(json.dumps({
+                'endpoint': f'{os.getenv("MINIO_ENDPOINT")}:{os.getenv("MINIO_PORT")}', 'bucket': self.bucket,
+                'receipts': [terms, rate_result, unreadable, prospectus, cash_result, replay, model_failed,
+                             failed_write, *binding_failures], 'objects': stored,
+                'page_evidence': {name: value['evidence']['pages'] for name, value in readbacks.items()},
+            }, ensure_ascii=False, indent=2), encoding='utf-8')

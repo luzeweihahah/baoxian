@@ -1,4 +1,5 @@
 import hashlib
+from dataclasses import replace
 from io import BytesIO
 import unittest
 from unittest.mock import patch
@@ -6,6 +7,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from pypdf import PdfReader, PdfWriter
+from PIL import Image
 
 from baoxian_api.app import create_app
 from baoxian_api.documents import DocumentService
@@ -28,8 +30,13 @@ class MemoryStorage:
     async def put(self, key, body, content_type):
         if self.reject_type and f'/{self.reject_type}/' in key:
             raise OSError('storage write failed')
-        assert content_type == 'application/json'
         self.objects[key] = body
+
+    async def put_if_absent(self, key, body, content_type):
+        if key in self.objects:
+            return False
+        await self.put(key, body, content_type)
+        return True
 
 
 class SavedLayoutsTests(unittest.TestCase):
@@ -139,3 +146,70 @@ class SavedLayoutsTests(unittest.TestCase):
                     failed = self.client.post(f'{path}?force=true', headers=self.auth)
                     self.assertEqual(failed.status_code, 422, failed.text)
                     self.assertEqual(self.client.get(path, headers=self.auth).content, prior)
+
+
+class AssociationSavedLayoutsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from baoxian_api.association_layouts import AttachmentPage, RetainedAttachment
+
+        image = BytesIO()
+        Image.new('RGB', (36, 48), color='white').save(image, 'PNG')
+        data = image.getvalue()
+        self.page = AttachmentPage(1, hashlib.sha256(data).hexdigest(), data)
+        self.attachment = RetainedAttachment('source-record', 'retained.PDF', 'clause', 1, (self.page,))
+        self.storage = MemoryStorage()
+        self.service = DocumentService('mysql://localhost/product', 'mysql://localhost/crawl', self.storage)
+
+    async def test_complete_layout_is_bound_to_verified_ordered_pixels_and_reused(self):
+        response = {
+            'schema': 'document-content-v1', 'status': 'completed_with_warnings',
+            'pages': [{'page_number': 1, 'status': 'completed', 'width': 18, 'height': 24}],
+            'review_reasons': ['ocr_low_confidence'],
+        }
+        with patch('baoxian_api.association_layouts._parse_text_layout',
+                   side_effect=lambda body, _, kind, digest: {
+                       **response, 'source_sha256': digest, 'document_type': kind,
+                   }) as parser:
+            first, = await self.service.parse_association_attachments([self.attachment])
+            again, = await self.service.parse_association_attachments([self.attachment])
+        self.assertEqual(parser.call_count, 1)
+        self.assertEqual(first['state'], 'saved')
+        self.assertEqual(again, {**first, 'state': 'reused'})
+        self.assertEqual(first['processed_pages'], [1])
+        self.assertTrue(first['review_required'])
+        saved = await self.service.get_association_layout(first['evidence_key'])
+        self.assertEqual(saved['layout']['schema'], 'document-content-v1')
+        self.assertEqual(saved['evidence']['pages'][0]['sha256'], self.page.sha256)
+        self.assertEqual(saved['evidence']['pages'][0]['image_size'], [36, 48])
+        self.assertEqual(saved['evidence']['pages'][0]['layout_page'], 1)
+        self.assertEqual(saved['evidence']['pages'][0]['layout_size'], [18, 24])
+        self.assertEqual(saved['evidence']['covered_pages'], 1)
+        self.storage.objects[first['layout_key']] = b'{}'
+        with self.assertRaisesRegex(ValueError, 'layout_hash_mismatch'):
+            await self.service.get_association_layout(first['evidence_key'])
+
+    async def test_invalid_input_fails_before_writes_and_continues_to_missing_page_review(self):
+        invalid = replace(self.attachment, pages=(replace(self.page, sha256='0' * 64),))
+        reversed_pages = replace(self.attachment, expected_pages=2,
+                                 pages=(replace(self.page, number=2), self.page))
+        missing = replace(self.attachment, expected_pages=3, pages=(replace(self.page, number=2),))
+        layout = {'schema': 'document-content-v1', 'status': 'completed',
+                  'pages': [{'page_number': 1, 'status': 'needs_ocr'},
+                            {'page_number': 2, 'status': 'completed', 'width': 18, 'height': 24}]}
+        with patch('baoxian_api.association_layouts._parse_text_layout',
+                   side_effect=lambda body, _, kind, digest: {
+                       **layout, 'source_sha256': digest, 'document_type': kind,
+                   }) as parser:
+            bad_hash, bad_order, partial = await self.service.parse_association_attachments(
+                [invalid, reversed_pages, missing])
+            retry, = await self.service.parse_association_attachments([missing])
+        self.assertEqual(parser.call_count, 1)
+        self.assertEqual([bad_hash['reason'], bad_order['reason']], ['image_hash_mismatch', 'invalid_page_order'])
+        self.assertNotIn('evidence_key', bad_hash)
+        self.assertEqual(partial['status'], 'partial')
+        self.assertEqual(partial['missing_pages'], [1, 3])
+        self.assertEqual(partial['processed_pages'], [2])
+        self.assertEqual(retry, {**partial, 'state': 'reused'})
+        self.assertNotIn('saved_layout_key', partial)
+        readback = await self.service.get_association_layout(partial['evidence_key'])
+        self.assertEqual(readback['evidence']['pages'][0]['source_page'], 2)

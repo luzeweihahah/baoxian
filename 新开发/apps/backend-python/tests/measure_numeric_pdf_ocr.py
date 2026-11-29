@@ -2,7 +2,6 @@
 import argparse
 from collections import defaultdict
 from hashlib import sha256
-from io import BytesIO
 import json
 from pathlib import Path
 import runpy
@@ -11,43 +10,20 @@ from unittest.mock import patch
 
 from PIL import Image
 import psutil
-from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
-
 from baoxian_api.documents import _parse_numeric_layout, _parse_text_layout
 from baoxian_api.numeric_pdf import native, raster_numeric
+from baoxian_api.numeric_pdf.image_pdf import image_pdf
 from baoxian_api.numeric_pdf.ocr import recognize_page
 
 
 EVAL = runpy.run_path(str(Path(__file__).resolve().parents[3] / 'scripts/association-ocr-eval.py'))
 
 
-def image_pdf(entries, image_root, dpi):
-    writer = PdfWriter()
+def load_images(entries, image_root):
     for entry in entries:
         path = image_root / entry['image']
         with Image.open(path) as source:
-            image = source.convert('RGB')
-        width, height = (pixels * 72 / dpi for pixels in image.size)
-        page = writer.add_blank_page(width=width, height=height)
-        raster = DecodedStreamObject()
-        raster.set_data(image.tobytes())
-        raster.update({NameObject(key): value for key, value in {
-            '/Type': NameObject('/XObject'), '/Subtype': NameObject('/Image'),
-            '/Width': NumberObject(image.width), '/Height': NumberObject(image.height),
-            '/ColorSpace': NameObject('/DeviceRGB'), '/BitsPerComponent': NumberObject(8),
-        }.items()})
-        page[NameObject('/Resources')] = DictionaryObject({
-            NameObject('/XObject'): DictionaryObject({
-                NameObject('/PageImage'): writer._add_object(raster.flate_encode()),
-            }),
-        })
-        content = DecodedStreamObject()
-        content.set_data(f'q {width:.10f} 0 0 {height:.10f} 0 0 cm /PageImage Do Q\n'.encode('ascii'))
-        page.replace_contents(content)
-    result = BytesIO()
-    writer.write(result)
-    return result.getvalue()
+            yield source.convert('RGB')
 
 
 def project_page(page, page_ids, entry, layout, numeric):
@@ -124,7 +100,7 @@ def measure(manifest_path, retained_root, directory):
         doc_id = document['document_id']
         entries = sorted(groups[doc_id], key=lambda entry: entry['source_page'])
         image_root = retained_root if document['group'] == 'retained' else manifest_path.parent
-        body = image_pdf(entries, image_root, document.get('raster', {}).get('dpi', 180))
+        body = image_pdf(load_images(entries, image_root), document.get('raster', {}).get('dpi', 180))
         digest = sha256(body).hexdigest()
         (directory / f'{doc_id}.pdf').write_bytes(body)
         numeric = document['document_type'] in ('premium_rate', 'cash_value')
