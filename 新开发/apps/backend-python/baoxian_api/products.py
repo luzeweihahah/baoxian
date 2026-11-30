@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 import json
 from datetime import datetime, timezone
 
@@ -137,7 +136,7 @@ class MySQLProductService(MySQLCompanyService):
             with connection.cursor() as cursor:
                 cursor.execute('SELECT * FROM document WHERE product_id = %s ORDER BY updated_at DESC', (product_id,))
                 documents = cursor.fetchall()
-                cursor.execute('SELECT association_record_id,sales_status,sales_status_raw,sale_date_raw,status_fetched_at,source_url,category_code,category_name,official_product_code,filing_number FROM product_index_record WHERE product_id=%s ORDER BY status_fetched_at DESC,id', (product_id,))
+                cursor.execute('SELECT association_record_id,sales_status,sales_status_raw,sale_date_raw,status_fetched_at,source_url,category_code,category_name,official_product_code,filing_number,detail_evidence FROM product_index_record WHERE product_id=%s ORDER BY status_fetched_at DESC,id', (product_id,))
                 association_records = cursor.fetchall()
         snapshots = []
         if documents:
@@ -167,6 +166,7 @@ class MySQLProductService(MySQLCompanyService):
             'sourceUrl': row['source_url'], 'categoryCode': row['category_code'],
             'categoryName': row['category_name'], 'officialProductCode': row['official_product_code'],
             'filingNumber': row['filing_number'],
+            'detailEvidence': json.loads(row['detail_evidence']) if row['detail_evidence'] is not None else None,
         } for row in association_records]
         items[0]['sources'] = [source for source in sources if source['linkStatus'] == 'current']
         items[0]['history'] = [source for source in sources if source['linkStatus'] == 'historical']

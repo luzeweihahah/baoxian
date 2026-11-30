@@ -1,9 +1,16 @@
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
+
 from test_company_api import test_database_url
+from test_product_api import test_crawl_url
+from baoxian_api.app import create_app
 from baoxian_api.companies import MySQLCompanyService
 from baoxian_api.ingestion import ProductIngestionService
+from baoxian_api.products import MySQLProductService
+from baoxian_api.review_reporter import InvalidReviewResolutionError, MySQLReviewReporter
 
 
 class ProductIngestionTests(unittest.TestCase):
@@ -27,7 +34,8 @@ class ProductIngestionTests(unittest.TestCase):
 
     def record(self, name, record_id=None):
         result = {'companyName': self.company, 'productName': name, 'salesStatus': 'on_sale', 'salesStatusRaw': '在售', 'sourceUrl': 'https://example.test', 'fetchedAt': '2026-11-07T05:00:00.000Z'}
-        if record_id is not None: result['sourceRecordId'] = record_id
+        if record_id is not None:
+            result['sourceRecordId'] = self.company + '-' + record_id
         return result
 
     def test_identity_rules_preserve_distinct_ids_and_do_not_merge_ambiguous(self):
@@ -60,18 +68,27 @@ class ProductIngestionTests(unittest.TestCase):
                 self.cursor.execute('DELETE FROM product WHERE company_id=%s', (company['id'],))
                 self.cursor.execute('DELETE FROM company WHERE id=%s', (company['id'],))
 
-    def test_name_normalization_keeps_existing_source_id(self):
-        created = self.service.upsert(self.record('测试（A）', 'R1'), self.category)
-        changed = self.service.upsert(self.record('测试(A)'), self.category)
-        self.assertEqual(changed, {'status': 'updated', 'productId': created['productId']})
-        self.cursor.execute('SELECT name, association_record_id FROM product WHERE id = %s', (created['productId'],))
-        self.assertEqual(self.cursor.fetchone(), {'name': '测试(A)', 'association_record_id': 'R1'})
+    def test_missing_id_with_same_name_does_not_update_identified_product(self):
+        known = self.record('测试（A）', 'R1')
+        created = self.service.upsert(known, self.category)
+        missing = self.record('测试(A)')
+        missing.update(salesStatus='off_sale', salesStatusRaw='停售')
+        outcome = self.service.upsert(missing, self.category)
+        self.assertEqual(outcome['status'], 'ambiguous')
+        self.assertEqual([row['id'] for row in outcome['candidates']], [created['productId']])
+        product = MySQLProductService(self.database_url, test_crawl_url()).get(created['productId'])
+        self.assertEqual((product['name'], product['salesStatus']), ('测试（A）', 'on_sale'))
+        self.assertEqual([row['associationRecordId'] for row in product['associationRecords']], [known['sourceRecordId']])
 
-    def test_new_identifier_with_unidentified_same_name_is_ambiguous(self):
-        old = self.service.upsert(self.record('同名'), self.category)
-        result = self.service.upsert(self.record('同名', 'R1'), self.category)
-        self.assertEqual(result['status'], 'ambiguous')
-        self.assertEqual([row['id'] for row in result['candidates']], [old['productId']])
+    def test_new_identifier_gets_own_product_even_with_unidentified_same_name(self):
+        fallback = self.record('同名')
+        old = self.service.upsert(fallback, self.category)
+        created = self.service.upsert(self.record('同名', 'R1'), self.category)
+        self.assertEqual(created['status'], 'inserted')
+        self.assertNotEqual(old['productId'], created['productId'])
+        self.assertEqual(self.service.upsert(fallback, self.category), {
+            'status': 'updated', 'productId': old['productId'],
+        })
 
     def test_updated_source_reports_differences_without_losing_confirmed_values(self):
         class Reporter:
@@ -90,55 +107,115 @@ class ProductIngestionTests(unittest.TestCase):
         service.upsert(changed, self.category, 123)
         self.cursor.execute('SELECT confirmed_name, confirmed_sales_status, sale_date_raw, previous_sales_status_raw FROM product WHERE id = %s', (item['productId'],))
         self.assertEqual(self.cursor.fetchone(), {'confirmed_name': '确认名', 'confirmed_sales_status': 'off_sale', 'sale_date_raw': '2026-01-02', 'previous_sales_status_raw': '在售'})
-        self.assertEqual(set(reporter.diffs), {(123, item['productId'], 'name', '确认名', '新名')})
+        self.assertEqual(set(reporter.diffs), {
+            (123, item['productId'], 'name', '确认名', '新名'),
+            (123, item['productId'], 'salesStatus', 'off_sale', 'disabled'),
+        })
         self.assertEqual(reporter.source_diffs, [(123, item['productId'], '在售', '停用')])
 
-    def test_stopped_records_share_product_while_on_sale_records_remain_distinct(self):
-        def record(status, raw, record_id, sale_date):
-            value = self.record('同名保障产品', record_id)
-            value.update({'salesStatus': status, 'salesStatusRaw': raw, 'saleDateRaw': sale_date})
-            return value
+    def test_same_name_stopped_records_read_back_independent_products(self):
+        products = MySQLProductService(self.database_url, test_crawl_url())
+        results = []
+        for ident, status, raw, date in (
+            ('S1', 'disabled', '停用', '2020-01-01'),
+            ('S2', 'off_sale', '停售', '2022-01-01'),
+            ('A1', 'on_sale', '在售', '2025-01-01'),
+        ):
+            record = self.record('同名保障产品', ident)
+            record.update(salesStatus=status, salesStatusRaw=raw, saleDateRaw=date)
+            result = self.service.upsert(record, self.category)
+            self.assertEqual(result['status'], 'inserted')
+            self.assertIsInstance(result['productId'], int)
+            self.assertEqual(self.service.upsert(record, self.category), {
+                'status': 'updated', 'productId': result['productId'],
+            })
+            results.append((result['productId'], record['sourceRecordId'], status, raw, date))
 
-        first = self.service.upsert(record('disabled', '停用', 'S1', '2020-01-01'), self.category)
-        second = self.service.upsert(record('off_sale', '停售', 'S2', '2022-01-01'), self.category)
-        repeated = self.service.upsert(record('disabled', '停用', 'S1', '2020-01-01'), self.category)
-        active = self.service.upsert(record('on_sale', '在售', 'A1', '2025-01-01'), self.category)
-        active_again = self.service.upsert(record('on_sale', '在售', 'A2', '2026-01-01'), self.category)
+        self.assertEqual(len({row[0] for row in results}), 3)
+        for product_id, ident, status, raw, date in results:
+            product = products.get(product_id)
+            self.assertEqual((product['salesStatus'], product['salesStatusRaw'], product['sameNameCount']),
+                             (status, raw, 3))
+            row, = product['associationRecords']
+            self.assertEqual((row['associationRecordId'], row['salesStatus'], row['saleDateRaw']),
+                             (ident, status, date))
 
-        self.assertEqual(first['productId'], second['productId'])
-        self.assertEqual(first['productId'], repeated['productId'])
-        self.assertNotEqual(first['productId'], active['productId'])
-        self.assertNotEqual(active['productId'], active_again['productId'])
-        self.cursor.execute('SELECT identity_group,sales_status,sales_status_raw,same_name_count,association_record_id,sale_date_raw FROM product WHERE id=%s', (first['productId'],))
-        self.assertEqual(self.cursor.fetchone(), {'identity_group': 'stopped', 'sales_status': 'stopped', 'sales_status_raw': '停售/停用', 'same_name_count': 4, 'association_record_id': None, 'sale_date_raw': None})
-        self.cursor.execute('SELECT association_record_id,sales_status,sales_status_raw,sale_date_raw FROM product_index_record WHERE product_id=%s ORDER BY association_record_id', (first['productId'],))
-        self.assertEqual(self.cursor.fetchall(), [
-            {'association_record_id': 'S1', 'sales_status': 'disabled', 'sales_status_raw': '停用', 'sale_date_raw': '2020-01-01'},
-            {'association_record_id': 'S2', 'sales_status': 'off_sale', 'sales_status_raw': '停售', 'sale_date_raw': '2022-01-01'},
-        ])
-        self.cursor.execute('SELECT same_name_count FROM product WHERE company_id=(SELECT id FROM company WHERE name=%s) AND normalized_name=%s', (self.company, '同名保障产品'))
-        self.assertEqual([row['same_name_count'] for row in self.cursor.fetchall()], [4, 4, 4])
+    def test_status_change_updates_only_matching_product_and_keeps_its_id(self):
+        products = MySQLProductService(self.database_url, test_crawl_url())
+        first = self.record('状态变更产品', 'A1')
+        second = self.record('状态变更产品', 'S1')
+        second.update(salesStatus='disabled', salesStatusRaw='停用')
+        first_id = self.service.upsert(first, self.category)['productId']
+        second_id = self.service.upsert(second, self.category)['productId']
+        first.update(salesStatus='off_sale', salesStatusRaw='停售', sourceUrl='https://example.test/new')
+        self.assertEqual(self.service.upsert(first, self.category), {'status': 'updated', 'productId': first_id})
+        product = products.get(first_id)
+        self.assertEqual((product['salesStatus'], product['previousSalesStatusRaw']), ('off_sale', '在售'))
+        self.assertEqual(product['associationRecords'][0]['sourceUrl'], 'https://example.test/new')
+        self.assertEqual(products.get(second_id)['salesStatus'], 'disabled')
+        self.assertEqual([row['id'] for row in products.list(company_id=product['companyId'], status='off_sale')], [first_id])
+        self.assertEqual([row['id'] for row in products.list(company_id=product['companyId'], status='disabled')], [second_id])
 
-    def test_status_changes_move_only_the_matching_association_record_between_products(self):
-        def record(status, raw, record_id):
-            value = self.record('状态变更产品', record_id)
-            value.update({'salesStatus': status, 'salesStatusRaw': raw})
-            return value
+    def test_detail_evidence_round_trips_and_survives_index_retry_and_failed_attempt(self):
+        products = MySQLProductService(self.database_url, test_crawl_url())
+        record = self.record('详情产品', 'R1')
+        product_id = self.service.upsert(record, self.category)['productId']
+        self.assertIsNone(products.get(product_id)['associationRecords'][0]['detailEvidence'])
+        evidence = {
+            'latestAttempt': {'status': 'ok', 'sourceUrl': 'https://example.test/detail/R1', 'fetchedAt': '2026-11-07T06:00:00Z'},
+            'filing': {'raw': '某某人寿〔2026〕123号', 'normalized': '某某人寿[2026]123号'},
+            'disclosures': {'clause': {'status': 'disclosed', 'raw': '附件 A'}},
+        }
+        saved = self.service.upsert(record, self.category, detail_evidence=evidence)
+        self.assertEqual(saved['productId'], product_id)
+        self.service.upsert(record, self.category)
+        self.assertEqual(products.get(product_id)['associationRecords'][0]['detailEvidence'], evidence)
 
-        active_one = self.service.upsert(record('on_sale', '在售', 'A1'), self.category)
-        active_two = self.service.upsert(record('on_sale', '在售', 'A2'), self.category)
-        stopped = self.service.upsert(record('disabled', '停用', 'S1'), self.category)
-        moved_to_stopped = self.service.upsert(record('off_sale', '停售', 'A1'), self.category)
-        self.assertEqual(moved_to_stopped['productId'], stopped['productId'])
-        self.assertNotEqual(moved_to_stopped['productId'], active_one['productId'])
-        self.cursor.execute('SELECT id,identity_group,same_name_count FROM product WHERE company_id=(SELECT id FROM company WHERE name=%s) AND normalized_name=%s ORDER BY id', (self.company, '状态变更产品'))
-        rows = self.cursor.fetchall()
-        self.assertEqual(sorted((row['identity_group'], row['same_name_count']) for row in rows), [('individual', 3), ('stopped', 3)])
+        failure = {'status': 'failed', 'sourceUrl': 'https://example.test/detail/R1', 'fetchedAt': '2026-11-08T06:00:00Z'}
+        self.service.upsert(record, self.category, detail_evidence={'latestAttempt': failure})
+        with TestClient(create_app(internal_api_token='token', product_service=products)) as client:
+            response = client.get(f'/api/products/{product_id}', headers={'Authorization': 'Bearer token'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['associationRecords'][0]['detailEvidence'],
+                         {**evidence, 'latestAttempt': failure})
 
-        moved_back_to_sale = self.service.upsert(record('on_sale', '在售', 'S1'), self.category)
-        self.assertNotEqual(moved_back_to_sale['productId'], stopped['productId'])
-        self.assertNotEqual(moved_back_to_sale['productId'], active_two['productId'])
-        self.cursor.execute('SELECT id,identity_group,same_name_count FROM product WHERE company_id=(SELECT id FROM company WHERE name=%s) AND normalized_name=%s ORDER BY id', (self.company, '状态变更产品'))
-        rows = self.cursor.fetchall()
-        self.assertEqual(sorted(row['identity_group'] for row in rows), ['individual', 'individual', 'stopped'])
-        self.assertEqual({row['same_name_count'] for row in rows}, {3})
+    def test_concurrent_first_ingestion_and_retry_share_a_product_id(self):
+        record = self.record('并发索引', 'R1')
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _: self.service.upsert(record, self.category), range(4)))
+        self.assertEqual(len({row['productId'] for row in results}), 1)
+        self.assertEqual(sum(row['status'] == 'inserted' for row in results), 1)
+
+    def test_same_termsno_keeps_id_when_company_name_is_corrected(self):
+        record = self.record('公司更名产品', 'R1')
+        product_id = self.service.upsert(record, self.category)['productId']
+        corrected_company = self.company + '-corrected'
+        try:
+            changed = self.service.upsert({**record, 'companyName': corrected_company}, self.category)
+            self.assertEqual(changed, {'status': 'updated', 'productId': product_id})
+            product = MySQLProductService(self.database_url, test_crawl_url()).get(product_id)
+            self.assertEqual(product['companyName'], corrected_company)
+            self.assertEqual(len(product['associationRecords']), 1)
+        finally:
+            self.cursor.execute('SELECT id FROM company WHERE name=%s', (corrected_company,))
+            company = self.cursor.fetchone()
+            if company:
+                self.cursor.execute('DELETE FROM product_index_record WHERE company_id=%s', (company['id'],))
+                self.cursor.execute('DELETE FROM product WHERE company_id=%s', (company['id'],))
+                self.cursor.execute('DELETE FROM company WHERE id=%s', (company['id'],))
+
+    def test_manual_missing_id_merge_cannot_replace_a_termsno(self):
+        reporter = MySQLReviewReporter(test_crawl_url(), self.database_url)
+        record = self.record('待确认产品', 'R1')
+        product_id = self.service.upsert(record, self.category)['productId']
+        outcome = self.service.upsert(self.record('待确认产品'), self.category)
+        task_id = int(uuid4().int % 1000000000000) + 1000000000000
+        item = reporter.record_product_identity(task_id, outcome['incoming'], outcome['candidates'])
+        try:
+            with self.assertRaises(InvalidReviewResolutionError):
+                reporter.resolve(item['id'], {'action': 'merge', 'productId': product_id})
+            product = MySQLProductService(self.database_url, test_crawl_url()).get(product_id)
+            self.assertEqual([row['associationRecordId'] for row in product['associationRecords']], [record['sourceRecordId']])
+        finally:
+            with reporter._connect() as connection, connection.cursor() as cursor:
+                cursor.execute('DELETE FROM review_item WHERE task_id=%s', (task_id,))

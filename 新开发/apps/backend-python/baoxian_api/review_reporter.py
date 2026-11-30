@@ -86,32 +86,40 @@ class MySQLReviewReporter(MySQLCompanyService):
                         incoming = payload['incoming']
                         if action == 'merge' and not any(candidate.get('id') == resolution.get('productId') for candidate in payload['candidates']):
                             raise InvalidReviewResolutionError('候选产品不存在')
+                        source_record = {**incoming, 'categoryCode': incoming['category']['code']}
+                        source_key, source_id = ProductIngestionService._source_key(incoming['companyId'], source_record, incoming['normalizedName'])
+                        source_table = self._product_table('product_index_record')
+                        cursor.execute('SELECT id FROM ' + self._product_table('company') + ' WHERE id=%s FOR UPDATE', (incoming['companyId'],))
+                        if source_id:
+                            cursor.execute('SELECT id FROM ' + source_table + ' WHERE source_key=%s FOR UPDATE', (source_key,))
+                            if cursor.fetchone():
+                                raise InvalidReviewResolutionError('该协会编号已有独立产品')
                         fetched = datetime.fromisoformat(incoming['fetchedAt'].replace('Z', '+00:00')).astimezone(timezone.utc).replace(tzinfo=None)
-                        stopped = incoming['salesStatus'] in ('off_sale', 'disabled')
+                        stopped = not source_id and incoming['salesStatus'] in ('off_sale', 'disabled')
                         identity_group = 'stopped' if stopped else 'individual'
                         fields = {'company_id': incoming['companyId'], 'name': incoming['name'], 'normalized_name': incoming['normalizedName'], 'identity_group': identity_group, 'same_name_count': 1, 'sales_status': 'stopped' if stopped else incoming['salesStatus'], 'sales_status_raw': '停售/停用' if stopped else incoming['salesStatusRaw'], 'status_fetched_at': fetched, 'source_url': incoming['sourceUrl'], 'category_code': incoming['category']['code'], 'category_name': incoming['category']['name'], 'association_record_id': incoming.get('sourceRecordId'), 'official_product_code': incoming.get('officialProductCode'), 'filing_number': incoming.get('filingNumber')}
                         if 'saleDateRaw' in incoming: fields['sale_date_raw'] = incoming['saleDateRaw']
                         product_table = self._product_table('product')
                         if action == 'merge':
                             resolved_product_id = resolution['productId']
-                            cursor.execute('SELECT id FROM ' + product_table + ' WHERE id=%s', (resolved_product_id,))
-                            if not cursor.fetchone(): raise InvalidReviewResolutionError('候选产品不存在')
+                            cursor.execute('SELECT association_record_id FROM ' + product_table + ' WHERE id=%s AND company_id=%s FOR UPDATE', (resolved_product_id, incoming['companyId']))
+                            target = cursor.fetchone()
+                            if not target: raise InvalidReviewResolutionError('候选产品不存在')
+                            cursor.execute('SELECT association_record_id FROM ' + source_table + ' WHERE product_id=%s FOR UPDATE', (resolved_product_id,))
+                            sources = cursor.fetchall()
+                            if target['association_record_id'] or any(row['association_record_id'] for row in sources) or (source_id and sources):
+                                raise InvalidReviewResolutionError('协会编号须保留独立产品，请为不同记录选择新建')
                             cursor.execute('UPDATE ' + product_table + ' SET ' + ','.join(column + '=%s' for column in fields) + ',updated_at=UTC_TIMESTAMP() WHERE id=%s', (*fields.values(), resolved_product_id))
                         else:
                             cursor.execute('INSERT INTO ' + product_table + ' (' + ','.join(fields) + ') VALUES (' + ','.join(['%s'] * len(fields)) + ')', tuple(fields.values()))
                             resolved_product_id = cursor.lastrowid
                         cursor.execute('SELECT * FROM ' + product_table + ' WHERE id=%s', (resolved_product_id,))
                         product = public_row(cursor.fetchone())
-                        source_record = {
-                            'salesStatus': incoming['salesStatus'], 'salesStatusRaw': incoming.get('salesStatusRaw'),
-                            'saleDateRaw': incoming.get('saleDateRaw'), 'sourceRecordId': incoming.get('sourceRecordId'),
-                            'categoryCode': incoming['category']['code'], 'officialProductCode': incoming.get('officialProductCode'),
-                            'filingNumber': incoming.get('filingNumber'),
-                        }
-                        source_key, source_id = ProductIngestionService._source_key(incoming['companyId'], source_record, incoming['normalizedName'])
                         source_fields = {'company_id': incoming['companyId'], 'product_id': resolved_product_id, 'source_key': source_key, 'association_record_id': source_id, 'name': incoming['name'], 'normalized_name': incoming['normalizedName'], 'sales_status': incoming['salesStatus'], 'sales_status_raw': incoming.get('salesStatusRaw'), 'sale_date_raw': incoming.get('saleDateRaw'), 'status_fetched_at': fetched, 'source_url': incoming['sourceUrl'], 'category_code': incoming['category']['code'], 'category_name': incoming['category']['name'], 'official_product_code': incoming.get('officialProductCode'), 'filing_number': incoming.get('filingNumber')}
-                        source_table = self._product_table('product_index_record')
-                        cursor.execute('INSERT INTO ' + source_table + ' (' + ','.join(source_fields) + ') VALUES (' + ','.join(['%s'] * len(source_fields)) + ') ON DUPLICATE KEY UPDATE product_id=VALUES(product_id),name=VALUES(name),normalized_name=VALUES(normalized_name),sales_status=VALUES(sales_status),sales_status_raw=VALUES(sales_status_raw),sale_date_raw=VALUES(sale_date_raw),status_fetched_at=VALUES(status_fetched_at),source_url=VALUES(source_url),category_code=VALUES(category_code),category_name=VALUES(category_name),official_product_code=VALUES(official_product_code),filing_number=VALUES(filing_number),updated_at=UTC_TIMESTAMP()', tuple(source_fields.values()))
+                        source_insert = 'INSERT INTO ' + source_table + ' (' + ','.join(source_fields) + ') VALUES (' + ','.join(['%s'] * len(source_fields)) + ')'
+                        if not source_id:
+                            source_insert += ' ON DUPLICATE KEY UPDATE product_id=VALUES(product_id),name=VALUES(name),normalized_name=VALUES(normalized_name),sales_status=VALUES(sales_status),sales_status_raw=VALUES(sales_status_raw),sale_date_raw=VALUES(sale_date_raw),status_fetched_at=VALUES(status_fetched_at),source_url=VALUES(source_url),category_code=VALUES(category_code),category_name=VALUES(category_name),official_product_code=VALUES(official_product_code),filing_number=VALUES(filing_number),updated_at=UTC_TIMESTAMP()'
+                        cursor.execute(source_insert, tuple(source_fields.values()))
                         cursor.execute('SELECT COUNT(*) AS n FROM ' + source_table + ' WHERE product_id=%s', (resolved_product_id,))
                         source_count = cursor.fetchone()['n']
                         cursor.execute('SELECT COUNT(*) AS n FROM ' + source_table + ' WHERE company_id=%s AND normalized_name=%s', (incoming['companyId'], incoming['normalizedName']))
