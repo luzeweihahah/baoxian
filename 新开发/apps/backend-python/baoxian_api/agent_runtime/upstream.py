@@ -10,7 +10,7 @@ from threading import Event
 from urllib.parse import urlsplit
 
 from ..aia_adapter import AiaAdapter, DOCUMENTS, STATUS_QUERIES, _page_failure
-from ..aia_identity import catalog_product, expand_catalog_products, project_catalog_candidate
+from ..aia_identity import expand_catalog_products, project_catalog_candidate
 from ..association import AssociationAdapter, SourceUnavailableError
 from ..companies import MySQLCompanyService
 from ..company_disclosures import AiaCompanyDisclosures, PERIOD_ID
@@ -92,6 +92,9 @@ class _ProductTask:
         self.catalog_products = None
         self.resolved_catalog = {}
         self.catalog_pages = {}
+        self.row_checks = {}
+        self.attachment_failures = {}
+        self.out_of_scope_ids = set()
         self.candidates = {}
         self.catalog_queries = []
         self.acquisitions = {}
@@ -119,6 +122,26 @@ class _ProductTask:
             await self.services.processor.validate_acquisition_scope(
                 self.scope.company['id'], self.scope.product_ids, task_id=self.scope.crawl_task_id,
             )
+
+    async def _refresh_catalog_products(self):
+        products = [{'id': product_id} for product_id in dict.fromkeys(self.scope.product_ids)]
+        current = await expand_catalog_products(
+            products, lambda: self.services.products.list_catalog_products(self.scope.company['id']),
+        )
+        if current != self.catalog_products:
+            self.catalog_products = current
+            self.catalog_pages.clear()
+            self.resolved_catalog.clear()
+        writable_ids = {product['id'] for product in current}.intersection(self.scope.product_ids)
+        self.out_of_scope_ids = set(self.scope.product_ids) - writable_ids
+        return writable_ids
+
+    def _record_attachment_failures(self, failures, writable_ids):
+        scoped = [project_catalog_candidate(failure, writable_ids) for failure in failures]
+        for failure in scoped:
+            if failure['productIds']:
+                self.attachment_failures[(failure['sourceRef']['rowKey'], failure['type'])] = failure
+        return [failure for failure in scoped if failure['productIds']]
 
     async def _read_source(self, query, *args, **kwargs):
         await self._validate_crawl_task()
@@ -152,17 +175,10 @@ class _ProductTask:
                 'status': 'page_read', 'queryScope': scope, 'pageRecordCount': len(records)}
 
     async def query_product_catalog(self, sales_status, page_index=0, page_size=20, keyword=''):
-        products = [catalog_product(product) for product in await self._load_products()]
-        writable_ids = {product['id'] for product in products}
-        if isinstance(sales_status, str) and sales_status in STATUS_QUERIES:
-            await self._validate_crawl_task()
-            if self.catalog_products is None:
-                self.catalog_products = await expand_catalog_products(
-                    products, lambda: self.services.products.list_catalog_products(self.scope.company['id']),
-                )
-            products = self.catalog_products
+        await self._validate_crawl_task()
+        writable_ids = await self._refresh_catalog_products()
         result = await self._read_source(
-            self.services.catalog.query_catalog, self.scope.company, products, sales_status=sales_status,
+            self.services.catalog.query_catalog, self.scope.company, self.catalog_products, sales_status=sales_status,
             page_index=page_index, page_size=page_size, keyword=keyword, cross_directory=True,
         )
         if not keyword and result['status'] in ('complete', 'partial'):
@@ -187,7 +203,9 @@ class _ProductTask:
             candidate_id = sha256(_json_bytes(candidate)).hexdigest()
             self.candidates[candidate_id] = candidate
             candidates.append(self._candidate_receipt(candidate_id))
-        result = {**result, 'candidates': candidates}
+        result = {**result, 'candidates': candidates, 'attachmentFailures': self._record_attachment_failures(
+            result.get('attachmentFailures', []), writable_ids,
+        ), 'outOfScopeProductIds': [pid for pid in self.scope.product_ids if pid not in writable_ids]}
         self.catalog_queries.append(result)
         return result
 
@@ -196,7 +214,7 @@ class _ProductTask:
         return {'candidateId': candidate_id, **{key: value for key, value in candidate.items()
                                                if key != 'snapshotHtml'}}
 
-    async def _resolve_candidate(self, candidate):
+    async def _resolve_candidate(self, candidate, writable_ids):
         source_ref = candidate['sourceRef']
         page_size = source_ref['pageSize']
         name_key = candidate['identityName']
@@ -208,6 +226,7 @@ class _ProductTask:
             )
             resolved = {(item['sourceRef']['rowKey'], item['type']): item for item in result['candidates']}
             self.resolved_catalog[cache_key] = resolved, result['pageFailures']
+            self._record_attachment_failures(result.get('attachmentFailures', []), writable_ids)
         resolved, failures = self.resolved_catalog[cache_key]
         decision = resolved.get((source_ref['rowKey'], candidate['type']))
         if decision is None:
@@ -217,9 +236,10 @@ class _ProductTask:
         resolved_candidate = {**candidate, 'productIds': decision['productIds'],
                               'matchStatus': decision['matchStatus'], 'matchEvidence': decision['matchEvidence']}
         resolved_candidate.pop('identityCandidateProductIds', None)
-        if 'expectedSha256' in decision:
-            resolved_candidate['expectedSha256'] = decision['expectedSha256']
-        return project_catalog_candidate(resolved_candidate, set(self.scope.product_ids))
+        for field in ('rowTerms', 'expectedSha256'):
+            if field in decision:
+                resolved_candidate[field] = decision[field]
+        return project_catalog_candidate(resolved_candidate, writable_ids)
 
     async def _read_catalog_page(self, company, products, *, sales_status, page_index, page_size, cross_directory):
         key = sales_status, page_index, page_size
@@ -240,12 +260,17 @@ class _ProductTask:
         candidate = self.candidates[candidate_id]
         if candidate['matchStatus'] != 'provisional':
             raise ValueError('candidate_has_no_task_product')
-        candidate = await self._resolve_candidate(candidate)
+        writable_ids = await self._refresh_catalog_products()
+        candidate = project_catalog_candidate(candidate, writable_ids)
+        if candidate['productIds']:
+            candidate = await self._resolve_candidate(candidate, writable_ids)
         if not candidate['productIds']:
             return {'status': 'out_of_scope', 'candidate': self._candidate_receipt(candidate_id, candidate)}
         result = await self.services.processor.acquire_candidate(
-            self.scope.company['id'], candidate, task_id=self.scope.crawl_task_id,
+            self.scope.company['id'], candidate, task_id=self.scope.crawl_task_id, row_checks=self.row_checks,
         )
+        if result.get('matchEvidence'):
+            candidate = {**candidate, 'matchStatus': 'ambiguous', 'matchEvidence': result['matchEvidence']}
         result = {**result, 'candidate': self._candidate_receipt(candidate_id, candidate)}
         if result['status'] == 'failed':
             self.download_failures.append(result)
@@ -345,9 +370,10 @@ class _ProductTask:
                 complete[sales_status].update(covered_ids)
         complete_ids = set.intersection(*complete.values())
         gaps = [{'productId': product_id, 'status': (
+            'out_of_scope' if product_id in self.out_of_scope_ids else
             'not_found' if product_id in complete_ids else 'query_failed' if product_id in failed
             else 'partial' if product_id in searched else 'unsearched'
-        )} for product_id in self.scope.product_ids if product_id not in matched]
+        )} for product_id in self.scope.product_ids if product_id not in matched or product_id in self.out_of_scope_ids]
         return gaps, conflicts
 
     def delivery(self):
@@ -361,6 +387,7 @@ class _ProductTask:
             'pendingAttribution': [item for item in [*materials, *self.download_failures]
                                    if item.get('attributionStatus') == 'pending'],
             'downloadFailures': self.download_failures,
+            'attachmentFailures': list(self.attachment_failures.values()),
             'materialGaps': [{'productId': product_id, 'types': [kind for _, kind in DOCUMENTS
                               if (product_id, kind) not in linked]}
                              for product_id in self.scope.product_ids if any(

@@ -9,6 +9,11 @@ from urllib.parse import urlsplit
 from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
 from .document_versions import ProductDocumentVersions
+from .products import company_owned_product_ids
+
+
+class ProductCompanyChangedError(Exception):
+    pass
 
 
 class DocumentIngestionService:
@@ -26,14 +31,24 @@ class DocumentIngestionService:
 
     def _insert_document(self, digest, storage_key, downloaded, candidate, product_id):
         filename = urlsplit(candidate['downloadUrl']).path.rsplit('/', 1)[-1] or None
+        check_owner = product_id is not None and 'verifiedCompanyId' in candidate
         with self.product._connect() as connection:
             with connection.cursor() as cursor:
+                if check_owner:
+                    connection.begin()
+                    cursor.execute('SELECT id FROM product WHERE id=%s AND company_id=%s FOR UPDATE',
+                                   (product_id, candidate['verifiedCompanyId']))
+                    if cursor.fetchone() is None:
+                        raise ProductCompanyChangedError()
                 # A new product row becomes current only after evidence retention and version selection.
                 link_status = 'historical' if product_id is not None or candidate.get('versionStatus') == 'historical' else 'current'
                 cursor.execute('INSERT INTO document (product_id,type,link_status,sha256,filename,mime_type,size,storage_key,source_url,download_url,page_title) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (product_id, candidate['type'], link_status, digest, filename, downloaded['contentType'], len(downloaded['body']), storage_key, candidate.get('officialProductUrl'), candidate['downloadUrl'], candidate['title']))
                 document_id = cursor.lastrowid
                 cursor.execute('SELECT * FROM document WHERE id=%s', (document_id,))
-                return cursor.fetchone()
+                document = cursor.fetchone()
+                if check_owner:
+                    connection.commit()
+                return document
 
     def _snapshot(self, task_id, document_id, candidate, snapshot_key):
         with self.crawl._connect() as connection:
@@ -48,7 +63,12 @@ class DocumentIngestionService:
                 connection.begin()
                 with connection.cursor() as cursor:
                     versions = ProductDocumentVersions(cursor, product_database)
-                    if not versions.lock_product(product_id):
+                    product = versions.lock_product(product_id)
+                    if 'verifiedCompanyId' in candidate and (
+                        not product or product['company_id'] != candidate['verifiedCompanyId']
+                    ):
+                        raise ProductCompanyChangedError()
+                    if not product:
                         raise ValueError('指定产品不存在')
                     snapshot = None
                     if source_id is not None:
@@ -84,12 +104,25 @@ class DocumentIngestionService:
                     )
                 return failure_id
 
-    async def ingest_candidate(self, company_id, candidate, *, product_id=None, task_id=None, retry_attempts=1, request_timeout_ms=30000):
-        downloaded = await self.download(candidate['downloadUrl'], timeout_ms=request_timeout_ms)
+    async def download_candidate(self, url, *, retry_attempts=1, request_timeout_ms=30000):
+        downloaded = await self.download(url, timeout_ms=request_timeout_ms)
         for _ in range(1, max(1, retry_attempts)):
             if downloaded['ok'] or downloaded['reason'] in ('cancelled', 'format', 'empty', 'too_large'):
                 break
-            downloaded = await self.download(candidate['downloadUrl'], timeout_ms=request_timeout_ms)
+            downloaded = await self.download(url, timeout_ms=request_timeout_ms)
+        return downloaded
+
+    async def ingest_candidate(self, company_id, candidate, *, product_id=None, task_id=None, retry_attempts=1,
+                               request_timeout_ms=30000, downloaded=None):
+        if downloaded is None:
+            downloaded = await self.download_candidate(
+                candidate['downloadUrl'], retry_attempts=retry_attempts, request_timeout_ms=request_timeout_ms,
+            )
+        if 'verifiedCompanyId' in candidate:
+            ids = set(candidate['productIds'])
+            owned = await asyncio.to_thread(company_owned_product_ids, self.product, company_id, ids)
+            if owned != ids:
+                raise ProductCompanyChangedError()
         if not downloaded['ok']:
             failure = {'status': 'failed', 'reason': downloaded['reason'], 'message': downloaded['message']}
             for field in ('maxBytes', 'declaredBytes', 'receivedBytes'):

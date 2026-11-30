@@ -1,7 +1,9 @@
 import json
 import unittest
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+from baoxian_api.aia_adapter import AiaAdapter
 from baoxian_api.companies import MySQLCompanyService
 from baoxian_api.company_worker import CompanyDocumentProcessor
 from baoxian_api.document_ingestion import DocumentIngestionService
@@ -95,6 +97,30 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(item['status'] == 'not_run' for item in detail['materials']))
         self.crawl_cursor.execute('SELECT COUNT(*) AS n FROM product_document_status WHERE product_id=%s', (self.stopped_id,))
         self.assertEqual(self.crawl_cursor.fetchone()['n'], 0)
+
+    async def test_bad_attachment_is_a_typed_failure_with_preserved_field_evidence(self):
+        raw = {'id': 'malformed'}
+
+        async def fetch(url, request):
+            rows = [{'productName': self.marker, 'productItem': f'/{self.marker}',
+                     'ratesTable': raw, 'cashValueTable': ''}]
+            if json.loads(request['body'])['status'] != '在售':
+                rows = []
+            return {'url': url, 'html': json.dumps({'success': True, 'product_publish': {
+                'totalPage': 1, 'records': rows,
+            }})}
+
+        adapter = AiaAdapter(Mock(fetch_page=AsyncMock(side_effect=fetch)))
+        await CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review).process(self.task_id)
+        task = self.tasks.get(self.task_id)
+        failure, = task['scope']['attachmentFailures']
+        self.assertEqual((failure['type'], failure['productIds'], failure['sourceRef']['field'], failure['raw']),
+                         ('rate_table', [self.on_sale_id], 'ratesTable', raw))
+        self.assertEqual(task['status'], 'partial_failed')
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.on_sale_id)
+        states = {item['type']: item['officialResult']['status'] for item in detail['materials']}
+        self.assertEqual(states, {'clause': 'downloaded', 'rate_table': 'search_failed',
+                                  'cash_value_table': 'not_found', 'prospectus': 'not_found'})
 
     async def test_directory_failure_only_fails_products_in_that_status_group(self):
         class Adapter:

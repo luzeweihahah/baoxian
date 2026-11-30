@@ -25,6 +25,67 @@ def _tools(tools):
 
 
 class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_changed_terms_block_row_in_either_acquisition_order_and_on_retry(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope
+        from baoxian_api.company_worker import CompanyDocumentProcessor
+        from baoxian_api.document_ingestion import DocumentIngestionService
+
+        company = _aia_company(42)
+        code = '友邦人寿[2026]年金保险011号'
+        selected = {'id': 7, 'companyId': 42, 'name': '备案产品', 'salesStatus': 'on_sale',
+                    'filingEvidence': [{'filing': {'status': 'verified', 'normalized': code}}]}
+        products = Mock(list=Mock(return_value=[selected]))
+
+        async def fetch(url, request):
+            rows = [{'productName': selected['name'], 'productItem': '/terms.pdf', 'ratesTable': '/rates.pdf'}]
+            return _catalog_page(rows if json.loads(request['body'])['status'] == '在售' else [], total=1)
+
+        for order in (('clause', 'rate_table'), ('rate_table', 'clause')):
+            with self.subTest(order=order):
+                old = b'%PDF-original'
+                gateway = Mock(fetch_page=AsyncMock(side_effect=fetch), fetch_pdf=AsyncMock(return_value={
+                    'ok': True, 'body': old, 'finalUrl': 'https://www.aia.com.cn/terms.pdf',
+                }))
+                storage = Mock(put=AsyncMock())
+                download = AsyncMock(return_value={
+                    'ok': True, 'body': b'%PDF-changed', 'contentType': 'application/pdf',
+                })
+                ingestion = DocumentIngestionService('mysql://localhost/test', 'mysql://localhost/test', storage, download)
+                ingestion._find_document = Mock(return_value={
+                    'id': 45, 'source_url': None, 'link_status': 'current',
+                })
+                ingestion._record_failure = Mock(return_value=11)
+                ingestion._snapshot = Mock(return_value=51)
+                ingestion._link_existing = Mock(return_value='current')
+                ingestion.mark_attribution_pending = AsyncMock()
+                review = Mock(record_document_attribution=Mock(return_value={'id': 71, 'payload': {'sourceId': None}}))
+                processor = CompanyDocumentProcessor('mysql://localhost/test', None, ingestion, review)
+
+                def model(goal, system, config, task_id, tools):
+                    handlers = _tools(tools)
+                    query = handlers['query_product_catalog']({'sales_status': '在售'})
+                    ids = {item['type']: item['candidateId'] for item in query['candidates']}
+                    results = [handlers['acquire_product_document']({'candidate_id': ids[kind]})
+                               for kind in (*order, order[0])]
+                    self.assertEqual([result.get('reason') for result in results], ['identity_changed'] * 3)
+                    for result in results:
+                        self.assertEqual(result['attributionStatus'], 'pending')
+                        self.assertEqual(result['candidate']['matchStatus'], 'ambiguous')
+                        self.assertEqual(result['matchEvidence']['actualSha256'],
+                                         hashlib.sha256(b'%PDF-changed').hexdigest())
+                    return {'status': 'completed'}
+
+                with patch.object(processor, '_owned_product_ids', AsyncMock(return_value={7}), create=True), patch(
+                    'baoxian_api.aia_adapter.inspect_terms_pdf', return_value={
+                        'status': 'homepage_only', 'normalized': code, 'homepage': {'sha256': hashlib.sha256(old).hexdigest()},
+                    },
+                ):
+                    result = await self._product_turn(ProductScope(company, (7,)), products, gateway, processor, model)
+                self.assertEqual(len(result['delivery']['pendingAttribution']), 3)
+                storage.put.assert_not_awaited()
+                self.assertEqual([call.args[0] for call in download.await_args_list],
+                                 ['https://www.aia.com.cn/terms.pdf'])
+
     async def _product_turn(self, scope, products, gateway, processor, model, association=None):
         from baoxian_api.agent_runtime.upstream import ProductServices, run_upstream
         from baoxian_api.aia_adapter import AiaAdapter
@@ -38,6 +99,39 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 output_dir=Path(directory) / 'task', company_service=Mock(list=Mock(return_value=[scope.company])),
                 product_services=ProductServices(products, association or Mock(), AiaAdapter(gateway), processor, Mock()),
             )
+
+    async def test_catalog_tool_reports_typed_attachment_failure_and_rechecks_current_company(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope
+
+        company = _aia_company(42)
+        selected = {'id': 7, 'companyId': 42, 'name': '友邦测试产品', 'salesStatus': 'on_sale'}
+        owned = [selected]
+        products = Mock(list=Mock(side_effect=lambda **kwargs: list(owned)))
+        raw = {'path': ['unreadable']}
+        gateway = Mock(fetch_page=AsyncMock(return_value=_catalog_page([
+            {'productName': selected['name'], 'productItem': '/terms.pdf', 'ratesTable': raw},
+        ])))
+        processor = Mock(acquire_candidate=AsyncMock())
+
+        def model(goal, system, config, task_id, tools):
+            handlers = _tools(tools)
+            receipt = handlers['query_product_catalog']({'sales_status': '在售'})
+            failed, = receipt['attachmentFailures']
+            self.assertEqual((failed['status'], failed['type'], failed['raw'], failed['productIds']),
+                             ('search_failed', 'rate_table', raw, [7]))
+            candidate, = receipt['candidates']
+            owned.clear()
+            acquisition = handlers['acquire_product_document']({'candidate_id': candidate['candidateId']})
+            self.assertEqual(acquisition['status'], 'out_of_scope')
+            receipt = handlers['query_product_catalog']({'sales_status': '在售'})
+            self.assertEqual(receipt['outOfScopeProductIds'], [7])
+            return {'status': 'completed'}
+
+        result = await self._product_turn(ProductScope(company, (7,)), products, gateway, processor, model)
+        audit, = result['delivery']['attachmentFailures']
+        self.assertEqual(audit['sourceRef']['field'], 'ratesTable')
+        processor.acquire_candidate.assert_not_awaited()
+        gateway.fetch_page.assert_awaited_once()
 
     async def test_cross_scope_identity_conflict_enters_pending_without_outside_status(self):
         from baoxian_api.agent_runtime.upstream import ProductScope
@@ -60,6 +154,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         }), mark_attribution_pending=AsyncMock())
         review = Mock(record_document_attribution=Mock(return_value={'id': 71, 'payload': {'sourceId': 61}}))
         processor = CompanyDocumentProcessor('mysql://localhost/test', None, ingestion, review)
+        processor._owned_product_ids = AsyncMock(return_value={7})
         processor.tasks = Mock(get=Mock(return_value={
             'status': 'running', 'type': 'company_documents',
             'scope': {'company': company, 'products': [selected]}, 'config': {},
@@ -116,9 +211,14 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     'homepage': {'source_url': url, 'page': 1, 'sha256': hashlib.sha256(url.encode()).hexdigest()}}
 
         gateway = Mock(fetch_page=AsyncMock(side_effect=fetch), fetch_pdf=AsyncMock(side_effect=terms))
-        ingestion = Mock(ingest_candidate=AsyncMock(return_value={'status': 'stored', 'documentId': 51, 'sourceId': 61}))
+        async def download_terms(url, **kwargs):
+            return await terms(url)
+
+        ingestion = Mock(ingest_candidate=AsyncMock(return_value={'status': 'stored', 'documentId': 51, 'sourceId': 61}),
+                         download_candidate=AsyncMock(side_effect=download_terms))
         adapter = AiaAdapter(gateway)
         processor = CompanyDocumentProcessor('mysql://localhost/test', adapter, ingestion, Mock())
+        processor._owned_product_ids = AsyncMock(return_value={7})
         captured = {}
 
         def model(goal, system, config, task_id, tools):

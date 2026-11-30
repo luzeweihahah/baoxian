@@ -4,7 +4,7 @@ import html
 import json
 import re
 import uuid
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from .association_detail import inspect_terms_pdf
 from .company_adapter import normalize_text
@@ -48,31 +48,53 @@ def _page_failure(receipt, code, message, **details):
     }
 
 
+def _attachment_url(raw):
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip()
+    if value.startswith(('#', '?', '{', '[')) or any(ord(character) < 32 for character in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme and (parsed.scheme not in ('http', 'https') or not parsed.hostname):
+            return None
+        if not parsed.path or parsed.path.endswith('/'):
+            return None
+        if not parsed.path.lower().endswith('.pdf'):
+            value = urlunsplit(parsed._replace(path=parsed.path + '.pdf'))
+        url = urljoin('https://www.aia.com.cn/content/dam/cn/zh-cn/docs/public-disclosure/', value)
+        parsed = urlsplit(url)
+        if parsed.hostname and not any(character.isspace() for character in parsed.netloc):
+            return url
+    except ValueError:
+        return None
+
+
 def _attachments(row, product_ids, source_ref, source_status, page_url, snapshot, version_evidence):
     name = row['productName']
+    attachments, failures = [], []
     for field, kind in DOCUMENTS:
         raw = row.get(field)
-        if not isinstance(raw, str) or not raw.strip():
+        if raw is None or isinstance(raw, str) and not raw.strip():
             continue
-        value = raw.strip()
-        if not re.search(r'\.pdf(?:[?#]|$)', value, re.I):
-            value += '.pdf'
-        try:
-            url = urljoin('https://www.aia.com.cn/content/dam/cn/zh-cn/docs/public-disclosure/', value)
-            if urlsplit(url).scheme not in ('http', 'https'):
-                continue
-        except ValueError:
+        reference = {**source_ref, 'field': field}
+        url = _attachment_url(raw)
+        if url is None:
+            failures.append({'type': kind, 'productIds': product_ids, 'sourceRef': reference,
+                             'url': page_url, 'raw': raw, 'code': 'invalid_attachment', 'status': 'search_failed',
+                             'message': f'官网附件字段 {field} 有值但无法解析为下载地址'})
             continue
         candidate = {
             'productIds': product_ids, 'type': kind, 'title': f'{name} {kind}', 'downloadUrl': url,
             'sourcePageUrl': page_url, 'snapshotKind': 'api_response',
             'sourceText': f'{name} ({source_status}): {field}', 'snapshotHtml': snapshot,
-            'sourceRef': {**source_ref, 'field': field},
+            'sourceRef': reference,
             'matchStatus': 'ambiguous' if len(product_ids) > 1 else 'matched' if product_ids else 'unmatched',
         }
         if version_evidence:
             candidate.update(versionStatus='current', versionEvidence=version_evidence)
-        yield candidate
+        attachments.append(candidate)
+    return attachments, failures
 
 
 class AiaAdapter:
@@ -114,7 +136,7 @@ class AiaAdapter:
             'totalPages': None, 'nextPageIndex': None, 'rows': [], 'unmatchedRows': [], 'candidates': [],
             'matchedProductIds': [], 'notFoundProductIds': [],
             'unsearchedProductIds': [product['id'] for product in products if product['id'] not in covered_id_set],
-            'failure': None, 'identityRows': [],
+            'failure': None, 'identityRows': [], 'attachmentFailures': [],
         }
         if not status_products:
             return receipt
@@ -179,13 +201,15 @@ class AiaAdapter:
             row_key = hashlib.sha256(json.dumps([sales_status, *identity_fields], ensure_ascii=False, sort_keys=True)
                                      .encode('utf-8')).hexdigest()
             source_ref = {**reference, 'rowIndex': row_index, 'rowKey': row_key}
-            attachments = list(_attachments(row, matches, source_ref, sales_status,
-                                            receipt['sourcePageUrl'], snapshot, version_evidence))
+            attachments, failures = _attachments(row, matches, source_ref, sales_status,
+                                                 receipt['sourcePageUrl'], snapshot, version_evidence)
             receipt['candidates'].extend(attachments)
+            receipt['attachmentFailures'].extend(failures)
             if matches:
                 terms_url = next((item['downloadUrl'] for item in attachments if item['type'] == 'clause'), None)
                 receipt['identityRows'].append({'nameKey': name_key, 'rowKey': row_key, 'sourceRef': source_ref,
-                                                'termsUrl': terms_url, 'candidates': attachments})
+                                                'termsUrl': terms_url, 'candidates': attachments,
+                                                'attachmentFailures': failures})
 
         receipt['matchedProductIds'] = [product['id'] for product in status_products if product['id'] in matched_ids]
         receipt['unsearchedProductIds'] = [product_id for product_id in receipt['unsearchedProductIds']
@@ -241,7 +265,9 @@ class AiaAdapter:
                     break
                 page_index = receipt['nextPageIndex']
         relevant_rows = [row for row in rows if name_key is None or row['nameKey'] == name_key]
-        candidates = await resolve_official_rows(products, relevant_rows, page_failures, read_filing or self._read_filing)
+        candidates, attachment_failures = await resolve_official_rows(
+            products, relevant_rows, page_failures, read_filing or self._read_filing,
+        )
         missing_ids = searched_ids - found_ids if not page_failures else set()
         return {
             'candidates': candidates,
@@ -251,4 +277,5 @@ class AiaAdapter:
             'notFoundProductIds': [product['id'] for product in products if product['id'] in missing_ids],
             'unsearchedProductIds': [],
             'pageFailures': page_failures,
+            'attachmentFailures': attachment_failures,
         }

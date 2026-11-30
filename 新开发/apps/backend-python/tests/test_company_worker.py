@@ -4,7 +4,7 @@ import json
 import threading
 import unittest
 from uuid import uuid4
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import redis.asyncio as redis
@@ -46,6 +46,117 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         async def download(url, **kwargs): return {'ok': True, 'body': b'%PDF-example', 'contentType': 'application/pdf', 'finalUrl': url}
         self.ingestion = DocumentIngestionService(test_database_url(), test_crawl_url(), MemoryStorage(), download)
         self.candidate = {'productIds': [self.product_id], 'type': 'clause', 'title': '条款', 'downloadUrl': 'https://example.test/' + self.name + '.pdf', 'sourcePageUrl': 'https://example.test/list', 'snapshotHtml': '<html>产品资料</html>'}
+
+    async def test_company_changes_during_download_prevent_any_new_document_or_snapshot(self):
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
+        before = await processor.acquire_candidate(self.company_id, self.candidate, task_id=self.task_id)
+        old_objects = dict(self.ingestion.storage.objects)
+        self.pc.execute('INSERT INTO company (name) VALUES (%s)', (self.name + '-new-owner',))
+        new_owner = self.pc.lastrowid
+
+        async def download(url, **kwargs):
+            self.pc.execute('UPDATE product SET company_id=%s WHERE id=%s', (new_owner, self.product_id))
+            return {'ok': True, 'body': b'%PDF-different', 'contentType': 'application/pdf'}
+
+        self.ingestion.download = download
+        try:
+            outcome = await processor.acquire_candidate(self.company_id, self.candidate, task_id=self.task_id)
+            self.assertEqual(outcome['reason'], 'product_company_changed')
+            self.assertEqual(self.ingestion.storage.objects, old_objects)
+            self.pc.execute('SELECT id FROM document WHERE product_id=%s', (self.product_id,))
+            self.assertEqual(self.pc.fetchall(), [{'id': before['documentId']}])
+            self.cc.execute('SELECT id FROM document_snapshot WHERE task_id=%s', (self.task_id,))
+            self.assertEqual(self.cc.fetchall(), [{'id': before['sourceId']}])
+        finally:
+            self.pc.execute('UPDATE product SET company_id=%s WHERE id=%s', (self.company_id, self.product_id))
+            self.pc.execute('DELETE FROM company WHERE id=%s', (new_owner,))
+
+    async def test_old_task_does_not_search_or_update_a_reassigned_product(self):
+        self.pc.execute('INSERT INTO company (name) VALUES (%s)', (self.name + '-new-owner',))
+        new_owner = self.pc.lastrowid
+        self.pc.execute('UPDATE product SET company_id=%s WHERE id=%s', (new_owner, self.product_id))
+        adapter = Mock(discover_documents=AsyncMock(return_value={
+            'candidates': [], 'searchedPages': [], 'pageFailures': [],
+        }))
+        try:
+            await CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review).process(self.task_id)
+            adapter.discover_documents.assert_not_awaited()
+            task = self.tasks.get(self.task_id)
+            self.assertEqual(task['scope']['outOfScopeProductIds'], [self.product_id])
+            self.assertEqual(task['units'][0]['state'], 'failed')
+            detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+            self.assertEqual(detail['integrationStatus'], 'not_started')
+            self.assertTrue(all(item['status'] == 'not_run' for item in detail['materials']))
+        finally:
+            self.pc.execute('UPDATE product SET company_id=%s WHERE id=%s', (self.company_id, self.product_id))
+            self.pc.execute('DELETE FROM company WHERE id=%s', (new_owner,))
+
+    async def test_concurrent_document_acquisitions_reuse_the_same_verified_row_terms(self):
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
+        terms = b'%PDF-one-terms-version'
+        expected = hashlib.sha256(terms).hexdigest()
+        clause = {**self.candidate, 'expectedSha256': expected, 'matchStatus': 'matched',
+                  'rowTerms': {'url': self.candidate['downloadUrl'], 'sha256': expected},
+                  'matchEvidence': {'rowKey': 'row-one', 'reason': 'exact_filing_match'}}
+        rate = {**clause, 'type': 'rate_table', 'downloadUrl': clause['downloadUrl'] + '?rates=1'}
+        del rate['expectedSha256']
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def download(url, **kwargs):
+            if url == clause['downloadUrl']:
+                entered.set()
+                await release.wait()
+            return {'ok': True, 'body': terms if url == clause['downloadUrl'] else b'%PDF-rates',
+                    'contentType': 'application/pdf'}
+
+        self.ingestion.download = AsyncMock(side_effect=download)
+        row_checks = {}
+        attachment_task = asyncio.create_task(processor.acquire_candidate(
+            self.company_id, rate, task_id=self.task_id, row_checks=row_checks,
+        ))
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        terms_task = asyncio.create_task(processor.acquire_candidate(
+            self.company_id, clause, task_id=self.task_id, row_checks=row_checks,
+        ))
+        release.set()
+        attachment, retained_terms = await asyncio.gather(attachment_task, terms_task)
+        duplicate = await processor.acquire_candidate(
+            self.company_id, clause, task_id=self.task_id, row_checks=row_checks,
+        )
+        self.assertEqual(attachment['attributionStatus'], 'linked')
+        self.assertEqual(retained_terms['sha256'], expected)
+        self.assertEqual(duplicate['documentId'], retained_terms['documentId'])
+        self.assertEqual(sum(call.args[0] == clause['downloadUrl']
+                             for call in self.ingestion.download.await_args_list), 1)
+        self.assertEqual(self.ingestion.storage.objects[f'documents/{expected}.pdf']['body'], terms)
+
+    async def test_worker_process_blocks_attachment_after_a_clause_has_changed(self):
+        expected = 'a' * 64
+        clause = {**self.candidate, 'expectedSha256': expected, 'matchStatus': 'matched',
+                  'rowTerms': {'url': self.candidate['downloadUrl'], 'sha256': expected},
+                  'matchEvidence': {'rowKey': 'row-one', 'reason': 'exact_filing_match'}}
+        rate = {**clause, 'type': 'rate_table', 'downloadUrl': clause['downloadUrl'] + '?rates=1'}
+        del rate['expectedSha256']
+        adapter = Mock(discover_documents=AsyncMock(return_value={
+            'candidates': [clause, rate], 'searchedPages': [clause['sourcePageUrl']], 'pageFailures': [],
+        }))
+        self.ingestion.download = AsyncMock(return_value={
+            'ok': True, 'body': b'%PDF-changed-terms', 'contentType': 'application/pdf',
+        })
+        processor = CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review)
+        await processor.process(self.task_id)
+
+        self.ingestion.download.assert_awaited_once()
+        self.assertFalse(self.ingestion.storage.objects)
+        product = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+        reasons = {item['type']: item['officialResult'] for item in product['materials']}
+        for kind in ('clause', 'rate_table'):
+            self.assertEqual(reasons[kind]['status'], 'attribution_pending')
+        self.cc.execute('SELECT payload FROM review_item WHERE task_id=%s', (self.task_id,))
+        candidates = [json.loads(row['payload'])['candidate'] for row in self.cc.fetchall()]
+        self.assertEqual({candidate['type'] for candidate in candidates}, {'clause', 'rate_table'})
+        self.assertTrue(all(candidate['matchEvidence']['actualSha256'] ==
+                            hashlib.sha256(b'%PDF-changed-terms').hexdigest() for candidate in candidates))
 
     async def test_changed_verified_terms_never_link_and_enter_review(self):
         processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
@@ -638,6 +749,8 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         tasks, ingestion = self.tasks, self.ingestion
         self.pc.execute("UPDATE product SET integration_status='failed',integration_status_reason='旧失败',integration_last_task_id=987 WHERE id=%s", (self.product_id,))
         class Ingestion:
+            product = ingestion.product
+
             async def begin_product_integration(self, product_id, task_id):
                 previous = await ingestion.begin_product_integration(product_id, task_id)
                 tasks.cancel(task_id)

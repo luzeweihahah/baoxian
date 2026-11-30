@@ -6,10 +6,15 @@ from .company_adapter import normalize_text
 
 
 def _association_code(product):
-    filings = [record.get('filing') or {} for record in product.get('filingEvidence', [])]
+    records = product.get('filingEvidence', [])
+    filings = [record.get('filing') or {} for record in records]
+    if (any(filing.get('status') == 'company_conflict' for filing in filings)
+            or any((record.get(field) or {}).get('status') == 'conflict'
+                   for record in records for field in ('company', 'latestCompany'))):
+        return None, 'association_company_conflict'
     codes = {filing['normalized'] for filing in filings
              if filing.get('status') in ('verified', 'structured_only', 'homepage_only') and filing.get('normalized')}
-    if len(codes) > 1 or any(filing.get('status') in ('conflict', 'unreliable', 'company_conflict') for filing in filings):
+    if len(codes) > 1 or any(filing.get('status') in ('conflict', 'unreliable') for filing in filings):
         return None, 'association_filing_conflict'
     if len(codes) == 1 and all(filing.get('normalized') in codes for filing in filings):
         return next(iter(codes)), None
@@ -23,7 +28,7 @@ async def resolve_official_rows(products, rows, failures, read_filing):
     for row in rows:
         rows_by_name[row['nameKey']].append(row)
 
-    probes, resolved = {}, []
+    probes, resolved, attachment_failures = {}, [], []
     for name, alternatives in rows_by_name.items():
         identities = products_by_name[name]
         association = [_association_code(product) for product in identities]
@@ -61,8 +66,9 @@ async def resolve_official_rows(products, rows, failures, read_filing):
             elif len(identities) == len(alternatives) == 1 and association[0][1] == 'association_filing_missing':
                 reason = 'unique_name'
             elif association_counts[None] or occurrences[None]:
-                reason = ('association_filing_conflict' if any(reason == 'association_filing_conflict'
-                                                             for _, reason in association) else 'filing_evidence_incomplete')
+                reasons = {reason for _, reason in association}
+                reason = next((reason for reason in ('association_company_conflict', 'association_filing_conflict')
+                               if reason in reasons), 'filing_evidence_incomplete')
             elif not matches:
                 reason = 'filing_conflict'
                 product_ids = unresolved_ids
@@ -77,7 +83,11 @@ async def resolve_official_rows(products, rows, failures, read_filing):
             for candidate in row['candidates']:
                 candidate = {**candidate, 'productIds': product_ids, 'matchEvidence': match_evidence,
                              'matchStatus': 'matched' if matched else 'ambiguous' if product_ids else 'unmatched'}
-                if reason == 'exact_filing_match' and candidate['type'] == 'clause':
-                    candidate['expectedSha256'] = filing['homepage']['sha256']
+                if reason == 'exact_filing_match':
+                    candidate['rowTerms'] = {'url': row['termsUrl'], 'sha256': filing['homepage']['sha256']}
+                    if candidate['type'] == 'clause':
+                        candidate['expectedSha256'] = candidate['rowTerms']['sha256']
                 resolved.append(candidate)
-    return resolved
+            attachment_failures.extend({**failure, 'productIds': product_ids, 'matchEvidence': match_evidence}
+                                       for failure in row.get('attachmentFailures', []))
+    return resolved, attachment_failures

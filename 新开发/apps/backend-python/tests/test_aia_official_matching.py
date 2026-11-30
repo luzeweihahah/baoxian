@@ -1,8 +1,10 @@
 import json
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 from baoxian_api.aia_adapter import AiaAdapter
+from baoxian_api.aia_identity import expand_catalog_products
+from baoxian_api.products import list_company_catalog_products
 
 
 def product(product_id, code, status='on_sale'):
@@ -17,6 +19,62 @@ def row(terms):
 
 
 class OfficialMatchingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_rejects_explicit_effective_and_latest_company_conflicts(self):
+        company = {'name': '友邦人寿保险有限公司'}
+        code = '友邦人寿[2026]寿险字001号'
+        effective = {'raw': company['name']}
+        explicit = {'status': 'conflict', 'raw': None, 'candidates': [
+            {'raw': company['name'], 'field': 'name'}, {'raw': '其他保险有限公司', 'field': 'fullName'},
+        ]}
+        observed = {'raw': None, 'evidence': [
+            {'raw': company['name'], 'field': 'name'}, {'raw': '其他保险有限公司', 'field': 'fullName'},
+        ]}
+        for detail in ({'company': explicit},
+                       {'company': {**explicit, 'raw': company['name'], 'confirmed': effective},
+                        'latestAttempt': {'company': {'status': 'missing'}}},
+                       {'latestAttempt': {'company': observed}},
+                       {'company': effective, 'latestAttempt': {'company': observed}}):
+            with self.subTest(detail=detail):
+                cursor = Mock(fetchall=Mock(return_value=[{
+                    'id': 1, 'name': '友邦测试保险', 'salesStatus': 'on_sale', 'company_name': company['name'],
+                    'index_record_id': 2, 'association_record_id': 'T1', 'source_url': 'https://example.test/T1',
+                    'filing_number': code, 'detail_evidence': json.dumps({
+                        'filing': {'status': 'verified', 'normalized': code}, **detail,
+                    }),
+                }]))
+                connection = Mock()
+                connection.cursor.return_value = MagicMock()
+                connection.cursor.return_value.__enter__.return_value = cursor
+                database = MagicMock()
+                database._connect.return_value.__enter__.return_value = connection
+                products = list_company_catalog_products(database, 1)
+                evidence = AsyncMock(return_value=self.filing(code))
+                result = await AiaAdapter(self.gateway([row('one')], [])).discover_documents(
+                    company, products, read_filing=evidence)
+                for candidate in result['candidates']:
+                    self.assertEqual(candidate['matchStatus'], 'ambiguous')
+                    self.assertEqual(candidate['matchEvidence']['reason'], 'association_company_conflict')
+                evidence.assert_not_awaited()
+
+    async def test_directory_expansion_uses_current_owners_and_does_not_reuse_frozen_identity(self):
+        given = [product(1, 'OLD'), product(2, 'REASSIGNED')]
+        live = [{'id': 1, 'name': '当期名称', 'salesStatus': 'off_sale'},
+                {'id': 3, 'name': '当期名称', 'salesStatus': 'on_sale'}]
+        self.assertEqual(await expand_catalog_products(given, lambda: live), live)
+
+    async def test_nonempty_unreadable_attachments_keep_row_and_type_evidence(self):
+        broken = {**row('one'), 'ratesTable': {'id': 'unknown'}, 'cashValueTable': 'javascript:bad',
+                  'productInstruction': ''}
+        result = await AiaAdapter(self.gateway([broken], [])).discover_documents({}, [product(1, None)])
+        self.assertEqual([c['type'] for c in result['candidates']], ['clause'])
+        self.assertEqual(result['pageFailures'], [])
+        self.assertEqual(
+            [(item['type'], item['sourceRef']['field'], item['raw'], item['productIds'])
+             for item in result['attachmentFailures']],
+            [('rate_table', 'ratesTable', {'id': 'unknown'}, [1]),
+             ('cash_value_table', 'cashValueTable', 'javascript:bad', [1])],
+        )
+
     async def test_cross_directory_unique_code_assigns_all_attachments_to_the_exact_product(self):
         code_on = '友邦人寿[2026]寿险字001号'
         code_off = '友邦人寿[2026]寿险字002号'

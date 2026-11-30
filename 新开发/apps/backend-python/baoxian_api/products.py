@@ -77,6 +77,26 @@ class ProductNotFoundError(Exception):
     pass
 
 
+def company_owned_product_ids(database, company_id, product_ids):
+    if not product_ids:
+        return set()
+    with database._connect() as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT id FROM product WHERE company_id=%s AND id IN %s',
+                       (company_id, tuple(product_ids)))
+        return {row['id'] for row in cursor.fetchall()}
+
+
+def _company_conflict(company, company_name):
+    if company.get('status') == 'conflict':
+        return True
+    names = [company.get('raw')]
+    for field in ('evidence', 'candidates'):
+        names.extend(entry.get('raw') if isinstance(entry, dict) else entry
+                     for entry in (company.get(field) or []))
+    return any(normalize_text(name) != normalize_text(company_name)
+               for name in names if isinstance(name, str) and name.strip())
+
+
 def list_company_catalog_products(database, company_id):
     with database._connect() as connection:
         with connection.cursor() as cursor:
@@ -106,15 +126,12 @@ def list_company_catalog_products(database, company_id):
             filing = {'status': 'conflict', 'detailFiling': filing, 'indexRaw': raw,
                       'indexSourceUrl': row['source_url']}
         company = detail.get('company') or {}
-        names = [entry['raw'] for entry in company.get('evidence', [])
-                 if isinstance(entry.get('raw'), str) and entry['raw'].strip()]
-        if company.get('raw'):
-            names.append(company['raw'])
-        if any(normalize_text(name) != normalize_text(row['company_name']) for name in names):
+        latest_company = (detail.get('latestAttempt') or {}).get('company') or {}
+        if any(_company_conflict(evidence, row['company_name']) for evidence in (company, latest_company)):
             filing = {'status': 'company_conflict', 'detailFiling': filing}
         product.setdefault('filingEvidence', []).append({
             'termsno': row['association_record_id'], 'sourceUrl': row['source_url'],
-            'company': company, 'filing': filing,
+            'company': company, 'latestCompany': latest_company, 'filing': filing,
         })
     return list(products.values())
 

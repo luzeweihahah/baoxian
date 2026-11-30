@@ -21,20 +21,15 @@ def catalog_product(product):
 async def expand_catalog_products(products, list_company_products):
     if not products:
         return products
-    company_products = await asyncio.to_thread(list_company_products)
+    company_products = list(map(catalog_product, await asyncio.to_thread(list_company_products)))
     company_by_id = {product['id']: product for product in company_products}
     writable_ids = {product['id'] for product in products}
-    names = {normalize_text(product['name']) for product in products}
+    selected = [company_by_id[product['id']] for product in products if product['id'] in company_by_id]
+    names = {normalize_text(product['name']) for product in selected}
     additional = [
-        product for product in map(catalog_product, company_products)
+        product for product in company_products
         if product['id'] not in writable_ids and normalize_text(product['name']) in names
     ]
-    selected = []
-    for product in products:
-        current = company_by_id.get(product['id'], product)
-        if 'filingEvidence' in current:
-            product = {**product, 'filingEvidence': current['filingEvidence']}
-        selected.append(product)
     return [*selected, *additional]
 
 
