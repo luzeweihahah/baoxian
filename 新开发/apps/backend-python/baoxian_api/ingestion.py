@@ -45,6 +45,47 @@ class ProductIngestionService(MySQLCompanyService):
         count = cursor.fetchone()['n']
         cursor.execute('UPDATE product SET same_name_count=%s WHERE company_id=%s AND normalized_name=%s', (count, company_id, normalized))
 
+    @staticmethod
+    def _merge_detail_evidence(source, patch):
+        previous = json.loads(source['detail_evidence']) if source and source['detail_evidence'] else {}
+        current = {**previous, **patch}
+        if 'disclosures' in patch:
+            current['disclosures'] = {**previous.get('disclosures', {}), **patch['disclosures']}
+        latest = patch.get('latestAttempt', {})
+        if 'disclosures' in latest:
+            effective = dict(current.get('disclosures', {}))
+            for kind, disclosure in latest['disclosures'].items():
+                if disclosure['status'] != 'unknown' or effective.get(kind, {}).get('status', 'unknown') == 'unknown':
+                    effective[kind] = disclosure
+            current['disclosures'] = effective
+        if latest.get('company', {}).get('raw') is not None:
+            current['company'] = latest['company']
+        filing = latest.get('filing')
+        earlier = current.get('filing', {})
+        if filing and (filing['status'] != 'missing' or not earlier):
+            same_verified_code = earlier.get('status') == 'verified' and earlier['normalized'] == filing['normalized']
+            incomplete = (filing['status'] == 'homepage_only' or
+                          (filing['status'] == 'structured_only' and filing['homepage']['status'] in ('failed', 'not_read')))
+            if not (same_verified_code and incomplete):
+                current['filing'] = filing
+        return json.dumps(current, ensure_ascii=False)
+
+    def has_association_record(self, termsno):
+        with self._connect() as connection, connection.cursor() as cursor:
+            cursor.execute('SELECT 1 FROM product_index_record WHERE source_key=%s', ('association:' + termsno,))
+            return cursor.fetchone() is not None
+
+    def update_association_detail(self, termsno, patch):
+        with self._connect() as connection, connection.cursor() as cursor:
+            connection.begin()
+            cursor.execute('SELECT id,detail_evidence FROM product_index_record WHERE source_key=%s FOR UPDATE',
+                           ('association:' + termsno,))
+            source = cursor.fetchone()
+            if source is None:
+                raise ValueError(f'协会记录尚未索引：{termsno}')
+            self._update(cursor, 'product_index_record', source['id'], {'detail_evidence': self._merge_detail_evidence(source, patch)})
+            connection.commit()
+
     def upsert(self, record, category, task_id=None, *, detail_evidence=None):
         """Save one index record and keep its product ID for subsequent termsno writes.
 
@@ -155,11 +196,7 @@ class ProductIngestionService(MySQLCompanyService):
 
                 source_fields = {**fields, 'product_id': product_id}
                 if detail_evidence is not None:
-                    previous = json.loads(source['detail_evidence']) if source and source['detail_evidence'] else {}
-                    evidence = {**previous, **detail_evidence}
-                    if 'disclosures' in detail_evidence:
-                        evidence['disclosures'] = {**previous.get('disclosures', {}), **detail_evidence['disclosures']}
-                    source_fields['detail_evidence'] = json.dumps(evidence, ensure_ascii=False)
+                    source_fields['detail_evidence'] = self._merge_detail_evidence(source, detail_evidence)
                 if source:
                     self._update(cursor, 'product_index_record', source['id'], source_fields)
                 else:

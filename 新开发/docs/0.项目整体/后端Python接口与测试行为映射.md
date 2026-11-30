@@ -13,6 +13,12 @@
 - `not_found` 为统一 404 code；以下使用 `400 code` 等简写表示 HTTP 状态及 JSON `code`。所有数据库时间序列化为 UTC ISO 字符串（毫秒、`Z`）。
 - `DATABASE_URL` 是产品库；`CRAWL_DATABASE_URL` 是任务、设置、调度、快照、失败和待确认运行库；队列固定沿用 BullMQ/Redis，默认队列名 `crawl`；文件与 HTML 快照对象沿用 MinIO。接口不改 schema。
 
+### 协会索引详情证据
+
+`GET /api/products/{id}` 的 `associationRecords[].detailEvidence` 为 `null` 或按 `termsno` 保存的 JSON。`latestAttempt` 含本次详情状态、原因、来源、取证时间、原始详情与尝试次数，以及本次的公司、备案和四类披露结果。`company`、`filing` 和 `disclosures` 供下游读取已有证据；`disclosures` 按类保留最近可证实条目。采集失败和字段未知保留已有证据，新的备案冲突或低可信识别保留其状态，供归属逻辑复核。
+
+真实模式 Worker 为选中的有 `termsno` 的记录取证。网络、超时和 HTTP 失败按记录使用任务的重试配置；详情失败原因留在 `latestAttempt`，列表分页进度继续计算。协会要求人工验证时记录 `manual_required`。调用 `IndexTaskProcessor.refresh_detail(termsno, verification=...)` 可对已索引记录使用本次人工验证信息，直接刷新产品库该条记录的证据；该入口不存验证输入，不读取索引列表或调整共享游标。操作员提供的验证信息每次调用只使用一次。
+
 ## HTTP 路由逐项核对
 
 响应字段缩写按以下完整目录理解：产品行含 `id,companyId,companyName,name,identityGroup,sameNameCount,salesStatus,salesStatusRaw,saleDateRaw,previousSalesStatusRaw,statusFetchedAt,sourceUrl,officialProductUrl,categoryCode,categoryName,officialProductCode,filingNumber,confirmedName,confirmedSalesStatus,correctionNote,confirmedAt,confirmedBy,integrationStatus,integrationStatusReason,integrationLastTaskId,integrationStatusUpdatedAt`；产品详情另含 `associationRecords[{associationRecordId,salesStatus,salesStatusRaw,saleDateRaw,statusFetchedAt,sourceUrl,categoryCode,categoryName,officialProductCode,filingNumber}]`、`materials[{type,label,status}]`、当前 `sources[]` 和历史 `history[]`（来源项含 `id,documentId,type,sourceUrl,downloadUrl,snapshotKey,fetchedAt,linkStatus,mimeType,size`）。任务行含 `id,type,status,scope,config,reportedTotal,readCount,uniqueCount,parentTaskId,createdAt,updatedAt,startedAt,finishedAt`；单元含 `id,taskId,unitKey,page,state,cursor,attempts,lastError,updatedAt`。任务响应中的内部 `_` 前缀 scope 字段会剔除。快照项字段为 `id,documentId,taskId,snapshotKind,sourceUrl,downloadUrl,snapshotKey,pageTitle,supportingText,fetchedAt`。待确认行含 `id,type,status,taskId,payload,resolution,resolvedProductId,resolvedBy,createdAt,updatedAt,resolvedAt`；计划行含 `id,categoryCode,categoryName,everyMinutes,enabled,createdAt,updatedAt`；失败行含 `id,taskId,companyId,productId,type,title,downloadUrl,sourcePageUrl,reason,message,createdAt,companyName,productName`。列表接口返回 `{items}` 或表中标出的分页/报告外层字段。

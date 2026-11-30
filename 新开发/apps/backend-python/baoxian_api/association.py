@@ -165,6 +165,12 @@ class AssociationAdapter:
         except Exception as error:
             raise SourceUnavailableError('读取协会分类失败') from error
 
+    async def read_detail(self, termsno, *, verification=None, request_timeout=None):
+        from .association_detail import collect_association_detail
+
+        return await collect_association_detail(self.gateway, termsno, verification=verification,
+                                                request_timeout=request_timeout)
+
     async def read_page(self, category, cursor=None):
         page = int(cursor) if cursor is not None else 1
         try:

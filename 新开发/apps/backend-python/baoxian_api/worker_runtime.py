@@ -98,7 +98,9 @@ async def create_runtime(env, *, client=None, storage=None, download=None, enabl
             await limiter.wait('icidp.iachina.cn', values['domainIntervalMs'])
         disclosure = CompanyDisclosureGateway(client, wait_for_disclosure)
         processors = {
-            'association_index': IndexTaskProcessor(crawl_url, association, ProductIngestionService(product_url, review, crawl_url), review, settings),
+            'association_index': IndexTaskProcessor(
+                crawl_url, association, ProductIngestionService(product_url, review, crawl_url), review, settings,
+                detail_reader=association.read_detail if (env.get('ASSOCIATION_SOURCE', '').strip() or 'real') != 'fixture' else None),
             'company_documents': CompanyDocumentProcessor(crawl_url, CompanyRegistry(gateway), ingestion, review, limiter),
             'company_site_discovery': CompanySiteDiscoveryProcessor(crawl_url, product_url, disclosure, review),
         }

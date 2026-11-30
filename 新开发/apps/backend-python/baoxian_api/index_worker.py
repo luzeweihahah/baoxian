@@ -8,13 +8,40 @@ from .settings import MySQLSettingsService
 
 
 class IndexTaskProcessor(MySQLCompanyService):
-    def __init__(self, crawl_database_url, adapter, ingestion, review, settings=None):
+    def __init__(self, crawl_database_url, adapter, ingestion, review, settings=None, *, detail_reader=None):
         super().__init__(crawl_database_url)
         self.tasks = MySQLTaskService(crawl_database_url)
         self.adapter = adapter
         self.ingestion = ingestion
         self.review = review
         self.settings = settings or MySQLSettingsService(crawl_database_url)
+        self.detail_reader = detail_reader
+
+    async def _collect_detail(self, termsno, config, verification=None):
+        # Operator answers can be single-use. A manual retry receives a fresh answer.
+        attempts = 1 if verification is not None else max(1, config.get('retryAttempts', 3))
+        for attempt in range(1, attempts + 1):
+            snapshot = await self.detail_reader(termsno, verification=verification,
+                                                request_timeout=config.get('requestTimeoutMs', 30000) / 1000)
+            detail = snapshot['detail']
+            if detail['status'] != 'failed' or detail['reason'] not in ('timeout', 'network', 'http'):
+                break
+
+        return {'termsno': termsno, 'latestAttempt': {
+            **detail, 'attempts': attempt, 'company': snapshot['company'],
+            'filing': snapshot['filing'], 'disclosures': snapshot['disclosures'],
+        }}
+
+    async def refresh_detail(self, termsno, *, verification=None):
+        """Retry evidence for an indexed record without reading or moving the list cursor."""
+        if self.detail_reader is None:
+            raise ValueError('当前协会来源未配置详情读取')
+        termsno = termsno.strip()
+        if not await asyncio.to_thread(self.ingestion.has_association_record, termsno):
+            raise ValueError(f'协会记录尚未索引：{termsno}')
+        config = await asyncio.to_thread(self.settings.get)
+        evidence = await self._collect_detail(termsno, config, verification)
+        await asyncio.to_thread(self.ingestion.update_association_detail, termsno, evidence)
 
     async def process(self, task_id):
         task = self.tasks.get(task_id)
@@ -72,17 +99,10 @@ class IndexTaskProcessor(MySQLCompanyService):
                         if self.tasks.get(task_id)['status'] == 'cancelled':
                             connection.rollback()
                             return
-                        await asyncio.to_thread(cursor.execute, 'SELECT status FROM crawl_task WHERE id=%s FOR UPDATE', (task_id,))
-                        locked_task = cursor.fetchone()
-                        if not locked_task or locked_task['status'] == 'cancelled':
-                            connection.rollback()
-                            return
-                        if page != 1:
-                            cursor.execute("DELETE FROM crawl_task_unit WHERE task_id=%s AND page=1 AND state='pending'", (task_id,))
                         read_count += len(result['products'])
                         if result.get('reportedTotal') is not None:
                             reported_total = result['reportedTotal']
-                        selected = []
+                        selected = {}
                         cutoff = False
                         for record in result['products']:
                             if task['scope'].get('saleAfter'):
@@ -96,13 +116,32 @@ class IndexTaskProcessor(MySQLCompanyService):
                                 if raw <= task['scope']['saleAfter']:
                                     cutoff = True
                                     break
-                            selected.append(record)
-                        for record in selected:
-                            key = record.get('sourceRecordId') or record['companyName'] + '|' + record['productName']
-                            if key in seen:
-                                continue
+                            termsno = (record.get('sourceRecordId') or '').strip()
+                            key = termsno or record['companyName'] + '|' + record['productName']
+                            if key not in seen:
+                                selected.setdefault(key, (record, termsno))
+                        evidence = {}
+                        if self.detail_reader:
+                            for key, (_, termsno) in selected.items():
+                                if self.tasks.get(task_id)['status'] == 'cancelled':
+                                    connection.rollback()
+                                    return
+                                if termsno:
+                                    evidence[key] = await self._collect_detail(termsno, config)
+                        await asyncio.to_thread(cursor.execute, 'SELECT status FROM crawl_task WHERE id=%s FOR UPDATE', (task_id,))
+                        locked_task = cursor.fetchone()
+                        if not locked_task or locked_task['status'] == 'cancelled':
+                            connection.rollback()
+                            return
+                        if page != 1:
+                            cursor.execute("DELETE FROM crawl_task_unit WHERE task_id=%s AND page=1 AND state='pending'", (task_id,))
+                        for key, (record, _) in selected.items():
                             seen.add(key)
-                            outcome = await asyncio.to_thread(self.ingestion.upsert, record, category, task_id)
+                            if key in evidence:
+                                outcome = await asyncio.to_thread(self.ingestion.upsert, record, category, task_id,
+                                                                  detail_evidence=evidence[key])
+                            else:
+                                outcome = await asyncio.to_thread(self.ingestion.upsert, record, category, task_id)
                             if outcome['status'] == 'ambiguous':
                                 await asyncio.to_thread(self.review.record_product_identity, task_id, outcome['incoming'], outcome['candidates'])
                             else:

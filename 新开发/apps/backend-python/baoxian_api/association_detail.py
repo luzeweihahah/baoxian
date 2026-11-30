@@ -254,14 +254,17 @@ def inspect_association_detail(termsno, payload, *, source_url, fetched_at=None,
                    homepage=homepage)
 
 
-async def collect_association_detail(gateway, termsno, *, verification=None, previous=None):
+async def collect_association_detail(gateway, termsno, *, verification=None, previous=None, request_timeout=None):
     """Read one record and at most its terms homepage. Return a JSON-ready snapshot."""
     if not isinstance(termsno, str) or not termsno.strip():
         raise ValueError('termsno must be a nonempty string')
     if previous is not None and previous['termsno'] != termsno:
         raise ValueError('previous evidence must have the same termsno')
     try:
-        payload = await gateway.product_detail(termsno, verification=verification)
+        payload = await asyncio.wait_for(gateway.product_detail(termsno, verification=verification), request_timeout)
+    except TimeoutError:
+        return _result(termsno, None, source_url=gateway.site_url, fetched_at=_now(), previous=previous,
+                       failure=('failed', 'timeout'))
     except AssociationGatewayError as error:
         status = {'manual_required': 'manual_required', 'termsno_mismatch': 'invalid',
                   'invalid_response': 'invalid', 'decrypt': 'invalid'}.get(error.kind, 'failed')
@@ -275,9 +278,10 @@ async def collect_association_detail(gateway, termsno, *, verification=None, pre
         return snapshot
     attachment_id = terms['attachments'][0]['attachment_id']
     try:
-        png = await gateway._terms_homepage(attachment_id)
-    except AssociationGatewayError as error:
-        snapshot['filing']['homepage'] = {'status': 'failed', 'reason': error.kind, 'page': 1,
+        png = await asyncio.wait_for(gateway._terms_homepage(attachment_id), request_timeout)
+    except (AssociationGatewayError, TimeoutError) as error:
+        reason = error.kind if isinstance(error, AssociationGatewayError) else 'timeout'
+        snapshot['filing']['homepage'] = {'status': 'failed', 'reason': reason, 'page': 1,
                                           'source_url': source_url, 'attachment_id': attachment_id}
         return snapshot
     homepage = TermsHomepage(termsno, attachment_id, source_url, png, 'image/png')
