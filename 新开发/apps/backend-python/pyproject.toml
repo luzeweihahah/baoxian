@@ -33,3 +33,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["baoxian_api", "baoxian_api.*"]
+
+[tool.setuptools.package-data]
+"baoxian_api.agent_runtime" = [
+  "skills/*/SKILL.md",
+  "skills/*/references/templates/*.md",
+]
