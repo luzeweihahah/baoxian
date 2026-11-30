@@ -5,7 +5,7 @@ interface ProductMaterial {
   label: string;
   status: string;
   associationDisclosure?: { status: string };
-  officialResult?: { status: string; reason: string | null };
+  officialResult?: { status: string; reason: string | null; taskId?: number | null };
 }
 
 interface ProductSource {
@@ -185,20 +185,26 @@ export default function ProductDetailPanel({
           <tr>
             <th>资料类型</th>
             <th>协会披露</th>
-            <th>官网结果</th>
+            <th>当前原件</th>
+            <th>最近官网查证</th>
             <th>原因</th>
+            <th>任务</th>
           </tr>
         </thead>
         <tbody>
           {detail.materials.map((material) => {
             const disclosure = material.associationDisclosure?.status ?? 'unknown';
             const result = material.officialResult?.status ?? material.status;
+            const taskId = material.officialResult?.taskId;
+            const hasCurrent = detail.sources.some((source) => source.type === material.type);
             return (
               <tr key={material.type}>
                 <td>{material.label}</td>
                 <td>{disclosureLabels[disclosure] ?? disclosure}</td>
+                <td>{hasCurrent ? '已留存' : '未留存'}</td>
                 <td>{officialResultLabels[result] ?? result}</td>
                 <td>{material.officialResult?.reason ?? '—'}</td>
+                <td>{taskId == null ? '—' : `#${taskId}`}</td>
               </tr>
             );
           })}

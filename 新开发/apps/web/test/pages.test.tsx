@@ -201,14 +201,15 @@ describe('中台列表交互', () => {
     expect(await screen.findByText('第十一项')).toBeTruthy();
   });
 
-  it('产品详情逐类显示协会披露和官网结果及原因', async () => {
+  it('产品详情并列显示当前原件和最近官网查证及任务', async () => {
     const materials = [
       { type: 'clause', label: '条款', status: 'downloaded', associationDisclosure: { status: 'not_disclosed' }, officialResult: { status: 'downloaded', reason: '协会详情未披露，官网已获取原件' } },
       { type: 'rate_table', label: '费率表', status: 'not_found', associationDisclosure: { status: 'disclosed' }, officialResult: { status: 'disclosed_not_found', reason: '已查完官网范围，未见对应附件' } },
       { type: 'cash_value_table', label: '现金价值表', status: 'not_found', associationDisclosure: { status: 'not_disclosed' }, officialResult: { status: 'not_provided', reason: '协会详情明确无附件，官网查全未见' } },
-      { type: 'prospectus', label: '说明书', status: 'download_failed', associationDisclosure: { status: 'unknown' }, officialResult: { status: 'download_failed', reason: 'HTTP 503' } },
+      { type: 'prospectus', label: '说明书', status: 'downloaded', associationDisclosure: { status: 'unknown' }, officialResult: { status: 'download_failed', reason: 'HTTP 503', taskId: 71 } },
     ];
-    const product = { id: 1, name: '四类资料产品', companyName: '测试公司', salesStatus: 'on_sale', sameNameCount: 1, categoryName: '人寿', integrationStatus: 'partial_failed', sourceUrl: 'https://example.test', materials, sources: [], history: [], associationRecords: [], statusFetchedAt: '2026-11-10T00:00:00Z' };
+    const current = { id: 2, documentId: 3, type: 'prospectus', sourceUrl: 'https://example.test/official', downloadUrl: 'https://example.test/prospectus.pdf', fetchedAt: '2026-11-10T00:00:00Z' };
+    const product = { id: 1, name: '四类资料产品', companyName: '测试公司', salesStatus: 'on_sale', sameNameCount: 1, categoryName: '人寿', integrationStatus: 'partial_failed', sourceUrl: 'https://example.test', materials, sources: [current], history: [], associationRecords: [], statusFetchedAt: '2026-11-10T00:00:00Z' };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
       ok: true,
       json: async () => url === '/api/products/1' ? product : { items: url.startsWith('/api/products?') ? [product] : [] },
@@ -216,6 +217,9 @@ describe('中台列表交互', () => {
     render(<ProductsPage token="test" />);
     fireEvent.click(await screen.findByRole('button', { name: '详情' }));
     const table = (await screen.findByRole('columnheader', { name: '协会披露' })).closest('table')!;
+    const prospectus = within(table).getByRole('row', { name: /^说明书/ });
+    expect(within(prospectus).getByText('已留存')).toBeTruthy();
+    expect(within(prospectus).getByText('#71')).toBeTruthy();
     for (const [name, disclosure, result, reason] of [
       ['条款', '明确未披露', '已获取原件', '协会详情未披露，官网已获取原件'],
       ['费率表', '已披露', '已披露未找到', '已查完官网范围，未见对应附件'],

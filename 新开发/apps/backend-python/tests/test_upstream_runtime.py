@@ -91,6 +91,8 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         from baoxian_api.aia_adapter import AiaAdapter
 
         products.list_catalog_products.side_effect = lambda company_id: products.list(company_id=company_id)
+        if isinstance(processor, Mock):
+            processor.record_catalog_outcomes = AsyncMock()
         with tempfile.TemporaryDirectory() as directory, patch(
             'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
         ):
@@ -215,7 +217,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             return await terms(url)
 
         ingestion = Mock(ingest_candidate=AsyncMock(return_value={'status': 'stored', 'documentId': 51, 'sourceId': 61}),
-                         download_candidate=AsyncMock(side_effect=download_terms))
+                         download_candidate=AsyncMock(side_effect=download_terms), mark_not_found=AsyncMock())
         adapter = AiaAdapter(gateway)
         processor = CompanyDocumentProcessor('mysql://localhost/test', adapter, ingestion, Mock())
         processor._owned_product_ids = AsyncMock(return_value={7})
@@ -428,7 +430,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
 
         products = Mock()
-        products.list.return_value = [{'id': 7, 'companyId': 3, 'name': '测试产品', 'salesStatus': 'on_sale'}]
+        products.get.return_value = {'id': 7, 'companyId': 3, 'name': '测试产品', 'salesStatus': 'on_sale'}
         scope = ProductScope(company=_aia_company(3), product_ids=(7,))
 
         def model(task_message, system_message, config, task_id, tools):
@@ -438,7 +440,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 'acquire_product_document', 'prepare_numeric_handoff',
             })
             receipt = functions['lookup_product_index']({})
-            self.assertEqual(receipt['products'], products.list.return_value)
+            self.assertEqual(receipt['products'], [products.get.return_value])
             return {'status': 'completed', 'turn': {'final_response': '索引已核对'}, 'tool_calls': []}
 
         with tempfile.TemporaryDirectory() as directory, patch(
@@ -454,7 +456,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result['hermes']['status'], 'completed')
         self.assertEqual(result['delivery']['catalogGaps'], [{'productId': 7, 'status': 'unsearched'}])
-        products.list.assert_called_once_with(company_id=3, product_id=7)
+        products.get.assert_called_once_with(7)
 
     async def test_catalog_uses_confirmed_name_and_sales_status_like_worker(self):
         from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
@@ -635,7 +637,6 @@ def _controlled_provider(step):
             raise errors[0]
 
 
-@unittest.skipUnless(os.getenv('BAOXIAN_UPSTREAM_SMOKE') == '1', 'requires the isolated pinned Hermes and test databases')
 class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         root = os.getenv('BAOXIAN_UPSTREAM_TMP')
@@ -703,6 +704,85 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(cleanup)
         return product_url, crawl_url, name, company, tuple(product_ids), task_id
 
+    async def test_hermes_tools_write_and_read_latest_official_result_with_current_source(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
+        from baoxian_api.aia_adapter import AiaAdapter
+        from baoxian_api.company_worker import CompanyDocumentProcessor
+        from baoxian_api.document_ingestion import DocumentIngestionService
+        from baoxian_api.products import MySQLProductService
+        from baoxian_api.review_reporter import MySQLReviewReporter
+        from test_document_ingestion import MemoryStorage
+
+        product_url, crawl_url, name, company, ids, task_id = self._products()
+        product_id = ids[-1]
+        products = MySQLProductService(product_url, crawl_url)
+        product = products.get(product_id)
+        path = f'/{name}/terms.pdf'
+        candidate = {
+            'productIds': [product_id], 'type': 'clause', 'title': '条款',
+            'downloadUrl': company['officialSiteUrl'] + path,
+            'sourcePageUrl': company['officialSiteUrl'], 'snapshotHtml': '<html>官网原件</html>',
+        }
+        pdf = {'ok': True, 'body': b'%PDF-terms', 'contentType': 'application/pdf'}
+        download = AsyncMock(return_value=pdf)
+        ingestion = DocumentIngestionService(product_url, crawl_url, MemoryStorage(), download)
+        await ingestion.ingest_candidate(company['id'], candidate, product_id=product_id, task_id=task_id)
+        previous = products.get(product_id)['sources']
+        gateway = Mock(fetch_page=AsyncMock(side_effect=[
+            {'html': '<html>目录暂不可读</html>'},
+            _catalog_page([{'productName': product['name'], 'productItem': path}]),
+            _catalog_page([]),
+            _catalog_page([]),
+        ]))
+        review = MySQLReviewReporter(crawl_url)
+        processor = CompanyDocumentProcessor(crawl_url, None, ingestion, review)
+
+        def model(goal, system, config, runtime_task_id, tools):
+            handlers = _tools(tools)
+
+            def check(status, reason=None, sources=None):
+                row, = handlers['lookup_product_index']({})['products']
+                clause = next(material for material in row['materials'] if material['type'] == 'clause')
+                self.assertEqual(clause['status'], 'downloaded')
+                self.assertEqual(clause['officialResult']['status'], status)
+                self.assertEqual(clause['officialResult']['taskId'], task_id)
+                if reason:
+                    self.assertIn(reason, clause['officialResult']['reason'])
+                if sources is not None:
+                    self.assertEqual(row['sources'], sources)
+                return row['sources']
+
+            check('downloaded', sources=previous)
+            failed = handlers['query_product_catalog']({'sales_status': '停售'})
+            self.assertTrue(failed['failure'])
+            check('search_failed', failed['failure']['message'], previous)
+            query = handlers['query_product_catalog']({'sales_status': '停售'})
+            reference, = query['candidates']
+            download.return_value = {'ok': False, 'reason': 'network', 'message': '下载超时'}
+            acquisition = handlers['acquire_product_document']({'candidate_id': reference['candidateId']})
+            self.assertEqual(acquisition['status'], 'failed')
+            check('download_failed', '下载超时', previous)
+            download.return_value = pdf
+            acquisition = handlers['acquire_product_document']({'candidate_id': reference['candidateId']})
+            self.assertEqual(acquisition['attributionStatus'], 'linked')
+            self.assertEqual(check('downloaded')[0]['documentId'], previous[0]['documentId'])
+            handlers['query_product_catalog']({'sales_status': '在售'})
+            row, = handlers['lookup_product_index']({})['products']
+            rates = next(material for material in row['materials'] if material['type'] == 'rate_table')
+            self.assertEqual(rates['officialResult'], {
+                'status': 'not_found', 'reason': '官网查全未见，协会披露情况未知', 'taskId': task_id,
+            })
+            return {'status': 'completed'}
+
+        with patch('baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model):
+            await run_upstream(
+                '获取友邦产品资料', scope=ProductScope(company, (product_id,), crawl_task_id=task_id),
+                task_id='official-result', provider_config={}, output_dir=self.output,
+                company_service=Mock(list=Mock(return_value=[company])),
+                product_services=ProductServices(products, Mock(), AiaAdapter(gateway), processor, Mock()),
+            )
+
+    @unittest.skipUnless(os.getenv('BAOXIAN_UPSTREAM_SMOKE') == '1', 'requires the isolated pinned Hermes and test databases')
     async def test_product_loop_follows_catalog_receipts_and_reads_back_partial_delivery(self):
         import httpx
         from fastapi.testclient import TestClient
@@ -861,6 +941,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         print(f'Product Hermes requests={len(requests)} PDF={digest} layout={handoff["layoutSha256"]} '
               f'documentVersionId={handoff["documentVersionId"]}')
 
+    @unittest.skipUnless(os.getenv('BAOXIAN_UPSTREAM_SMOKE') == '1', 'requires the isolated pinned Hermes and test databases')
     @unittest.skipUnless(os.getenv('BAOXIAN_AIA_DISCLOSURE_FIXTURES'), 'requires the bounded T03 official captures')
     async def test_disclosure_loop_reads_official_profile_and_report_versions(self):
         import httpx

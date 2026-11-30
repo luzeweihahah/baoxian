@@ -19,7 +19,7 @@ from ..company_registry import domain_matches
 from ..company_worker import CompanyDocumentProcessor, CompanyTaskCancelled
 from ..documents import DocumentService, NUMERIC_LAYOUT_TYPES
 from ..ingestion import normalize_product_name
-from ..products import MySQLProductService
+from ..products import MATERIAL_LABELS, MySQLProductService, ProductNotFoundError
 from .hermes_host import run_hermes
 
 
@@ -112,7 +112,14 @@ class _ProductTask:
         return self.products
 
     async def lookup_product_index(self):
-        products = await self._load_products()
+        products = []
+        for product_id in dict.fromkeys(self.scope.product_ids):
+            try:
+                detail = await asyncio.to_thread(self.services.products.get, product_id)
+            except ProductNotFoundError:
+                continue
+            if detail['companyId'] == self.scope.company['id']:
+                products.append(detail)
         found = {product['id'] for product in products}
         return {'status': 'searched', 'companyId': self.scope.company['id'], 'products': products,
                 'missingProductIds': [product_id for product_id in self.scope.product_ids if product_id not in found]}
@@ -142,6 +149,47 @@ class _ProductTask:
             if failure['productIds']:
                 self.attachment_failures[(failure['sourceRef']['rowKey'], failure['type'])] = failure
         return [failure for failure in scoped if failure['productIds']]
+
+    def _catalog_failure_outcomes(self, page_failures, attachment_failures, writable_ids):
+        outcomes = {
+            (product_id, kind): f"{failure['url']}: {failure['message']}"
+            for failure in page_failures for product_id in writable_ids.intersection(failure['productIds'])
+            for kind in MATERIAL_LABELS
+        }
+        outcomes.update({
+            (product_id, failure['type']): f"{failure['url']}: {failure['message']}"
+            for failure in attachment_failures for product_id in failure['productIds']
+        })
+        return outcomes
+
+    def _catalog_absences(self, query):
+        scope = query['queryScope']
+        if query['failure'] or scope['keyword']:
+            return {}
+        pages = {status: {} for status in STATUS_QUERIES}
+        for receipt in self.catalog_queries:
+            other = receipt['queryScope']
+            if (other['keyword'], other['pageSize'], other['productIds']) == (
+                '', scope['pageSize'], scope['productIds'],
+            ):
+                pages[other['salesStatus']][other['pageIndex']] = receipt
+        covered = []
+        for directory in pages.values():
+            total = directory.get(0, {}).get('totalPages')
+            if total is None or any(receipt['totalPages'] != total for receipt in directory.values()):
+                return {}
+            for index in range(max(1, total)):
+                receipt = directory.get(index)
+                if not receipt or receipt['failure'] or receipt['totalPages'] != total:
+                    return {}
+                covered.append(receipt)
+        present = {
+            (product_id, item['type']) for receipt in covered
+            for item in (*receipt['candidates'], *receipt['attachmentFailures'])
+            for product_id in item['productIds']
+        }
+        return {(product_id, kind): None for product_id in scope['productIds']
+                for kind in MATERIAL_LABELS if (product_id, kind) not in present}
 
     async def _read_source(self, query, *args, **kwargs):
         await self._validate_crawl_task()
@@ -207,6 +255,14 @@ class _ProductTask:
             result.get('attachmentFailures', []), writable_ids,
         ), 'outOfScopeProductIds': [pid for pid in self.scope.product_ids if pid not in writable_ids]}
         self.catalog_queries.append(result)
+        outcomes = self._catalog_absences(result)
+        outcomes.update(self._catalog_failure_outcomes(
+            [result['failure']] if result['failure'] else [], result['attachmentFailures'], writable_ids,
+        ))
+        if outcomes:
+            await self.services.processor.record_catalog_outcomes(
+                self.scope.company['id'], outcomes, task_id=self.scope.crawl_task_id,
+            )
         return result
 
     def _candidate_receipt(self, candidate_id, candidate=None):
@@ -226,7 +282,12 @@ class _ProductTask:
             )
             resolved = {(item['sourceRef']['rowKey'], item['type']): item for item in result['candidates']}
             self.resolved_catalog[cache_key] = resolved, result['pageFailures']
-            self._record_attachment_failures(result.get('attachmentFailures', []), writable_ids)
+            attachment_failures = self._record_attachment_failures(result.get('attachmentFailures', []), writable_ids)
+            outcomes = self._catalog_failure_outcomes(result['pageFailures'], attachment_failures, writable_ids)
+            if outcomes:
+                await self.services.processor.record_catalog_outcomes(
+                    self.scope.company['id'], outcomes, task_id=self.scope.crawl_task_id,
+                )
         resolved, failures = self.resolved_catalog[cache_key]
         decision = resolved.get((source_ref['rowKey'], candidate['type']))
         if decision is None:
@@ -313,7 +374,7 @@ class _ProductTask:
 
     def tools(self):
         return [
-            _tool(self.lookup_product_index, 'Read the local products approved for this task, including sales state and source.'),
+            _tool(self.lookup_product_index, 'Read approved local products, current sources and latest official results.'),
             _tool(self.read_association_index, 'Read one association index page and return task matches and the next cursor.',
                   {'category': _STRING, 'cursor': _STRING}, required=('category',)),
             _tool(self.query_product_catalog, 'Read one official AIA catalog page. Name candidates are provisional. Use the same keyword and page size when following nextPageIndex.', {

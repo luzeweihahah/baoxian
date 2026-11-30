@@ -531,13 +531,17 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(detail['materials'][0]['status'], 'downloaded')
         self.assertEqual(await documents.get_snapshot(detail['sources'][0]['id']), '<html>shared</html>')
 
-    async def test_downloaded_status_is_not_overwritten_by_later_missing_or_failure(self):
+    async def test_latest_official_result_is_independent_of_the_current_document(self):
         await self.service.ingest_candidate(self.company_id, self.candidate, product_id=self.product_id, task_id=self.task_id)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        original = products.get(self.product_id)['sources']
         await self.service.mark_not_found(self.product_id, 'clause', self.task_id + 1)
         await self.service.mark_download_failed(self.product_id, 'clause', self.task_id + 1, '读取失败')
         await self.service.mark_attribution_pending(self.product_id, 'clause', self.task_id + 1)
-        self.cc.execute('SELECT status,task_id FROM product_document_status WHERE product_id=%s AND type=%s', (self.product_id, 'clause'))
-        self.assertEqual(self.cc.fetchone(), {'status': 'downloaded', 'task_id': self.task_id})
+        detail = products.get(self.product_id)
+        self.assertEqual(detail['materials'][0]['officialResult']['status'], 'attribution_pending')
+        self.assertEqual(detail['materials'][0]['officialResult']['taskId'], self.task_id + 1)
+        self.assertEqual(detail['sources'], original)
 
     async def test_product_integration_is_partial_until_four_current_types_exist(self):
         await self.service.ingest_candidate(self.company_id, self.candidate, product_id=self.product_id, task_id=self.task_id)

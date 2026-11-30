@@ -296,7 +296,8 @@ class DocumentService:
             asyncio.to_thread(self._query, self.crawl, 'SELECT company_id,product_id,reason FROM document_failure WHERE company_id IN (' + cmarks + ')' + (' AND product_id=%s' if product_id is not None else ''), company_ids + ((product_id,) if product_id is not None else ())),
         )
         linked = {(row['product_id'], row['type']) for row in docs}
-        status_map = {(row['product_id'], row['type']): row['status'] for row in statuses}
+        status_map = {(row['product_id'], row['type']): row['status'] for row in statuses
+                      if row['status'] != 'downloaded'}
         reports = []
         for cid in sorted(company_ids):
             own = [row for row in products if row['company_id'] == cid]

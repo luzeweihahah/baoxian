@@ -1,6 +1,8 @@
 import json
 from urllib.parse import urlsplit
 
+from .document_status import write_official_result
+
 
 class ProductDocumentVersions:
     """Apply product document associations through the caller's MySQL transaction."""
@@ -106,9 +108,13 @@ class ProductDocumentVersions:
             if parsed.scheme and parsed.netloc and (parsed.path not in ('', '/') or parsed.query):
                 cursor.execute(f'UPDATE {self.product} SET official_product_url=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s',
                                (official, product_id))
-        if not historical:
+        if automatic:
+            write_official_result(cursor, product_id, kind, 'downloaded', task_id,
+                                  '已获取历史版本' if historical else None)
+        elif not historical:
+            # Review may assign evidence from an older search.
             cursor.execute("""
                 INSERT INTO product_document_status (product_id,type,status,task_id) VALUES (%s,%s,'downloaded',%s)
-                ON DUPLICATE KEY UPDATE status='downloaded',reason=NULL,task_id=VALUES(task_id),updated_at=UTC_TIMESTAMP()
+                ON DUPLICATE KEY UPDATE id=id
                 """, (product_id, kind, task_id))
         return link_status

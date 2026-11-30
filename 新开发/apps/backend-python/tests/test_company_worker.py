@@ -522,7 +522,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pdf['body'], new_body)
         self.assertEqual(snapshot, revised_evidence['snapshotHtml'])
 
-    async def test_acquire_oversize_reports_failure_without_overwriting_downloaded_material(self):
+    async def test_acquire_oversize_records_latest_failure_and_preserves_current_material(self):
         from baoxian_api.downloader import download_pdf
 
         processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
@@ -556,11 +556,11 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('104857601', failed['message'])
         self.assertEqual(self.cc.fetchone(), {'reason': 'too_large', 'message': failed['message'],
                                              'download_url': large_url, 'source_page_url': candidate['sourcePageUrl']})
-        self.cc.execute("SELECT status,reason FROM product_document_status WHERE product_id=%s AND type='cash_value_table'", (self.product_id,))
-        self.assertEqual(self.cc.fetchone(), {'status': 'downloaded', 'reason': None})
         detail = products.get(self.product_id)
         self.assertEqual(detail['sources'], original)
-        self.assertEqual(detail['materials'][2]['officialResult']['status'], 'downloaded')
+        result = detail['materials'][2]['officialResult']
+        self.assertEqual((result['status'], result['taskId']), ('download_failed', self.task_id))
+        self.assertTrue(result['reason'].startswith('too_large: '))
 
     async def test_cancel_inflight_candidate_stops_download_before_persistence(self):
         started, stopped = asyncio.Event(), asyncio.Event()
@@ -850,8 +850,10 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         await CompanyDocumentProcessor(test_crawl_url(), Adapter(), self.ingestion, self.review).process(self.task_id)
         self.pc.execute('SELECT type,link_status FROM document WHERE product_id=%s', (self.product_id,))
         self.assertEqual(self.pc.fetchall(), [{'type': 'clause', 'link_status': 'historical'}])
-        self.cc.execute("SELECT status FROM product_document_status WHERE product_id=%s AND type='clause'", (self.product_id,))
-        self.assertEqual(self.cc.fetchone()['status'], 'not_found')
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+        self.assertEqual(detail['sources'], [])
+        self.assertEqual(detail['materials'][0]['officialResult'],
+                         {'status': 'downloaded', 'reason': '已获取历史版本', 'taskId': self.task_id})
 
     async def test_unassigned_pdf_creates_review_without_guessing_owner(self):
         candidate = {**self.candidate, 'productIds': []}

@@ -90,6 +90,19 @@ class CompanyDocumentProcessor(MySQLCompanyService):
     async def _owned_product_ids(self, company_id, ids):
         return await asyncio.to_thread(company_owned_product_ids, self.ingestion.product, company_id, ids)
 
+    async def record_catalog_outcomes(self, company_id, outcomes, *, task_id):
+        if not outcomes:
+            return
+        product_ids = {product_id for product_id, _ in outcomes}
+        await self.validate_acquisition_scope(company_id, product_ids, task_id=task_id)
+        owned = await self._owned_product_ids(company_id, product_ids)
+        for (product_id, kind), failure in outcomes.items():
+            if product_id in owned:
+                if failure is None:
+                    await self.ingestion.mark_not_found(product_id, kind, task_id)
+                else:
+                    await self.ingestion.mark_search_failed(product_id, kind, task_id, failure)
+
     async def _wait_for_download(self, url, task_id, interval_ms):
         if self.rate_limiter is not None:
             await self._await_with_cancellation(
@@ -294,7 +307,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             stale_ids.update(task_product_ids - owned_ids)
             failed_count = 0
             failed_ids, failed_errors, downloaded_ids, pending_ids = set(), {}, set(), set()
-            unresolved_materials = set()
+            checked_materials = set()
             unsearched_ids = set(result.get('unsearchedProductIds') or []) & owned_ids
             unsearched_products = [
                 {'id': product['id'], 'name': product['name'], 'reason': '本轮未搜索该产品销售状态'}
@@ -327,8 +340,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                 if ingested.get('reason') == 'product_company_changed':
                     actual = await self._owned_product_ids(company['id'], candidate['productIds'])
                     stale_ids.update(set(candidate['productIds']) - actual)
-                if ingested['status'] == 'failed' or ingested['attributionStatus'] == 'pending':
-                    unresolved_materials.update((product_id, candidate['type']) for product_id in candidate['productIds'])
+                checked_materials.update((product_id, candidate['type']) for product_id in candidate['productIds'])
                 if ingested['status'] == 'failed':
                     if ingested.get('attributionStatus') == 'pending':
                         pending_ids.update(candidate['productIds'])
@@ -364,7 +376,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                     if (product_id, kind) in attachment_errors:
                         await self.ingestion.mark_search_failed(product_id, kind, task_id, attachment_errors[product_id, kind])
                         continue
-                    if (product_id, kind) in unresolved_materials:
+                    if (product_id, kind) in checked_materials:
                         continue
                     if product_id in search_errors:
                         await self.ingestion.mark_search_failed(product_id, kind, task_id, search_errors[product_id])

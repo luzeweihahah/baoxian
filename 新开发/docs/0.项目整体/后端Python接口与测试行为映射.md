@@ -19,7 +19,7 @@
 
 产品详情对条款、费率表、现金价值表、说明书分别返回 `materials[].associationDisclosure` 和 `materials[].officialResult`。协会字段给出逐记录状态及原因，状态为 `disclosed`、`not_disclosed` 或 `unknown`，原始披露证据见 `associationRecords[].detailEvidence`。多条记录状态不一致时，汇总为未知。
 
-官网字段提供状态、原因和相关任务 ID。查全未见时按协会证据给出 `disclosed_not_found`（已披露未找到）、`not_provided`（明确未提供）或 `not_found`（协会披露未知）。`not_run` 表示待查，`search_failed` 表示官网读取失败，`attribution_pending` 表示身份未确认，`download_failed` 表示文件下载失败。已有当前原件时显示 `downloaded`，并在原因中说明协会明确未披露的差异。后续失败仍可在相关任务或下载失败报告中核查。
+官网字段提供最近一次逐类查证的 `status`、`reason` 和采集任务 `taskId`，独立的 Hermes 调用可返回空任务 ID。查全未见时按协会证据给出 `disclosed_not_found`（已披露未找到）、`not_provided`（明确未提供）或 `not_found`（协会披露未知）。`not_run` 表示没有查证结果，`search_failed` 表示官网读取失败，`attribution_pending` 表示身份未确认，`download_failed` 表示文件下载失败，`downloaded` 表示成功获取原件。协会明确未披露但官网已获取原件时提供差异说明。当前原件及来源由 `sources[]` 提供，有当前原件时 `materials[].status` 为 `downloaded`。同一任务重试产生的新结果会更新 `officialResult`，下载失败明细仍可在任务报告中核查。
 
 真实模式 Worker 为选中的有 `termsno` 的记录取证。网络、超时和 HTTP 失败按记录使用任务的重试配置；详情失败原因留在 `latestAttempt`，列表分页进度继续计算。协会要求人工验证时记录 `manual_required`。调用 `IndexTaskProcessor.refresh_detail(termsno, verification=...)` 可对已索引记录使用本次人工验证信息，直接刷新产品库该条记录的证据；该入口不存验证输入，不读取索引列表或调整共享游标。操作员提供的验证信息每次调用只使用一次。
 

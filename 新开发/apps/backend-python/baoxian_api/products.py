@@ -46,10 +46,10 @@ def _material_detail(kind, label, current_types, statuses, association_records):
     check = statuses.get(kind, {})
     status = check.get('status')
     reason, task_id = check.get('reason'), check.get('task_id')
-    if kind in current_types:
-        task_id = task_id if status == 'downloaded' else None
-        status = result = 'downloaded'
-        reason = '协会详情未披露，官网已获取原件' if disclosure_status == 'not_disclosed' else None
+    if status == 'downloaded':
+        result = status
+        if disclosure_status == 'not_disclosed' and not reason:
+            reason = '协会详情未披露，官网已获取原件'
     elif status == 'not_found':
         result, reason = {
             'disclosed': ('disclosed_not_found', '已查完官网范围，未见对应附件'),
@@ -64,10 +64,11 @@ def _material_detail(kind, label, current_types, statuses, association_records):
             'attribution_pending': '官网候选资料归属待确认',
         }[status]
     else:
-        status = result = 'not_run'
+        result = 'not_run'
         reason, task_id = '待查证官网资料', None
     return {
-        'type': kind, 'label': label, 'status': status,
+        'type': kind, 'label': label,
+        'status': 'downloaded' if kind in current_types else 'not_run' if status == 'downloaded' else status or 'not_run',
         'associationDisclosure': {'status': disclosure_status, 'records': records},
         'officialResult': {'status': result, 'reason': reason, 'taskId': task_id},
     }
@@ -188,7 +189,8 @@ class MySQLProductService(MySQLCompanyService):
                     statuses = cursor.fetchall()
             if material_status == 'not_run':
                 covered = {}
-                for product_id, kind in links | {(row['product_id'], row['type']) for row in statuses}:
+                checked = {(row['product_id'], row['type']) for row in statuses if row['status'] != 'downloaded'}
+                for product_id, kind in links | checked:
                     covered.setdefault(product_id, set()).add(kind)
                 ids = {product_id for product_id, kinds in covered.items() if len(kinds) == len(selected)}
                 if ids:

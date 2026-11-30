@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
+from .document_status import write_official_result
 from .document_versions import ProductDocumentVersions
 from .products import company_owned_product_ids
 
@@ -89,22 +90,21 @@ class DocumentIngestionService:
                 raise
 
     def _record_failure(self, company_id, product_id, task_id, candidate, reason, message):
-        with self.crawl._connect() as connection:
-            with connection.cursor() as cursor:
+        with self.crawl._connect() as connection, connection.cursor() as cursor:
+            connection.begin()
+            try:
                 cursor.execute('INSERT INTO document_failure (task_id,company_id,product_id,type,title,download_url,source_page_url,reason,message) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)', (task_id, company_id, product_id, candidate['type'], candidate['title'], candidate['downloadUrl'], candidate['sourcePageUrl'], reason, message))
                 failure_id = cursor.lastrowid
                 if product_id is not None:
-                    cursor.execute(
-                        """INSERT INTO product_document_status (product_id,type,status,reason,task_id)
-                        VALUES (%s,%s,'download_failed',%s,%s)
-                        ON DUPLICATE KEY UPDATE
-                            reason=IF(status='downloaded',reason,VALUES(reason)),
-                            task_id=IF(status='downloaded',task_id,VALUES(task_id)),
-                            updated_at=IF(status='downloaded',updated_at,UTC_TIMESTAMP()),
-                            status=IF(status='downloaded',status,'download_failed')""",
-                        (product_id, candidate['type'], f'{reason}: {message}'[:512], task_id),
+                    status = 'attribution_pending' if reason == 'identity_changed' else 'download_failed'
+                    write_official_result(
+                        cursor, product_id, candidate['type'], status, task_id, f'{reason}: {message}',
                     )
+                connection.commit()
                 return failure_id
+            except BaseException:
+                connection.rollback()
+                raise
 
     async def download_candidate(self, url, *, retry_attempts=1, request_timeout_ms=30000, material_type=None):
         download_options = {'timeout_ms': request_timeout_ms}
@@ -188,18 +188,8 @@ class DocumentIngestionService:
         )
 
     def _mark_status(self, product_id, kind, status, task_id, reason=None):
-        with self.crawl._connect() as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO product_document_status (product_id,type,status,reason,task_id)
-                    VALUES (%s,%s,%s,%s,%s)
-                    ON DUPLICATE KEY UPDATE
-                        reason=IF(status='downloaded',reason,VALUES(reason)),
-                        task_id=IF(status='downloaded',task_id,VALUES(task_id)),
-                        updated_at=IF(status='downloaded',updated_at,UTC_TIMESTAMP()),
-                        status=IF(status='downloaded',status,VALUES(status))""",
-                    (product_id, kind, status, reason[:512] if reason else None, task_id),
-                )
+        with self.crawl._connect() as connection, connection.cursor() as cursor:
+            write_official_result(cursor, product_id, kind, status, task_id, reason)
 
     async def mark_not_found(self, product_id, kind, task_id=None):
         await asyncio.to_thread(self._mark_status, product_id, kind, 'not_found', task_id)

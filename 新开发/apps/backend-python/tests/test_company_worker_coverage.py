@@ -3,7 +3,10 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
+
 from baoxian_api.aia_adapter import AiaAdapter
+from baoxian_api.app import create_app
 from baoxian_api.companies import MySQLCompanyService
 from baoxian_api.company_worker import CompanyDocumentProcessor
 from baoxian_api.document_ingestion import DocumentIngestionService
@@ -56,6 +59,10 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.crawl_cursor.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
         self.crawl_cursor.execute('DELETE FROM document_snapshot WHERE task_id=%s', (self.task_id,))
+        self.crawl_cursor.execute(
+            'DELETE FROM document_snapshot WHERE task_id IS NULL AND download_url LIKE %s',
+            ('%' + self.marker + '%',),
+        )
         self.crawl_cursor.execute('DELETE FROM document_failure WHERE task_id=%s', (self.task_id,))
         self.crawl_cursor.execute('DELETE FROM product_document_status WHERE product_id IN (%s,%s)', (self.on_sale_id, self.stopped_id))
         self.crawl_cursor.execute('DELETE FROM crawl_task_unit WHERE task_id=%s', (self.task_id,))
@@ -121,6 +128,80 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         states = {item['type']: item['officialResult']['status'] for item in detail['materials']}
         self.assertEqual(states, {'clause': 'downloaded', 'rate_table': 'search_failed',
                                   'cash_value_table': 'not_found', 'prospectus': 'not_found'})
+
+    def _read_detail(self):
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        with TestClient(create_app(internal_api_token='token', product_service=products)) as client:
+            response = client.get(f'/api/products/{self.on_sale_id}', headers={'Authorization': 'Bearer token'})
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def _clause(self):
+        return {
+            'productIds': [self.on_sale_id], 'type': 'clause', 'title': self.marker,
+            'downloadUrl': f'https://example.test/{self.marker}.pdf',
+            'sourcePageUrl': 'https://example.test/list', 'snapshotHtml': '<html>官网原件</html>',
+        }
+
+    async def _store_previous_clause(self):
+        await self.ingestion.ingest_candidate(self.company_id, self._clause(), product_id=self.on_sale_id)
+        return self._read_detail()['sources']
+
+    def _assert_latest_clause(self, status, reason, sources=None):
+        detail = self._read_detail()
+        clause = next(material for material in detail['materials'] if material['type'] == 'clause')
+        self.assertEqual(clause['status'], 'downloaded')
+        self.assertEqual(clause['officialResult'], {'status': status, 'reason': reason, 'taskId': self.task_id})
+        if sources is not None:
+            self.assertEqual(detail['sources'], sources)
+        return detail['sources']
+
+    async def test_latest_directory_failure_and_same_task_retry_preserve_current_source(self):
+        sources = await self._store_previous_clause()
+        failure = {'url': self._clause()['sourcePageUrl'], 'message': '目录读取超时',
+                   'productIds': [self.on_sale_id]}
+        adapter = Mock(discover_documents=AsyncMock(return_value={
+            'candidates': [], 'searchedPages': [failure['url']], 'pageFailures': [failure],
+        }))
+        processor = CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review)
+        await processor.process(self.task_id)
+        self._assert_latest_clause('search_failed', f"{failure['url']}: 目录读取超时", sources)
+
+        self.tasks.queue = Mock(enqueue=AsyncMock())
+        await self.tasks.retry(self.task_id)
+        adapter.discover_documents.return_value['pageFailures'] = []
+        await processor.process(self.task_id)
+        self._assert_latest_clause('not_found', '官网查全未见，协会披露情况未知', sources)
+
+    async def test_latest_unconfirmed_identity_preserves_current_source(self):
+        sources = await self._store_previous_clause()
+        candidate = {**self._clause(), 'matchStatus': 'ambiguous',
+                     'matchEvidence': {'reason': 'filing_conflict'}}
+        adapter = Mock(discover_documents=AsyncMock(return_value={
+            'candidates': [candidate], 'searchedPages': [candidate['sourcePageUrl']], 'pageFailures': [],
+        }))
+        await CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review).process(self.task_id)
+        self._assert_latest_clause('attribution_pending', '协会与官网备案号不一致', sources)
+
+    async def test_latest_download_failure_and_success_on_same_task(self):
+        sources = await self._store_previous_clause()
+        candidate = self._clause()
+        adapter = Mock(discover_documents=AsyncMock(return_value={
+            'candidates': [candidate], 'searchedPages': [candidate['sourcePageUrl']], 'pageFailures': [],
+        }))
+        download = self.ingestion.download
+        self.ingestion.download = AsyncMock(return_value={'ok': False, 'reason': 'network', 'message': '连接失败'})
+        processor = CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review)
+        await processor.process(self.task_id)
+        self._assert_latest_clause('download_failed', 'network: 连接失败', sources)
+
+        self.tasks.queue = Mock(enqueue=AsyncMock())
+        await self.tasks.retry(self.task_id)
+        self.ingestion.download = download
+        await processor.process(self.task_id)
+        refreshed = self._assert_latest_clause('downloaded', None)
+        self.assertEqual(refreshed[0]['documentId'], sources[0]['documentId'])
+        self.assertGreater(refreshed[0]['id'], sources[0]['id'])
 
     async def test_directory_failure_only_fails_products_in_that_status_group(self):
         class Adapter:
