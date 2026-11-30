@@ -16,7 +16,7 @@ from ..companies import MySQLCompanyService
 from ..company_disclosures import AiaCompanyDisclosures, PERIOD_ID
 from ..company_gateway import CompanyHttpGateway
 from ..company_registry import domain_matches
-from ..company_worker import CompanyDocumentProcessor, CompanyTaskCancelled
+from ..company_worker import CompanyDocumentProcessor, CompanyTaskCancelled, unconfirmed_identity_reasons
 from ..documents import DocumentService, NUMERIC_LAYOUT_TYPES
 from ..ingestion import normalize_product_name
 from ..products import MATERIAL_LABELS, MySQLProductService, ProductNotFoundError
@@ -152,44 +152,47 @@ class _ProductTask:
 
     def _catalog_failure_outcomes(self, page_failures, attachment_failures, writable_ids):
         outcomes = {
-            (product_id, kind): f"{failure['url']}: {failure['message']}"
+            (product_id, kind): ('search_failed', f"{failure['url']}: {failure['message']}")
             for failure in page_failures for product_id in writable_ids.intersection(failure['productIds'])
             for kind in MATERIAL_LABELS
         }
         outcomes.update({
-            (product_id, failure['type']): f"{failure['url']}: {failure['message']}"
+            (product_id, failure['type']): ('search_failed', f"{failure['url']}: {failure['message']}")
             for failure in attachment_failures for product_id in failure['productIds']
         })
         return outcomes
 
-    def _catalog_absences(self, query):
+    async def _catalog_absences(self, query):
         scope = query['queryScope']
         if query['failure'] or scope['keyword']:
             return {}
-        pages = {status: {} for status in STATUS_QUERIES}
-        for receipt in self.catalog_queries:
-            other = receipt['queryScope']
-            if (other['keyword'], other['pageSize'], other['productIds']) == (
-                '', scope['pageSize'], scope['productIds'],
-            ):
-                pages[other['salesStatus']][other['pageIndex']] = receipt
-        covered = []
-        for directory in pages.values():
-            total = directory.get(0, {}).get('totalPages')
-            if total is None or any(receipt['totalPages'] != total for receipt in directory.values()):
+        page_size = scope['pageSize']
+        for status in STATUS_QUERIES:
+            total = self.catalog_pages.get((status, 0, page_size), {}).get('totalPages')
+            if total is None:
                 return {}
             for index in range(max(1, total)):
-                receipt = directory.get(index)
+                receipt = self.catalog_pages.get((status, index, page_size))
                 if not receipt or receipt['failure'] or receipt['totalPages'] != total:
                     return {}
-                covered.append(receipt)
+        resolved, _ = await self._resolve_catalog(page_size)
+        query['unconfirmedOfficialIdentities'] = [
+            item for item in resolved['unconfirmedOfficialIdentities'] if item['productId'] in scope['productIds']
+        ]
+        return self._catalog_gap_outcomes(resolved, scope['productIds'])
+
+    def _catalog_gap_outcomes(self, result, product_ids, *, pending_only=False):
         present = {
-            (product_id, item['type']) for receipt in covered
-            for item in (*receipt['candidates'], *receipt['attachmentFailures'])
+            (product_id, item['type']) for item in (*result['candidates'], *result['attachmentFailures'])
             for product_id in item['productIds']
         }
-        return {(product_id, kind): None for product_id in scope['productIds']
-                for kind in MATERIAL_LABELS if (product_id, kind) not in present}
+        pending = unconfirmed_identity_reasons(result['unconfirmedOfficialIdentities'])
+        return {
+            (product_id, kind): ('attribution_pending', pending[product_id]) if product_id in pending
+            else ('not_found', None)
+            for product_id in product_ids if not pending_only or product_id in pending
+            for kind in MATERIAL_LABELS if (product_id, kind) not in present
+        }
 
     async def _read_source(self, query, *args, **kwargs):
         await self._validate_crawl_task()
@@ -229,8 +232,12 @@ class _ProductTask:
             self.services.catalog.query_catalog, self.scope.company, self.catalog_products, sales_status=sales_status,
             page_index=page_index, page_size=page_size, keyword=keyword, cross_directory=True,
         )
-        if not keyword and result['status'] in ('complete', 'partial'):
-            self.catalog_pages[sales_status, page_index, page_size] = result
+        if not keyword:
+            key = sales_status, page_index, page_size
+            if result['status'] in ('complete', 'partial'):
+                self.catalog_pages[key] = result
+            else:
+                self.catalog_pages.pop(key, None)
             self.resolved_catalog.clear()
         identity_rows = {row['rowKey']: row['nameKey'] for row in result.get('identityRows', [])}
         result = {key: value for key, value in result.items() if key != 'identityRows'}
@@ -255,7 +262,7 @@ class _ProductTask:
             result.get('attachmentFailures', []), writable_ids,
         ), 'outOfScopeProductIds': [pid for pid in self.scope.product_ids if pid not in writable_ids]}
         self.catalog_queries.append(result)
-        outcomes = self._catalog_absences(result)
+        outcomes = await self._catalog_absences(result)
         outcomes.update(self._catalog_failure_outcomes(
             [result['failure']] if result['failure'] else [], result['attachmentFailures'], writable_ids,
         ))
@@ -270,29 +277,39 @@ class _ProductTask:
         return {'candidateId': candidate_id, **{key: value for key, value in candidate.items()
                                                if key != 'snapshotHtml'}}
 
-    async def _resolve_candidate(self, candidate, writable_ids):
-        source_ref = candidate['sourceRef']
-        page_size = source_ref['pageSize']
-        name_key = candidate['identityName']
+    async def _resolve_catalog(self, page_size, name_key=None, *, writable_ids=None):
         cache_key = page_size, name_key
         if cache_key not in self.resolved_catalog:
             result = await self._read_source(
                 self.services.catalog.discover_documents, self.scope.company, self.catalog_products, page_size=page_size,
                 page_reader=self._read_catalog_page, name_key=name_key,
             )
-            resolved = {(item['sourceRef']['rowKey'], item['type']): item for item in result['candidates']}
-            self.resolved_catalog[cache_key] = resolved, result['pageFailures']
-            attachment_failures = self._record_attachment_failures(result.get('attachmentFailures', []), writable_ids)
-            outcomes = self._catalog_failure_outcomes(result['pageFailures'], attachment_failures, writable_ids)
-            if outcomes:
-                await self.services.processor.record_catalog_outcomes(
-                    self.scope.company['id'], outcomes, task_id=self.scope.crawl_task_id,
-                )
-        resolved, failures = self.resolved_catalog[cache_key]
-        decision = resolved.get((source_ref['rowKey'], candidate['type']))
+            decisions = {(item['sourceRef']['rowKey'], item['type']): item for item in result['candidates']}
+            if writable_ids is not None:
+                failures = self._record_attachment_failures(result['attachmentFailures'], writable_ids)
+                outcomes = self._catalog_gap_outcomes(result, writable_ids, pending_only=True)
+                outcomes.update(self._catalog_failure_outcomes(result['pageFailures'], failures, writable_ids))
+                if outcomes:
+                    await self.services.processor.record_catalog_outcomes(
+                        self.scope.company['id'], outcomes, task_id=self.scope.crawl_task_id,
+                    )
+            self.resolved_catalog[cache_key] = result, decisions
+        return self.resolved_catalog[cache_key]
+
+    async def _resolve_candidate(self, candidate, writable_ids):
+        source_ref = candidate['sourceRef']
+        page_size = source_ref['pageSize']
+        resolved = self.resolved_catalog.get((page_size, None))
+        if resolved is None:
+            resolved = await self._resolve_catalog(
+                page_size, candidate['identityName'], writable_ids=writable_ids,
+            )
+        result, decisions = resolved
+        decision = decisions.get((source_ref['rowKey'], candidate['type']))
         if decision is None:
             return {**candidate, 'matchStatus': 'ambiguous', 'matchEvidence': {
-                'reason': 'catalog_row_unconfirmed', 'rowKey': source_ref['rowKey'], 'catalogFailures': failures,
+                'reason': 'catalog_row_unconfirmed', 'rowKey': source_ref['rowKey'],
+                'catalogFailures': result['pageFailures'],
             }}
         resolved_candidate = {**candidate, 'productIds': decision['productIds'],
                               'matchStatus': decision['matchStatus'], 'matchEvidence': decision['matchEvidence']}

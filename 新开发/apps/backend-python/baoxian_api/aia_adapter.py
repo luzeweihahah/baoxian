@@ -265,7 +265,7 @@ class AiaAdapter:
                     break
                 page_index = receipt['nextPageIndex']
         relevant_rows = [row for row in rows if name_key is None or row['nameKey'] == name_key]
-        candidates, attachment_failures = await resolve_official_rows(
+        candidates, attachment_failures, unconfirmed = await resolve_official_rows(
             products, relevant_rows, page_failures, read_filing or self._read_filing,
         )
         missing_ids = searched_ids - found_ids if not page_failures else set()
@@ -278,4 +278,5 @@ class AiaAdapter:
             'unsearchedProductIds': [],
             'pageFailures': page_failures,
             'attachmentFailures': attachment_failures,
+            'unconfirmedOfficialIdentities': unconfirmed,
         }

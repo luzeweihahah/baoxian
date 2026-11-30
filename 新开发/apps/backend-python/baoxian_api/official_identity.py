@@ -29,6 +29,7 @@ async def resolve_official_rows(products, rows, failures, read_filing):
         rows_by_name[row['nameKey']].append(row)
 
     probes, resolved, attachment_failures = {}, [], []
+    confirmed_ids, unconfirmed = set(), []
     for name, alternatives in rows_by_name.items():
         identities = products_by_name[name]
         association = [_association_code(product) for product in identities]
@@ -80,6 +81,11 @@ async def resolve_official_rows(products, rows, failures, read_filing):
                 product_ids = matches
             matched = reason in ('unique_name', 'exact_filing_match')
             match_evidence = {**evidence, 'reason': reason, 'rowKey': row['rowKey']}
+            if matched:
+                confirmed_ids.update(product_ids)
+            else:
+                unconfirmed.extend({'productId': product_id, 'matchEvidence': match_evidence}
+                                   for product_id in product_ids)
             for candidate in row['candidates']:
                 candidate = {**candidate, 'productIds': product_ids, 'matchEvidence': match_evidence,
                              'matchStatus': 'matched' if matched else 'ambiguous' if product_ids else 'unmatched'}
@@ -90,4 +96,6 @@ async def resolve_official_rows(products, rows, failures, read_filing):
                 resolved.append(candidate)
             attachment_failures.extend({**failure, 'productIds': product_ids, 'matchEvidence': match_evidence}
                                        for failure in row.get('attachmentFailures', []))
-    return resolved, attachment_failures
+    return resolved, attachment_failures, [
+        item for item in unconfirmed if item['productId'] not in confirmed_ids
+    ]

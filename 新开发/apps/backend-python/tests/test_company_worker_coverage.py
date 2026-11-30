@@ -1,6 +1,9 @@
+import hashlib
 import json
+import tempfile
 import unittest
-from unittest.mock import AsyncMock, Mock
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -57,6 +60,8 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.tasks = MySQLTaskService(test_crawl_url())
 
     async def asyncTearDown(self):
+        self.product_cursor.execute('DELETE FROM product_index_record WHERE product_id IN (%s,%s)',
+                                    (self.on_sale_id, self.stopped_id))
         self.crawl_cursor.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
         self.crawl_cursor.execute('DELETE FROM document_snapshot WHERE task_id=%s', (self.task_id,))
         self.crawl_cursor.execute(
@@ -135,6 +140,189 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
             response = client.get(f'/api/products/{self.on_sale_id}', headers={'Authorization': 'Bearer token'})
         self.assertEqual(response.status_code, 200)
         return response.json()
+
+    def _catalog_with_empty_rates(self):
+        confirmed_code = '友邦人寿[2026]年金保险013号'
+        self.product_cursor.execute('UPDATE product SET name=%s,normalized_name=%s WHERE id=%s',
+                                    (self.marker, self.marker, self.stopped_id))
+        self.product_cursor.executemany(
+            'INSERT INTO product_index_record (company_id,product_id,source_key,name,normalized_name,'
+            'sales_status,status_fetched_at,source_url,category_code,category_name,detail_evidence) '
+            'SELECT company_id,id,id,name,normalized_name,sales_status,status_fetched_at,source_url,'
+            'category_code,category_name,%s FROM product WHERE id=%s',
+            [(json.dumps({
+                'filing': {'status': 'structured_only', 'normalized': code},
+                'disclosures': {'rate_table': {'status': 'not_disclosed'}},
+            }, ensure_ascii=False), product_id) for product_id, code in (
+                (self.on_sale_id, '友邦人寿[2026]年金保险011号'), (self.stopped_id, confirmed_code),
+            )],
+        )
+
+        async def fetch(url, request):
+            on_sale = json.loads(request['body'])['status'] == '在售'
+            path = self.marker if on_sale else self.stopped_name
+            return {'url': url, 'html': json.dumps({'success': True, 'product_publish': {
+                'totalPage': 1, 'records': [
+                    {'productName': self.marker, 'productItem': f'/{path}.pdf', 'ratesTable': ''},
+                ],
+            }})}
+
+        async def read_filing(url):
+            return {'status': 'homepage_only',
+                    'normalized': confirmed_code if self.stopped_name in url else '友邦人寿[2026]年金保险012号',
+                    'homepage': {'sha256': hashlib.sha256(b'%PDF-example').hexdigest()}}
+
+        adapter = AiaAdapter(Mock(fetch_page=AsyncMock(side_effect=fetch)))
+        adapter._read_filing = AsyncMock(side_effect=read_filing)
+        return adapter
+
+    def _assert_empty_rates(self, products):
+        rows = {product['id']: product for product in products}
+        conflicted, confirmed = (
+            next(material['officialResult'] for material in rows[product_id]['materials']
+                 if material['type'] == 'rate_table')
+            for product_id in (self.on_sale_id, self.stopped_id)
+        )
+        self.assertEqual(conflicted, {
+            'status': 'attribution_pending', 'reason': '协会与官网备案号不一致', 'taskId': self.task_id,
+        })
+        self.assertEqual((confirmed['status'], confirmed['taskId']), ('not_provided', self.task_id))
+
+    async def test_empty_rates_require_confirmed_official_identity_in_worker(self):
+        adapter = self._catalog_with_empty_rates()
+        await CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review).process(self.task_id)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        self._assert_empty_rates([self._read_detail(), products.get(self.stopped_id)])
+        self.assertEqual(self._read_detail()['sources'], [])
+        self.assertEqual(self._read_detail()['integrationStatus'], 'partial_failed')
+        self.assertEqual(len(products.get(self.stopped_id)['sources']), 1)
+        evidence, = self.tasks.get(self.task_id)['scope']['unconfirmedOfficialIdentities']
+        self.assertEqual(evidence['productId'], self.on_sale_id)
+        self.assertEqual(evidence['matchEvidence']['reason'], 'filing_conflict')
+
+    async def test_empty_rates_require_confirmed_official_identity_in_hermes(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
+
+        adapter = self._catalog_with_empty_rates()
+        processor = CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        company = {**self.scope['company'], 'name': '友邦人寿保险有限公司'}
+
+        def model(goal, system, config, task_id, tools):
+            handlers = {tool['schema']['name']: tool['handler'] for tool in tools}
+            first = handlers['query_product_catalog']({'sales_status': '在售'})
+            second = handlers['query_product_catalog']({'sales_status': '停售'})
+            self.assertEqual((first['status'], second['status']), ('complete', 'complete'), (first, second))
+            self._assert_empty_rates(handlers['lookup_product_index']({})['products'])
+            self.assertEqual([item['productId'] for item in second.get('unconfirmedOfficialIdentities', [])],
+                             [self.on_sale_id], second)
+            for receipt, expected in ((first, 'pending'), (second, 'linked')):
+                candidate, = receipt['candidates']
+                result = handlers['acquire_product_document']({'candidate_id': candidate['candidateId']})
+                self.assertEqual(result['attributionStatus'], expected)
+            self._assert_empty_rates(handlers['lookup_product_index']({})['products'])
+            return {'status': 'completed'}
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+        ):
+            await run_upstream(
+                '获取友邦产品资料', scope=ProductScope(company, (self.on_sale_id, self.stopped_id),
+                                                  crawl_task_id=self.task_id),
+                task_id='empty-rates', provider_config={}, output_dir=Path(directory) / 'task',
+                company_service=Mock(list=Mock(return_value=[company])),
+                product_services=ProductServices(products, Mock(), adapter, processor, Mock()),
+            )
+
+    def _move_product(self):
+        self.product_cursor.execute('INSERT INTO company (name) VALUES (%s)', (self.marker + '-new',))
+        new_owner = self.product_cursor.lastrowid
+        self.product_cursor.execute('UPDATE product SET company_id=%s WHERE id=%s', (new_owner, self.on_sale_id))
+        return new_owner
+
+    def _restore_owner(self, new_owner):
+        self.product_cursor.execute('UPDATE product SET company_id=%s WHERE id=%s', (self.company_id, self.on_sale_id))
+        self.product_cursor.execute('DELETE FROM company WHERE id=%s', (new_owner,))
+
+    async def test_directory_exception_preserves_transferred_product_and_fails_owned_product(self):
+        sources = await self._store_previous_clause()
+        previous = self._read_detail()
+        reason = '目录抛错后产品已转出'
+        new_owner = None
+
+        async def discover(*args):
+            nonlocal new_owner
+            new_owner = self._move_product()
+            raise RuntimeError(reason)
+
+        processor = CompanyDocumentProcessor(test_crawl_url(), Mock(discover_documents=discover),
+                                             self.ingestion, self.review)
+        try:
+            with self.assertRaisesRegex(RuntimeError, reason):
+                await processor.process(self.task_id)
+            detail = self._read_detail()
+            self.assertEqual(detail['companyId'], new_owner)
+            for field in ('materials', 'sources', 'integrationStatus', 'integrationLastTaskId'):
+                self.assertEqual(detail[field], previous[field], field)
+            self.assertEqual(detail['sources'], sources)
+            owned = MySQLProductService(test_database_url(), test_crawl_url()).get(self.stopped_id)
+            self.assertEqual(owned['integrationStatus'], 'failed')
+            for material in owned['materials']:
+                self.assertEqual(material['officialResult'], {
+                    'status': 'search_failed', 'reason': reason, 'taskId': self.task_id,
+                })
+            task = self.tasks.get(self.task_id)
+            self.assertEqual(task['status'], 'failed')
+            self.assertTrue(all(unit['lastError'] == reason for unit in task['units']))
+        finally:
+            if new_owner is not None:
+                self._restore_owner(new_owner)
+
+    async def test_outer_exception_and_cancellation_cannot_overwrite_newer_product_state(self):
+        for cancelled in (False, True):
+            with self.subTest(cancelled=cancelled):
+                self.crawl_cursor.execute("UPDATE crawl_task SET status='queued' WHERE id=%s", (self.task_id,))
+                self.crawl_cursor.execute('UPDATE crawl_task_unit SET last_error=NULL WHERE task_id=%s',
+                                          (self.task_id,))
+                self.crawl_cursor.execute("INSERT INTO crawl_task (type,status,scope,config) "
+                                          "VALUES ('company_documents','running',%s,%s)",
+                                          (json.dumps(self.scope), '{}'))
+                newer_task_id = self.crawl_cursor.lastrowid
+                new_owner = None
+                adapter = Mock(discover_documents=AsyncMock(return_value={
+                    'candidates': [self._clause()], 'searchedPages': [],
+                }))
+                processor = CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review)
+                reason = '归属处理异常'
+
+                async def acquire(*args, **kwargs):
+                    nonlocal new_owner
+                    new_owner = self._move_product()
+                    await self.ingestion.begin_product_integration(self.on_sale_id, newer_task_id)
+                    await self.ingestion.mark_search_failed(self.on_sale_id, 'rate_table', newer_task_id, '新任务结果')
+                    if cancelled:
+                        self.tasks.cancel(self.task_id)
+                    raise RuntimeError(reason)
+
+                try:
+                    with patch.object(processor, 'acquire_candidate', side_effect=acquire):
+                        if cancelled:
+                            await processor.process(self.task_id)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, reason):
+                                await processor.process(self.task_id)
+                    detail = self._read_detail()
+                    self.assertEqual((detail['integrationStatus'], detail['integrationLastTaskId']),
+                                     ('running', newer_task_id))
+                    rates = next(item['officialResult'] for item in detail['materials'] if item['type'] == 'rate_table')
+                    self.assertEqual(rates, {'status': 'search_failed', 'reason': '新任务结果', 'taskId': newer_task_id})
+                    task = self.tasks.get(self.task_id)
+                    self.assertEqual(task['status'], 'cancelled' if cancelled else 'failed')
+                    self.assertTrue(all(unit['lastError'] == reason for unit in task['units']))
+                finally:
+                    if new_owner is not None:
+                        self._restore_owner(new_owner)
+                    self.crawl_cursor.execute('DELETE FROM crawl_task WHERE id=%s', (newer_task_id,))
 
     def _clause(self):
         return {

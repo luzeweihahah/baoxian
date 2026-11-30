@@ -8,7 +8,9 @@ from .aia_adapter import AiaAdapter
 from .aia_identity import expand_catalog_products, project_catalog_candidate
 from .company_registry import CompanyRegistry, domain_matches
 from .companies import MySQLCompanyService
+from .database_helpers import qualified_database
 from .document_ingestion import ProductCompanyChangedError
+from .document_status import write_official_result
 from .products import MATERIAL_LABELS, company_owned_product_ids, list_company_catalog_products
 from .tasks import MySQLTaskService, TaskNotFoundError
 
@@ -25,6 +27,14 @@ ATTRIBUTION_REASONS = {
     'filing_conflict': '协会与官网备案号不一致',
     'multiple_filing_matches': '有多个候选匹配同一备案号',
 }
+
+
+def unconfirmed_identity_reasons(identities):
+    reasons = {}
+    for item in identities:
+        reason = item['matchEvidence']['reason']
+        reasons.setdefault(item['productId'], ATTRIBUTION_REASONS.get(reason, '官网候选资料归属待确认'))
+    return reasons
 
 
 @dataclass
@@ -80,6 +90,9 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         try:
             while not running.done():
                 await asyncio.wait({running}, timeout=.5)
+                if running.done() and not running.cancelled() and running.exception() is not None:
+                    # Keep the source error even if the task was cancelled while the request was in flight.
+                    return await running
                 await self._check_cancelled(task_id)
             return await running
         finally:
@@ -96,12 +109,14 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         product_ids = {product_id for product_id, _ in outcomes}
         await self.validate_acquisition_scope(company_id, product_ids, task_id=task_id)
         owned = await self._owned_product_ids(company_id, product_ids)
-        for (product_id, kind), failure in outcomes.items():
+        for (product_id, kind), (status, reason) in outcomes.items():
             if product_id in owned:
-                if failure is None:
+                if status == 'not_found':
                     await self.ingestion.mark_not_found(product_id, kind, task_id)
+                elif status == 'attribution_pending':
+                    await self.ingestion.mark_attribution_pending(product_id, kind, task_id, reason)
                 else:
-                    await self.ingestion.mark_search_failed(product_id, kind, task_id, failure)
+                    await self.ingestion.mark_search_failed(product_id, kind, task_id, reason)
 
     async def _wait_for_download(self, url, task_id, interval_ms):
         if self.rate_limiter is not None:
@@ -260,9 +275,64 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             projected for failure in result.get('attachmentFailures', [])
             if (projected := project_catalog_candidate(failure, writable_ids))['productIds']
         ]
+        result['unconfirmedOfficialIdentities'] = [
+            item for item in result['unconfirmedOfficialIdentities'] if item['productId'] in writable_ids
+        ]
         projected = [project_catalog_candidate(candidate, writable_ids) for candidate in result['candidates']]
         result['candidates'] = [candidate for candidate in projected if candidate['productIds']]
         return result
+
+    def _finish_aborted(self, task_id, company_id, previous_statuses, reason, *, directory_failed):
+        # Hold ownership and the integration claim while writing the result across both databases.
+        product_database = qualified_database(self, self.ingestion.product)
+        with self._connect() as connection, connection.cursor() as cursor:
+            connection.begin()
+            try:
+                cursor.execute('SELECT status FROM crawl_task WHERE id=%s FOR UPDATE', (task_id,))
+                task = cursor.fetchone()
+                cancelled = task is None or task['status'] == 'cancelled'
+                for product_id, previous in sorted(previous_statuses.items()):
+                    if previous is None:
+                        continue
+                    cursor.execute(
+                        f"SELECT company_id FROM {product_database}.product WHERE id=%s "
+                        "AND integration_status='running' AND integration_last_task_id=%s FOR UPDATE",
+                        (product_id, task_id),
+                    )
+                    current = cursor.fetchone()
+                    if current is None:
+                        continue
+                    if cancelled or current['company_id'] != company_id:
+                        state = (previous['integration_status'], previous['integration_status_reason'],
+                                 previous['integration_last_task_id'], previous['integration_status_updated_at'])
+                        timestamp = '%s'
+                    else:
+                        state = ('failed', reason, task_id)
+                        timestamp = 'UTC_TIMESTAMP()'
+                        if directory_failed:
+                            for kind in MATERIAL_LABELS:
+                                write_official_result(cursor, product_id, kind, 'search_failed', task_id, reason)
+                    cursor.execute(
+                        f'UPDATE {product_database}.product SET integration_status=%s,integration_status_reason=%s,'
+                        f'integration_last_task_id=%s,integration_status_updated_at={timestamp},'
+                        'updated_at=UTC_TIMESTAMP() WHERE id=%s',
+                        (*state, product_id),
+                    )
+                if task is not None:
+                    cursor.execute(
+                        "UPDATE crawl_task_unit SET state=IF(%s,state,'failed'),last_error=%s,"
+                        'updated_at=UTC_TIMESTAMP() WHERE task_id=%s', (cancelled, reason, task_id),
+                    )
+                    if not cancelled:
+                        cursor.execute(
+                            "UPDATE crawl_task SET status='failed',finished_at=UTC_TIMESTAMP(),"
+                            'updated_at=UTC_TIMESTAMP() WHERE id=%s', (task_id,),
+                        )
+                connection.commit()
+                return cancelled
+            except BaseException:
+                connection.rollback()
+                raise
 
     async def process(self, task_id):
         task = await asyncio.to_thread(self.tasks.get, task_id)
@@ -275,6 +345,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         task_product_ids = {product['id'] for product in task_products}
         products = []
         previous_statuses = {}
+        directory_failed = False
+
         async def restore_previous():
             for product_id, previous in previous_statuses.items():
                 if previous is not None:
@@ -297,11 +369,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                     result = await self._await_with_cancellation(task_id, self._discover_documents(company, products))
             except CompanyTaskCancelled:
                 raise
-            except Exception as error:
-                await self._check_cancelled(task_id)
-                for product in products:
-                    for kind in MATERIAL_LABELS:
-                        await self.ingestion.mark_search_failed(product['id'], kind, task_id, str(error))
+            except Exception:
+                directory_failed = True
                 raise
             owned_ids = await self._owned_product_ids(company['id'], owned_ids)
             stale_ids.update(task_product_ids - owned_ids)
@@ -325,6 +394,10 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             ]
             attachment_errors = {(product_id, failure['type']): f"{failure['url']}: {failure['message']}"
                                  for failure in attachment_failures for product_id in failure['productIds']}
+            unconfirmed = [item for item in result.get('unconfirmedOfficialIdentities', [])
+                           if item['productId'] in owned_ids]
+            pending_reasons = unconfirmed_identity_reasons(unconfirmed)
+            pending_ids.update(pending_reasons)
             row_checks = {}
             active_row = None
             for candidate in result['candidates']:
@@ -354,7 +427,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                     # A successful download still counts for this task if a newer version is already current.
                     downloaded_ids.update(ingested['linkedProductIds'])
             stale_ids.update(task_product_ids - await self._owned_product_ids(company['id'], owned_ids))
-            await asyncio.to_thread(self._execute, "UPDATE crawl_task SET scope=JSON_SET(scope, '$.searchedPages', CAST(%s AS JSON), '$.searchedSalesStatuses', CAST(%s AS JSON), '$.searchedProductIds', CAST(%s AS JSON), '$.notFoundProductIds', CAST(%s AS JSON), '$.unsearchedProducts', CAST(%s AS JSON), '$.outOfScopeProductIds', CAST(%s AS JSON), '$.attachmentFailures', CAST(%s AS JSON)),updated_at=UTC_TIMESTAMP() WHERE id=%s", (
+            await asyncio.to_thread(self._execute, "UPDATE crawl_task SET scope=JSON_SET(scope, '$.searchedPages', CAST(%s AS JSON), '$.searchedSalesStatuses', CAST(%s AS JSON), '$.searchedProductIds', CAST(%s AS JSON), '$.notFoundProductIds', CAST(%s AS JSON), '$.unsearchedProducts', CAST(%s AS JSON), '$.outOfScopeProductIds', CAST(%s AS JSON), '$.attachmentFailures', CAST(%s AS JSON), '$.unconfirmedOfficialIdentities', CAST(%s AS JSON)),updated_at=UTC_TIMESTAMP() WHERE id=%s", (
                 json.dumps(result['searchedPages'], ensure_ascii=False),
                 json.dumps(result.get('searchedSalesStatuses') or [], ensure_ascii=False),
                 json.dumps([pid for pid in result.get('searchedProductIds', []) if pid not in stale_ids]),
@@ -362,6 +435,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                 json.dumps([product for product in unsearched_products if product['id'] not in stale_ids], ensure_ascii=False),
                 json.dumps(sorted(stale_ids)),
                 json.dumps(attachment_failures, ensure_ascii=False),
+                json.dumps([item for item in unconfirmed if item['productId'] not in stale_ids], ensure_ascii=False),
                 task_id,
             ))
             for product in products:
@@ -380,6 +454,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                         continue
                     if product_id in search_errors:
                         await self.ingestion.mark_search_failed(product_id, kind, task_id, search_errors[product_id])
+                    elif product_id in pending_reasons:
+                        await self.ingestion.mark_attribution_pending(product_id, kind, task_id, pending_reasons[product_id])
                     elif product_id in searched_ids and product_id not in unsearched_ids:
                         await self.ingestion.mark_not_found(product_id, kind, task_id)
             await self._check_cancelled(task_id)
@@ -398,6 +474,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             await asyncio.to_thread(self._execute, "UPDATE crawl_task SET status=%s,read_count=%s,unique_count=%s,finished_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s AND status<>'cancelled'", (final_status, len(result['candidates']), len(result['candidates']), task_id))
             final_task = await asyncio.to_thread(self.tasks.get, task_id)
             if final_task['status'] != final_status:
+                await restore_previous()
                 return
             for product in products:
                 product_id = product['id']
@@ -415,17 +492,14 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                           '存在归属待确认资料' if status == 'partial_failed' else
                           '本轮已搜索范围未找到资料' if status == 'not_found' else None)
                 await self.ingestion.set_product_integration_status(product_id, status, task_id, reason)
-        except CompanyTaskCancelled:
+        except (CompanyTaskCancelled, asyncio.CancelledError) as error:
             await restore_previous()
-            return
+            if isinstance(error, asyncio.CancelledError):
+                raise
         except Exception as error:
-            try:
-                await self._check_cancelled(task_id)
-            except CompanyTaskCancelled:
-                await restore_previous()
-                return
-            for product in products:
-                await self.ingestion.set_product_integration_status(product['id'], 'failed', task_id, str(error))
-            await asyncio.to_thread(self._execute, "UPDATE crawl_task_unit SET state='failed',last_error=%s,updated_at=UTC_TIMESTAMP() WHERE task_id=%s", (str(error), task_id))
-            await asyncio.to_thread(self._execute, "UPDATE crawl_task SET status='failed',finished_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s AND status<>'cancelled'", (task_id,))
-            raise
+            cancelled = await asyncio.to_thread(
+                self._finish_aborted, task_id, company['id'], previous_statuses, str(error) or type(error).__name__,
+                directory_failed=directory_failed,
+            )
+            if not cancelled:
+                raise
