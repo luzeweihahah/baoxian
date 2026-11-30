@@ -3,6 +3,15 @@ def has_newer_task(current_task_id, task_id):
     return current_task_id is not None and task_id is not None and current_task_id > task_id
 
 
+def lock_task_and_check_cancelled(cursor, task_id, *, task_table='crawl_task'):
+    if task_id is None:
+        return False
+    # Keep the task lock through publication, before acquiring product and material locks.
+    cursor.execute(f'SELECT status FROM {task_table} WHERE id=%s FOR UPDATE', (task_id,))
+    task = cursor.fetchone()
+    return task is not None and task['status'] == 'cancelled'
+
+
 def write_official_result(cursor, product_id, kind, status, task_id, reason=None, *,
                           integration_task_id, insert_only=False):
     # Task-bound callers hold the product lock until commit.

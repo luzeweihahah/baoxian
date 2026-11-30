@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
-from .document_status import has_newer_task, write_official_result
+from .document_status import has_newer_task, lock_task_and_check_cancelled, write_official_result
 from .document_versions import ProductDocumentVersions
 from .products import company_owned_product_ids
 
@@ -65,6 +65,7 @@ class DocumentIngestionService:
             try:
                 connection.begin()
                 with connection.cursor() as cursor:
+                    cancelled = lock_task_and_check_cancelled(cursor, task_id)
                     versions = ProductDocumentVersions(cursor, product_database)
                     product = versions.lock_product(product_id)
                     if 'verifiedCompanyId' in candidate and (
@@ -80,8 +81,10 @@ class DocumentIngestionService:
                     original = versions.lock_document(document_id)
                     if original is None:
                         raise ValueError('文件不存在')
+                    # Original and source retention can finish after cancellation.
                     status = versions.assign(
                         product, original, snapshot, candidate, task_id, automatic=True,
+                        publish_result=not cancelled,
                     )
                 connection.commit()
                 return status
@@ -189,6 +192,8 @@ class DocumentIngestionService:
         )
 
     def _write_product_result(self, cursor, product_id, kind, status, task_id, reason, company_id):
+        if lock_task_and_check_cancelled(cursor, task_id):
+            return
         integration_task_id = None
         if task_id is not None or company_id is not None:
             database = qualified_database(self.crawl, self.product)
@@ -221,6 +226,10 @@ class DocumentIngestionService:
         def update():
             with self.product._connect() as connection, connection.cursor() as cursor:
                 connection.begin()
+                if task_id is not None:
+                    crawl_database = qualified_database(self.product, self.crawl)
+                    if lock_task_and_check_cancelled(cursor, task_id, task_table=f'{crawl_database}.crawl_task'):
+                        return
                 cursor.execute('SELECT company_id,integration_status,integration_last_task_id FROM product WHERE id=%s FOR UPDATE',
                                (product_id,))
                 product = cursor.fetchone()

@@ -58,7 +58,7 @@ class ProductDocumentVersions:
             obsolete.append(peer['id'])
         return False, obsolete
 
-    def assign(self, product, original, snapshot, candidate, task_id, *, automatic=False):
+    def assign(self, product, original, snapshot, candidate, task_id, *, automatic=False, publish_result=True):
         # Callers hold the product row lock before reading versions or copying evidence.
         cursor = self.cursor
         product_id = product['id']
@@ -109,7 +109,7 @@ class ProductDocumentVersions:
             if parsed.scheme and parsed.netloc and (parsed.path not in ('', '/') or parsed.query):
                 cursor.execute(f'UPDATE {self.product} SET official_product_url=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s',
                                (official, product_id))
-        if automatic or not historical:
+        if publish_result and (automatic or not historical):
             # Review can assign an original without replacing an existing official result.
             write_official_result(cursor, product_id, kind, 'downloaded', task_id,
                                   '已获取历史版本' if historical else None,

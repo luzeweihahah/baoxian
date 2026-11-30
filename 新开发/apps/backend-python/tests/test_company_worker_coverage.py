@@ -556,6 +556,125 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.stopped_id)
         self.assertEqual((detail['integrationStatus'], detail['integrationLastTaskId']), ('failed', newer))
 
+    async def test_worker_cancellation_keeps_completed_lookup_and_skips_later_types(self):
+        adapter = Mock(discover_documents=AsyncMock(return_value={
+            'candidates': [], 'searchedPages': ['https://example.test/list'], 'pageFailures': [],
+        }))
+        processor = CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review)
+        tasks = MySQLTaskService(test_crawl_url(), product_database_url=test_database_url())
+        mark_not_found = self.ingestion.mark_not_found
+
+        async def cancel_after_first_result(product_id, kind, task_id, **kwargs):
+            await mark_not_found(product_id, kind, task_id, **kwargs)
+            if kind == 'clause':
+                cancelled = await asyncio.to_thread(tasks.cancel, task_id)
+                self.assertEqual(cancelled['status'], 'cancelled')
+
+        with patch.object(self.ingestion, 'mark_not_found', side_effect=cancel_after_first_result):
+            await processor.process(self.task_id)
+
+        detail = self._read_detail()
+        states = self._official_states(detail)
+        self.assertEqual(detail['integrationStatus'], 'not_started')
+        self.assertEqual(states['clause']['taskId'], self.task_id)
+        self.assertTrue(all(result['taskId'] is None for kind, result in states.items() if kind != 'clause'))
+
+    async def test_bound_hermes_cancellation_after_catalog_validation_skips_attachment_result(self):
+        adapter, processor = self._changed_catalog(malformed=True)
+        tasks = MySQLTaskService(test_crawl_url(), product_database_url=test_database_url())
+        mark_search_failed = self.ingestion.mark_search_failed
+
+        async def cancel_before_attachment_result(product_id, kind, task_id, reason, **kwargs):
+            if (product_id, kind) == (self.stopped_id, 'cash_value_table'):
+                cancelled = await asyncio.to_thread(tasks.cancel, task_id)
+                self.assertEqual(cancelled['status'], 'cancelled')
+            await mark_search_failed(product_id, kind, task_id, reason, **kwargs)
+
+        def model(goal, system, config, task_id, tools):
+            handlers = {tool['schema']['name']: tool['handler'] for tool in tools}
+            handlers['query_product_catalog']({'sales_status': '在售'})
+            catalog = handlers['query_product_catalog']({'sales_status': '停售'})
+            self.assertTrue(any(item['type'] == 'cash_value_table' for item in catalog.get('attachmentFailures', [])),
+                            catalog)
+            return {'status': 'completed'}
+
+        with patch.object(self.ingestion, 'mark_search_failed', side_effect=cancel_before_attachment_result):
+            await self._run_changed_hermes(adapter, processor, model)
+
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.stopped_id)
+        self.assertEqual(tasks.get(self.task_id)['status'], 'cancelled')
+        self.assertIsNone(self._official_states(detail)['cash_value_table']['taskId'])
+
+    async def test_bound_hermes_cancellation_before_hash_invalidation_keeps_published_gap(self):
+        adapter, processor = self._changed_catalog()
+        tasks = MySQLTaskService(test_crawl_url(), product_database_url=test_database_url())
+        record_changed_row = processor._record_changed_row
+
+        def cancel_before_invalidation(*args, **kwargs):
+            self.assertEqual(tasks.cancel(self.task_id)['status'], 'cancelled')
+            return record_changed_row(*args, **kwargs)
+
+        def model(goal, system, config, task_id, tools):
+            handlers = {tool['schema']['name']: tool['handler'] for tool in tools}
+            handlers['query_product_catalog']({'sales_status': '在售'})
+            catalog = handlers['query_product_catalog']({'sales_status': '停售'})
+            candidate, = catalog['candidates']
+            self.assertEqual(handlers['acquire_product_document']({'candidate_id': candidate['candidateId']}),
+                             {'status': 'cancelled', 'reason': 'crawl_task_cancelled'})
+            return {'status': 'completed'}
+
+        with patch.object(processor, '_record_changed_row', side_effect=cancel_before_invalidation):
+            await self._run_changed_hermes(adapter, processor, model)
+
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.stopped_id)
+        states = self._official_states(detail)
+        self.assertEqual((states['rate_table']['status'], states['rate_table']['taskId']),
+                         ('not_provided', self.task_id))
+        self.assertIsNone(states['clause']['taskId'])
+
+    async def test_acquisition_cancelled_after_retention_preserves_receipts_without_publishing(self):
+        tasks = MySQLTaskService(test_crawl_url(), product_database_url=test_database_url())
+        clause = self._clause()
+        await self.ingestion.mark_search_failed(self.on_sale_id, 'clause', self.task_id, '先前目录结果')
+        previous = self._official_states(self._read_detail())['clause']
+        link = self.ingestion._link_existing
+
+        def cancel_after_retention(*args, **kwargs):
+            self.assertEqual(tasks.cancel(self.task_id)['status'], 'cancelled')
+            return link(*args, **kwargs)
+
+        with patch.object(self.ingestion, '_link_existing', side_effect=cancel_after_retention):
+            success = await self.ingestion.ingest_candidate(
+                self.company_id, clause, product_id=self.on_sale_id, task_id=self.task_id,
+            )
+        failure = await self.ingestion.ingest_candidate(
+            self.company_id, {**clause, 'type': 'rate_table'}, product_id=self.on_sale_id, task_id=self.task_id,
+            downloaded={'ok': False, 'reason': 'network', 'message': '已结束的下载失败'},
+        )
+        await self.ingestion.set_product_integration_status(self.on_sale_id, 'failed', self.task_id, '迟到的收尾')
+        detail = self._read_detail()
+        self.crawl_cursor.execute('SELECT task_id FROM document_failure WHERE id=%s', (failure['failureId'],))
+        self.assertEqual(self.crawl_cursor.fetchone()['task_id'], self.task_id)
+        self.assertEqual(detail['sources'][0]['id'], success['sourceId'])
+        self.assertEqual(detail['integrationStatus'], 'not_started')
+        states = self._official_states(detail)
+        self.assertEqual(states['clause'], previous)
+        self.assertIsNone(states['rate_table']['taskId'])
+
+    async def test_operator_can_assign_retained_source_after_task_cancellation(self):
+        tasks = MySQLTaskService(test_crawl_url(), product_database_url=test_database_url())
+        review = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        candidate = {**self._clause(), 'productIds': []}
+        receipt = await self.ingestion.ingest_candidate(self.company_id, candidate, task_id=self.task_id)
+        item = review.record_document_attribution(self.task_id, candidate, receipt['documentId'], receipt['sourceId'])
+        self.assertEqual(tasks.cancel(self.task_id)['status'], 'cancelled')
+
+        review.resolve(item['id'], {'action': 'assign', 'productId': self.on_sale_id})
+
+        detail = self._read_detail()
+        self.assertEqual(detail['sources'][0]['id'], receipt['sourceId'])
+        self.assertEqual(self._official_states(detail)['clause']['status'], 'downloaded')
+
     async def test_directory_exception_preserves_newer_result_without_newer_claim(self):
         newer = self._newer_task()
         await self.ingestion.mark_search_failed(self.on_sale_id, 'clause', newer, '新任务查证')
