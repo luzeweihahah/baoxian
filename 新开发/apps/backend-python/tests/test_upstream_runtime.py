@@ -760,7 +760,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 }})
             self.assertTrue(str(request.url).startswith(origin), str(request.url))
             if request.url.path.endswith('too-big.pdf'):
-                return httpx.Response(200, headers={'content-length': '80428913', 'content-type': 'application/pdf'})
+                return httpx.Response(200, headers={'content-length': '104857601', 'content-type': 'application/pdf'})
             return httpx.Response(200, content=pdf, headers={'content-type': 'application/pdf'})
 
         def step(index, receipts):
@@ -836,7 +836,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({item['status'] for item in services.products.get(ids[2])['materials']}, {'not_run'})
         failure, = delivery['downloadFailures']
         self.assertEqual(failure['reason'], 'too_large')
-        self.assertIn('80428913', failure['message'])
+        self.assertIn('104857601', failure['message'])
         self.assertEqual(MySQLTaskService(crawl_url).get(crawl_task_id)['status'], 'queued')
         self.assertEqual({a['candidate']['type'] for a in delivery['acquisitions']
                           if a.get('linkedProductIds')}, {'cash_value_table'})

@@ -396,8 +396,8 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         digest = hashlib.sha256(body).hexdigest()
         requests, waits = [], []
 
-        async def download(url, *, timeout_ms):
-            requests.append((url, timeout_ms))
+        async def download(url, *, timeout_ms, max_bytes):
+            requests.append((url, timeout_ms, max_bytes))
             return {'ok': True, 'body': body, 'contentType': 'application/pdf'}
 
         class Limiter:
@@ -416,7 +416,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['versionStatus'], 'current')
         self.assertEqual(saved['linkedProductIds'], [self.product_id])
         self.assertEqual(replay['documentId'], saved['documentId'])
-        self.assertEqual(requests, [(candidate['downloadUrl'], 3000)] * 2)
+        self.assertEqual(requests, [(candidate['downloadUrl'], 3000, 104857600)] * 2)
         self.assertEqual(waits, [('example.test', 100)] * 2)
         self.assertEqual(len(self.ingestion.storage.objects), 2)
         self.pc.execute("SELECT COUNT(*) AS n FROM document WHERE product_id=%s AND type='cash_value_table'", (self.product_id,))
@@ -537,7 +537,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         def respond(request):
             requests.append(str(request.url))
-            return httpx.Response(200, headers={'content-length': '25000000'})
+            return httpx.Response(200, headers={'content-length': '104857601'})
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             async def download(url, **kwargs):
@@ -550,10 +550,10 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(requests, [large_url])
         self.assertEqual((failed['status'], failed['reason'], failed['maxBytes'], failed['declaredBytes']),
-                         ('failed', 'too_large', 20971520, 25000000))
+                         ('failed', 'too_large', 104857600, 104857601))
         self.assertEqual(set(self.ingestion.storage.objects), stored_keys)
         self.cc.execute('SELECT reason,message,download_url,source_page_url FROM document_failure WHERE id=%s', (failed['failureId'],))
-        self.assertIn('25000000', failed['message'])
+        self.assertIn('104857601', failed['message'])
         self.assertEqual(self.cc.fetchone(), {'reason': 'too_large', 'message': failed['message'],
                                              'download_url': large_url, 'source_page_url': candidate['sourcePageUrl']})
         self.cc.execute("SELECT status,reason FROM product_document_status WHERE product_id=%s AND type='cash_value_table'", (self.product_id,))
