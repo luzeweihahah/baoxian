@@ -1,7 +1,9 @@
 import json
 from datetime import datetime, timezone
 
+from .association_detail import normalize_filing_number
 from .companies import MySQLCompanyService
+from .company_adapter import normalize_text
 
 
 FIELDS = {
@@ -30,18 +32,51 @@ def list_company_catalog_products(database, company_id):
     with database._connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                'SELECT id, COALESCE(confirmed_name, name) AS name, '
-                'COALESCE(confirmed_sales_status, sales_status) AS salesStatus '
-                'FROM product WHERE company_id = %s ORDER BY id DESC',
+                'SELECT p.id, COALESCE(p.confirmed_name, p.name) AS name, '
+                'COALESCE(p.confirmed_sales_status, p.sales_status) AS salesStatus, c.name AS company_name, '
+                'r.id AS index_record_id, r.association_record_id, r.source_url, r.filing_number, r.detail_evidence '
+                'FROM product p JOIN company c ON c.id = p.company_id '
+                'LEFT JOIN product_index_record r ON r.product_id = p.id AND r.company_id = p.company_id '
+                'WHERE p.company_id = %s ORDER BY p.id, r.id',
                 (company_id,),
             )
-            return cursor.fetchall()
+            rows = cursor.fetchall()
+    products = {}
+    for row in rows:
+        product = products.setdefault(row['id'], {key: row[key] for key in ('id', 'name', 'salesStatus')})
+        if row['index_record_id'] is None:
+            continue
+        detail = json.loads(row['detail_evidence']) if row['detail_evidence'] else {}
+        filing = detail.get('filing') or {'status': 'missing'}
+        raw = row['filing_number']
+        index_code = normalize_filing_number(raw)
+        if index_code and filing['status'] == 'missing':
+            filing = {'status': 'structured_only', 'raw': raw, 'normalized': index_code,
+                      'source_url': row['source_url']}
+        elif index_code and filing.get('normalized') and index_code != filing['normalized']:
+            filing = {'status': 'conflict', 'detailFiling': filing, 'indexRaw': raw,
+                      'indexSourceUrl': row['source_url']}
+        company = detail.get('company') or {}
+        names = [entry['raw'] for entry in company.get('evidence', [])
+                 if isinstance(entry.get('raw'), str) and entry['raw'].strip()]
+        if company.get('raw'):
+            names.append(company['raw'])
+        if any(normalize_text(name) != normalize_text(row['company_name']) for name in names):
+            filing = {'status': 'company_conflict', 'detailFiling': filing}
+        product.setdefault('filingEvidence', []).append({
+            'termsno': row['association_record_id'], 'sourceUrl': row['source_url'],
+            'company': company, 'filing': filing,
+        })
+    return list(products.values())
 
 
 class MySQLProductService(MySQLCompanyService):
     def __init__(self, database_url, crawl_database_url):
         super().__init__(database_url)
         self._crawl = MySQLCompanyService(crawl_database_url)
+
+    def list_catalog_products(self, company_id):
+        return list_company_catalog_products(self, company_id)
 
     def count_by_category(self):
         with self._connect() as connection:

@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import html
 import json
@@ -5,8 +6,10 @@ import re
 import uuid
 from urllib.parse import urljoin, urlsplit
 
+from .association_detail import inspect_terms_pdf
 from .company_adapter import normalize_text
 from .company_gateway import CompanyHttpError
+from .official_identity import resolve_official_rows
 
 ENDPOINT = 'https://cws.aia.com.cn/mypage/productpublish/list'
 DISCLOSURE = 'https://www.aia.com.cn/zh-cn/gongkaixinxipilou/jibenxinxi/chanpinjibenxinxi/'
@@ -79,7 +82,8 @@ class AiaAdapter:
         self.gateway = gateway
         self.request_id_factory = request_id_factory or (lambda: str(uuid.uuid4()))
 
-    async def query_catalog(self, company, products, *, sales_status, page_index=0, page_size=100, keyword=''):
+    async def query_catalog(self, company, products, *, sales_status, page_index=0, page_size=100, keyword='',
+                            cross_directory=False):
         """Read one zero-based page. Reuse the same scope when following nextPageIndex.
 
         Aggregate coverage using queryScope.productIds, also echoed by any failure.
@@ -95,7 +99,8 @@ class AiaAdapter:
         if not isinstance(keyword, str):
             raise ValueError('友邦目录关键词须为字符串')
         request_status, entry_path, product_statuses, row_statuses = STATUS_QUERIES[sales_status]
-        status_products = [product for product in products if product.get('salesStatus') in product_statuses]
+        status_products = [product for product in products
+                           if cross_directory or product.get('salesStatus') in product_statuses]
         covered_ids = [product['id'] for product in status_products if keyword in product['name']]
         covered_id_set = set(covered_ids)
         entry_url = DISCLOSURE + entry_path
@@ -109,7 +114,7 @@ class AiaAdapter:
             'totalPages': None, 'nextPageIndex': None, 'rows': [], 'unmatchedRows': [], 'candidates': [],
             'matchedProductIds': [], 'notFoundProductIds': [],
             'unsearchedProductIds': [product['id'] for product in products if product['id'] not in covered_id_set],
-            'failure': None,
+            'failure': None, 'identityRows': [],
         }
         if not status_products:
             return receipt
@@ -166,14 +171,21 @@ class AiaAdapter:
                 continue
             row_status = row.get('productStatus')
             in_status = not row_status or row_status in row_statuses
-            matches = products_by_name.get(name_key, []) if in_status else []
+            matches = products_by_name.get(name_key, []) if in_status or cross_directory else []
             if not matches:
                 receipt['unmatchedRows'].append(row)
             matched_ids.update(matches)
-            receipt['candidates'].extend(_attachments(
-                row, matches, {**reference, 'rowIndex': row_index}, sales_status,
-                receipt['sourcePageUrl'], snapshot, version_evidence if in_status else None,
-            ))
+            identity_fields = [name_key, *(row.get(field) for field, _ in DOCUMENTS)]
+            row_key = hashlib.sha256(json.dumps([sales_status, *identity_fields], ensure_ascii=False, sort_keys=True)
+                                     .encode('utf-8')).hexdigest()
+            source_ref = {**reference, 'rowIndex': row_index, 'rowKey': row_key}
+            attachments = list(_attachments(row, matches, source_ref, sales_status,
+                                            receipt['sourcePageUrl'], snapshot, version_evidence))
+            receipt['candidates'].extend(attachments)
+            if matches:
+                terms_url = next((item['downloadUrl'] for item in attachments if item['type'] == 'clause'), None)
+                receipt['identityRows'].append({'nameKey': name_key, 'rowKey': row_key, 'sourceRef': source_ref,
+                                                'termsUrl': terms_url, 'candidates': attachments})
 
         receipt['matchedProductIds'] = [product['id'] for product in status_products if product['id'] in matched_ids]
         receipt['unsearchedProductIds'] = [product_id for product_id in receipt['unsearchedProductIds']
@@ -187,14 +199,24 @@ class AiaAdapter:
             receipt['notFoundProductIds'] = [product_id for product_id in covered_ids if product_id not in matched_ids]
         return receipt
 
-    async def discover_documents(self, company, products):
-        candidates, searched_pages, searched_statuses, page_failures = [], [], [], []
-        searched_ids, completed_ids, found_ids = set(), set(), set()
+    async def _read_filing(self, url):
+        result = await self.gateway.fetch_pdf(url)
+        if not result['ok']:
+            return {'status': 'failed', 'homepage': {'source_url': url, 'page': 1,
+                                                     'reason': result['reason'], 'message': result['message']}}
+        return await asyncio.to_thread(inspect_terms_pdf, result['body'], result['finalUrl'])
+
+    async def discover_documents(self, company, products, *, read_filing=None, page_size=100, page_reader=None,
+                                 name_key=None):
+        read_page = page_reader or self.query_catalog
+        rows, searched_pages, searched_statuses, page_failures = [], [], [], []
+        searched_ids, found_ids = set(), set()
         for sales_status in STATUS_QUERIES:
             page_index = 0
             expected_total_pages = None
             while page_index is not None:
-                receipt = await self.query_catalog(company, products, sales_status=sales_status, page_index=page_index)
+                receipt = await read_page(company, products, sales_status=sales_status, page_index=page_index,
+                                          page_size=page_size, cross_directory=True)
                 if receipt['status'] == 'unsearched':
                     break
                 product_ids = receipt['queryScope']['productIds']
@@ -204,7 +226,7 @@ class AiaAdapter:
                     searched_ids.update(product_ids)
                     if sales_status not in searched_statuses:
                         searched_statuses.append(sales_status)
-                candidates.extend(candidate for candidate in receipt['candidates'] if candidate['productIds'])
+                rows.extend(receipt['identityRows'])
                 found_ids.update(receipt['matchedProductIds'])
                 if page_index == 0:
                     expected_total_pages = total_pages
@@ -218,20 +240,15 @@ class AiaAdapter:
                     page_failures.append(receipt['failure'])
                     break
                 page_index = receipt['nextPageIndex']
-                if page_index is None:
-                    completed_ids.update(product_ids)
-
-        accepted_statuses = set().union(*(query[2] for query in STATUS_QUERIES.values()))
-        searchable = [product for product in products if product.get('salesStatus') in accepted_statuses]
-        searchable_ids = {product['id'] for product in searchable}
-        failed_ids = {product_id for failure in page_failures for product_id in failure['productIds']}
-        missing_ids = completed_ids - found_ids - failed_ids
+        relevant_rows = [row for row in rows if name_key is None or row['nameKey'] == name_key]
+        candidates = await resolve_official_rows(products, relevant_rows, page_failures, read_filing or self._read_filing)
+        missing_ids = searched_ids - found_ids if not page_failures else set()
         return {
             'candidates': candidates,
             'searchedPages': searched_pages,
             'searchedSalesStatuses': searched_statuses,
-            'searchedProductIds': [product['id'] for product in searchable if product['id'] in searched_ids],
-            'notFoundProductIds': [product['id'] for product in searchable if product['id'] in missing_ids],
-            'unsearchedProductIds': [product['id'] for product in products if product['id'] not in searchable_ids],
+            'searchedProductIds': [product['id'] for product in products if product['id'] in searched_ids],
+            'notFoundProductIds': [product['id'] for product in products if product['id'] in missing_ids],
+            'unsearchedProductIds': [],
             'pageFailures': page_failures,
         }

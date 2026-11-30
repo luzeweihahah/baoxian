@@ -68,6 +68,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
 
     async def acquire_candidate(self, company_id, candidate, *, task_id, config=None):
         """Persist one discovered candidate and its evidence, leaving task aggregation to the caller."""
+        if candidate.get('matchStatus') == 'provisional':
+            raise ValueError('candidate_identity_has_not_been_resolved')
         ids = candidate['productIds']
         task = await self.validate_acquisition_scope(company_id, ids, task_id=task_id)
         if config is None and task is not None:
@@ -92,6 +94,17 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             ),
         )
         if result['status'] == 'failed':
+            if result['reason'] == 'identity_changed':
+                evidence = {**candidate['matchEvidence'], 'reason': 'identity_changed',
+                            'expectedSha256': candidate['expectedSha256'], 'actualSha256': result['actualSha256']}
+                candidate = {**candidate, 'matchStatus': 'ambiguous', 'matchEvidence': evidence}
+                for affected_id in ids:
+                    await self.ingestion.mark_attribution_pending(affected_id, candidate['type'], task_id)
+                item = await asyncio.to_thread(self.review.record_document_attribution, task_id, candidate)
+                return {**result, 'attributionStatus': 'pending', 'reviewItemId': item['id'], 'matchEvidence': evidence}
+            if ambiguous and candidate.get('matchEvidence') and result['reason'] != 'cancelled':
+                item = await asyncio.to_thread(self.review.record_document_attribution, task_id, candidate)
+                result = {**result, 'attributionStatus': 'pending', 'reviewItemId': item['id']}
             if product_id is None and result['reason'] != 'cancelled':
                 for affected_id in ids:
                     await self.ingestion.mark_download_failed(affected_id, candidate['type'], task_id, result['message'])
@@ -142,7 +155,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         for failure in result['pageFailures']:
             failure['productIds'] = writable(failure['productIds'])
             failure['queryScope']['productIds'] = failure['productIds']
-        result['candidates'] = [project_catalog_candidate(candidate, writable_ids) for candidate in result['candidates']]
+        projected = [project_catalog_candidate(candidate, writable_ids) for candidate in result['candidates']]
+        result['candidates'] = [candidate for candidate in projected if candidate['productIds']]
         return result
 
     async def process(self, task_id):
@@ -184,6 +198,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             for candidate in result['candidates']:
                 ingested = await self.acquire_candidate(company['id'], candidate, task_id=task_id, config=task.get('config'))
                 if ingested['status'] == 'failed':
+                    if ingested.get('attributionStatus') == 'pending':
+                        pending_ids.update(candidate['productIds'])
                     failed_count += 1
                     for failed_id in candidate['productIds']:
                         failed_ids.add(failed_id)
@@ -211,7 +227,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             if page_failures:
                 for failure in page_failures:
                     message = f"{failure['url']}: {failure['message']}"
-                    for failed_id in failure.get('productIds') or searched_ids:
+                    for failed_id in failure.get('productIds', searched_ids):
                         failed_ids.add(failed_id)
                         failed_errors[failed_id] = message
             for failed_id in failed_ids:

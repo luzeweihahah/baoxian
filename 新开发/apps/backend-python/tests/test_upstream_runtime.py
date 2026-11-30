@@ -29,6 +29,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         from baoxian_api.agent_runtime.upstream import ProductServices, run_upstream
         from baoxian_api.aia_adapter import AiaAdapter
 
+        products.list_catalog_products.side_effect = lambda company_id: products.list(company_id=company_id)
         with tempfile.TemporaryDirectory() as directory, patch(
             'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
         ):
@@ -68,9 +69,9 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             handlers = _tools(tools)
             result = handlers['query_product_catalog']({'sales_status': '在售'})
             candidate, outside = result['candidates']
-            self.assertEqual(candidate['matchStatus'], 'ambiguous')
+            self.assertEqual(candidate['matchStatus'], 'provisional')
             self.assertEqual(candidate['productIds'], [7])
-            self.assertEqual(candidate['identityCandidateProductIds'], [7, 8])
+            self.assertEqual(candidate['identityCandidateProductIds'], [7, 8, 9])
             self.assertEqual(outside['matchStatus'], 'unmatched')
             self.assertEqual(result['matchedProductIds'], [7])
             handlers['acquire_product_document']({'candidate_id': candidate['candidateId']})
@@ -81,9 +82,66 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         pending, = result['delivery']['pendingAttribution']
         self.assertEqual((pending['reviewItemId'], pending['reviewSourceId']), (71, 61))
         evidence = review.record_document_attribution.call_args.args[1]
-        self.assertEqual(evidence['identityCandidateProductIds'], [7, 8])
+        self.assertEqual(evidence['identityCandidateProductIds'], [7, 8, 9])
+        self.assertEqual(evidence['matchEvidence']['reason'], 'filing_evidence_incomplete')
         self.assertIsNone(ingestion.ingest_candidate.call_args.kwargs['product_id'])
         ingestion.mark_attribution_pending.assert_awaited_once_with(7, 'clause', 81)
+
+    async def test_worker_and_hermes_use_same_exact_filing_before_acquiring(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope
+        from baoxian_api.aia_adapter import AiaAdapter
+        from baoxian_api.company_worker import CompanyDocumentProcessor
+
+        company = _aia_company(42)
+        name = '同名备案产品'
+        codes = ('友邦人寿[2026]年金保险011号', '友邦人寿[2026]年金保险012号')
+        records = [{'id': product_id, 'name': name, 'salesStatus': status, 'filingEvidence': [
+            {'termsno': f'T{product_id}', 'filing': {'status': 'verified', 'normalized': code}},
+        ]} for product_id, status, code in zip((7, 8), ('on_sale', 'stopped'), codes)]
+        products = Mock(list=Mock(side_effect=lambda company_id, product_id=None: [
+            item for item in records if product_id in (None, item['id'])
+        ]))
+
+        async def fetch(url, request):
+            on_sale = json.loads(request['body'])['status'] == '在售'
+            suffix = 'on' if on_sale else 'off'
+            return _catalog_page([{'productName': name, 'productItem': f'/{suffix}.pdf',
+                                   'ratesTable': f'/rate-{suffix}.pdf'}])
+
+        async def terms(url):
+            return {'ok': True, 'body': url.encode(), 'finalUrl': url}
+
+        def first_page(_, url):
+            return {'status': 'homepage_only', 'normalized': codes[int(url.endswith('/on.pdf'))],
+                    'homepage': {'source_url': url, 'page': 1, 'sha256': hashlib.sha256(url.encode()).hexdigest()}}
+
+        gateway = Mock(fetch_page=AsyncMock(side_effect=fetch), fetch_pdf=AsyncMock(side_effect=terms))
+        ingestion = Mock(ingest_candidate=AsyncMock(return_value={'status': 'stored', 'documentId': 51, 'sourceId': 61}))
+        adapter = AiaAdapter(gateway)
+        processor = CompanyDocumentProcessor('mysql://localhost/test', adapter, ingestion, Mock())
+        captured = {}
+
+        def model(goal, system, config, task_id, tools):
+            handlers = _tools(tools)
+            for sale_status in ('在售', '停售'):
+                receipt = handlers['query_product_catalog']({'sales_status': sale_status})
+                candidate = next(item for item in receipt['candidates'] if item['type'] == 'rate_table')
+                captured[sale_status] = handlers['acquire_product_document']({'candidate_id': candidate['candidateId']})
+            return {'status': 'completed'}
+
+        with patch('baoxian_api.company_worker.list_company_catalog_products', return_value=records), patch(
+            'baoxian_api.aia_adapter.inspect_terms_pdf', side_effect=first_page,
+        ):
+            result = await processor._discover_documents(company, [records[0]])
+            await self._product_turn(ProductScope(company, (7,)), products, gateway, processor, model)
+
+        clause, rate = result['candidates']
+        self.assertEqual([clause['productIds'], rate['productIds']], [[7], [7]])
+        self.assertEqual(captured['在售']['status'], 'out_of_scope')
+        self.assertEqual(captured['停售']['candidate']['matchEvidence']['reason'], rate['matchEvidence']['reason'])
+        self.assertEqual(captured['停售']['candidate']['matchEvidence']['association'], rate['matchEvidence']['association'])
+        self.assertEqual(captured['停售']['linkedProductIds'], [7])
+        ingestion.ingest_candidate.assert_awaited_once()
 
     async def test_bound_task_blocks_network_queries_and_download_when_invalid(self):
         from baoxian_api.agent_runtime.upstream import ProductScope
@@ -180,6 +238,8 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             _catalog_page([unrelated_row], total=1),
             _catalog_page([unrelated_row, matching_row], total=2),
             _catalog_page([unrelated_row], total=1),
+            _catalog_page([unrelated_row], total=1),
+            _catalog_page([unrelated_row], total=1),
         ]))
         processor = Mock(acquire_candidate=AsyncMock(return_value={
             'status': 'stored', 'attributionStatus': 'linked', 'linkedProductIds': [8],
@@ -202,7 +262,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                                           products, gateway, processor, model)
         delivery = result['delivery']
         self.assertEqual(delivery['catalogGaps'], [
-            {'productId': 7, 'status': 'query_failed'}, {'productId': 9, 'status': 'not_found'},
+            {'productId': 7, 'status': 'query_failed'}, {'productId': 9, 'status': 'partial'},
             {'productId': 10, 'status': 'unsearched'},
         ])
         conflict, = delivery['catalogPaginationConflicts']
@@ -213,6 +273,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(delivery['catalogQueries'][1]['rows'], [unrelated_row, matching_row])
         acquisition, = delivery['acquisitions']
         self.assertEqual(acquisition['candidate']['productIds'], [8])
+        self.assertEqual(acquisition['candidate']['matchEvidence']['reason'], 'catalog_row_unconfirmed')
 
     async def test_consistent_multiple_pages_establish_negative_coverage(self):
         from baoxian_api.agent_runtime.upstream import ProductScope
@@ -230,8 +291,9 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         def model(goal, system, config, task_id, tools):
             query = _tools(tools)['query_product_catalog']
-            for keyword, index in [('alpha', 1), ('alpha', 0), ('beta', 1)]:
-                query({'sales_status': '停售', 'keyword': keyword, 'page_index': index})
+            for status, keyword, index in [('停售', 'alpha', 1), ('停售', 'alpha', 0), ('停售', 'beta', 1),
+                                            ('在售', 'alpha', 0), ('在售', 'alpha', 1)]:
+                query({'sales_status': status, 'keyword': keyword, 'page_index': index})
             return {'status': 'completed'}
 
         result = await self._product_turn(ProductScope(company, (7, 8)), products, gateway, Mock(), model)
@@ -302,6 +364,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             'id': 7, 'companyId': 3, 'name': '来源原名', 'salesStatus': 'off_sale',
             'confirmedName': '核准名称', 'confirmedSalesStatus': 'on_sale',
         }]
+        products.list_catalog_products.return_value = products.list.return_value
         catalog = Mock(query_catalog=AsyncMock(return_value={
             'status': 'complete', 'queryScope': {'salesStatus': '在售', 'keyword': '核准', 'pageSize': 20,
                                                  'productIds': [7], 'pageIndex': 0},
@@ -327,9 +390,9 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         catalog.query_catalog.assert_awaited_once_with(
             company, [{'id': 7, 'name': '核准名称', 'salesStatus': 'on_sale'}],
-            sales_status='在售', keyword='核准', page_index=0, page_size=20,
+            sales_status='在售', keyword='核准', page_index=0, page_size=20, cross_directory=True,
         )
-        self.assertEqual(result['delivery']['catalogGaps'], [{'productId': 7, 'status': 'not_found'}])
+        self.assertEqual(result['delivery']['catalogGaps'], [{'productId': 7, 'status': 'partial'}])
 
     async def test_interrupted_disclosure_delivers_explicit_unsearched_scope(self):
         from baoxian_api.agent_runtime.upstream import DisclosureScope, run_upstream
@@ -515,7 +578,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         company = _aia_company(existing['id'] if existing else pc.lastrowid)
         product_ids = []
         for suffix, status in [('同名', 'on_sale'), ('同名', 'off_sale'), ('同名', 'disabled'),
-                               ('搜完无匹配', 'off_sale'), ('停售查询失败', 'off_sale')]:
+                               ('搜完无匹配', 'off_sale'), ('独立产品', 'off_sale')]:
             product = name + suffix
             pc.execute('INSERT INTO product (company_id,name,normalized_name,sales_status,status_fetched_at,'
                        'source_url,category_code,category_name) VALUES (%s,%s,%s,%s,UTC_TIMESTAMP(),%s,%s,%s)',
@@ -581,11 +644,14 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 if args['status'] == '在售':
                     rows = [{'productName': name + '同名', 'productStatus': '在售', 'productItem': origin + 'terms.pdf',
                              'ratesTable': origin + 'rate.pdf', 'productInstruction': origin + 'prospectus.pdf',
-                             'cashValueTable': origin + 'cash.pdf'}] if index == 0 else [{'productName': '官网独有'}]
+                             'cashValueTable': origin + 'pending-cash.pdf'}] if index == 0 else [
+                        {'productName': name + '独立产品', 'cashValueTable': origin + 'cash.pdf'}]
                 elif args['like'] == '搜完无匹配':
                     count, rows = 0, []
-                elif index == 1:
+                elif args['like'] == '故障样例':
                     return httpx.Response(503)
+                elif index == 1:
+                    rows = [{'productName': '官网独有'}]
                 else:
                     rows = [{'productName': name + '同名', 'productStatus': '停售', 'productItem': origin + 'old.pdf',
                              'cashValueTable': origin + 'too-big.pdf'}]
@@ -612,15 +678,19 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         *[_call(f'{key}-{item["type"]}', 'acquire_product_document', candidate_id=item['candidateId'])
                           for key in ('on', 'off') for item in receipts[key]['candidates']]]
             if index == 2:
-                self.assertEqual(receipts['off-next']['failure']['httpStatus'], 503)
-                self.assertEqual(receipts['on-next']['unmatchedRows'], [{'productName': '官网独有'}])
-                cash = receipts['on-cash_value_table']['candidate']['candidateId']
+                self.assertEqual(receipts['off-next']['unmatchedRows'], [{'productName': '官网独有'}])
+                cash = receipts['on-next']['candidates'][0]['candidateId']
                 return [_call('off-narrow', 'query_product_catalog', sales_status='停售', keyword='搜完无匹配'),
-                        _call('handoff', 'prepare_numeric_handoff', candidate_id=cash),
+                        _call('off-error', 'query_product_catalog', sales_status='停售', keyword='故障样例'),
+                        _call('cash', 'acquire_product_document', candidate_id=cash)]
+            if index == 3:
+                self.assertEqual(receipts['off-error']['failure']['httpStatus'], 503)
+                cash = receipts['cash']['candidate']['candidateId']
+                return [_call('handoff', 'prepare_numeric_handoff', candidate_id=cash),
                         _call('repeat', 'acquire_product_document', candidate_id=cash)]
             self.assertEqual(receipts['handoff']['status'], 'ready')
             self.assertEqual(receipts['repeat']['documentId'], receipts['handoff']['documentId'])
-            return '交付在售四类资料与现金价值表交接。停售分页失败，保留下载超限和归属待确认。'
+            return '交付独立产品现金价值表。同名资料保留归属待确认及下载超限证据。'
 
         async def wait(host, interval):
             pass
@@ -651,16 +721,17 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             'prepare_numeric_handoff',
         })
         delivery = result['delivery']
-        self.assertEqual(delivery['catalogGaps'], [{'productId': ids[3], 'status': 'not_found'},
-                                                  {'productId': ids[4], 'status': 'query_failed'}])
-        pending, = delivery['pendingAttribution']
-        self.assertEqual(pending['candidate']['productIds'], [ids[1]])
-        self.assertEqual(pending['candidate']['identityCandidateProductIds'], list(ids[1:3]))
+        self.assertEqual(delivery['catalogGaps'], [{'productId': ids[3], 'status': 'not_found'}])
+        self.assertEqual(len(delivery['pendingAttribution']), 6)
+        pending = next(item for item in delivery['pendingAttribution']
+                       if item['candidate']['downloadUrl'] == origin + 'old.pdf')
+        self.assertEqual(pending['candidate']['productIds'], list(ids[:2]))
+        self.assertEqual(pending['candidate']['identityCandidateProductIds'], list(ids[:3]))
         self.assertEqual(pending['candidate']['sourceRef']['pageIndex'], 0)
         self.assertIsInstance(pending['reviewItemId'], int)
         review = next(item for item in reporter.list(status='pending', item_type='document_attribution')
                       if item['id'] == pending['reviewItemId'])['payload']
-        self.assertEqual(review['candidate']['identityCandidateProductIds'], list(ids[1:3]))
+        self.assertEqual(review['candidate']['identityCandidateProductIds'], list(ids[:3]))
         self.assertEqual((review['documentId'], review['sourceId']), (pending['documentId'], pending['reviewSourceId']))
         self.assertEqual({item['status'] for item in services.products.get(ids[2])['materials']}, {'not_run'})
         failure, = delivery['downloadFailures']
@@ -668,7 +739,8 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('80428913', failure['message'])
         self.assertEqual(MySQLTaskService(crawl_url).get(crawl_task_id)['status'], 'queued')
         self.assertEqual({a['candidate']['type'] for a in delivery['acquisitions']
-                          if a.get('linkedProductIds') == [ids[0]]}, {'cash_value_table', 'rate_table', 'clause', 'prospectus'})
+                          if a.get('linkedProductIds')}, {'cash_value_table'})
+        self.assertEqual([a['linkedProductIds'] for a in delivery['acquisitions'] if a.get('linkedProductIds')], [[ids[4]]])
         handoff, = delivery['numericHandoffs']
         self.assertEqual(handoff['sha256'], digest)
         self.assertEqual(handoff['versionStatus'], 'current')

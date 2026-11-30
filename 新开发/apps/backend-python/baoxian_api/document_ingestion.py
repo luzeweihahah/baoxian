@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import html
 import json
 
 import pymysql
@@ -100,6 +101,13 @@ class DocumentIngestionService:
                 )
             return failure
         digest = hashlib.sha256(downloaded['body']).hexdigest()
+        if candidate.get('expectedSha256', digest) != digest:
+            reason, message = 'identity_changed', '下载条款的哈希与归属核验时不同'
+            failure_id = await asyncio.to_thread(
+                self._record_failure, company_id, product_id, task_id, candidate, reason, message,
+            )
+            return {'status': 'failed', 'reason': reason, 'message': message, 'failureId': failure_id,
+                    'actualSha256': digest}
         key = f'documents/{digest}.pdf'
         lookup_product_id = product_id if product_id is not None else (candidate['productIds'][0] if candidate.get('shared') and candidate.get('productIds') else None)
         document = await asyncio.to_thread(self._find_document, digest, candidate['type'], lookup_product_id)
@@ -120,7 +128,11 @@ class DocumentIngestionService:
                         cursor.execute("UPDATE document SET source_url=%s WHERE id=%s AND (source_url IS NULL OR source_url='')",
                                        (candidate['officialProductUrl'], document['id']))
             await asyncio.to_thread(update_source)
-        snapshot_body = candidate['snapshotHtml'].encode('utf-8')
+        snapshot_html = candidate['snapshotHtml']
+        if candidate.get('matchEvidence'):
+            evidence = json.dumps(candidate['matchEvidence'], ensure_ascii=False, sort_keys=True)
+            snapshot_html += '\n<pre data-kind="identity-evidence">' + html.escape(evidence) + '</pre>'
+        snapshot_body = snapshot_html.encode('utf-8')
         snapshot_key = f"snapshots/{hashlib.sha256(snapshot_body).hexdigest()}.html"
         await self.storage.put(snapshot_key, snapshot_body, 'text/html; charset=utf-8')
         source_id = await asyncio.to_thread(self._snapshot, task_id, document['id'], candidate, snapshot_key)

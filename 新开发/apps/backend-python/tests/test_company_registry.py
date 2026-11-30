@@ -33,16 +33,21 @@ class CompanyRegistryTests(unittest.IsolatedAsyncioTestCase):
         class Gateway:
             async def fetch_page(self, url, request=None):
                 self.url = url
-                return {'url': url, 'html': json.dumps({'success': True, 'product_publish': {'totalPage': 1, 'records': [{'productName': '示例保险', 'productStatus': '在售', 'productItem': 'terms/a'}]}}, ensure_ascii=False)}
+                on_sale = json.loads(request['body'])['status'] == '在售'
+                rows = [{'productName': '示例保险', 'productStatus': '在售', 'productItem': 'terms/a'}] if on_sale else []
+                return {'url': url, 'html': json.dumps({'success': True, 'product_publish': {
+                    'totalPage': int(on_sale), 'records': rows,
+                }}, ensure_ascii=False)}
         gateway = Gateway()
         result = await CompanyRegistry(gateway).discover_documents({'id': 1, 'name': '友邦', 'officialSiteUrl': 'https://www.aia.com.cn'}, [
             {'id': 7, 'name': '示例保险', 'salesStatus': 'on_sale'},
             {'id': 8, 'name': '示例保险', 'salesStatus': 'stopped'},
         ])
         self.assertIn('cws.aia.com.cn', gateway.url)
-        self.assertEqual(result['candidates'][0]['productIds'], [7])
+        self.assertEqual(result['candidates'][0]['productIds'], [7, 8])
+        self.assertEqual(result['candidates'][0]['matchStatus'], 'ambiguous')
         self.assertEqual(result['candidates'][0]['type'], 'clause')
-        self.assertEqual(result['notFoundProductIds'], [8])
+        self.assertEqual(result['notFoundProductIds'], [])
         self.assertEqual(result['unsearchedProductIds'], [])
         self.assertEqual(result['pageFailures'], [])
 

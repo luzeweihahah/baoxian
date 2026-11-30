@@ -31,8 +31,8 @@ OCR_MIN_CONFIDENCE = .95
 
 @dataclass(frozen=True)
 class TermsHomepage:
-    termsno: str
-    attachment_id: str
+    termsno: str | None
+    attachment_id: str | None
     source_url: str
     content: bytes
     media_type: str
@@ -40,6 +40,12 @@ class TermsHomepage:
 
 def _normalize_number(raw):
     return re.sub(r'\s+', '', raw.translate(FORMATTING).replace('(', '[').replace(')', ']'))
+
+
+def normalize_filing_number(raw):
+    if isinstance(raw, str) and FILING_NUMBER.fullmatch(raw.strip()):
+        return _normalize_number(raw)
+    return None
 
 
 def _label(value):
@@ -165,14 +171,18 @@ def _read_homepage(homepage):
         return {**evidence, 'status': 'failed', 'reason': reason}, []
 
 
+def inspect_terms_pdf(content, source_url):
+    """Read filing evidence from the first page of an official terms PDF."""
+    return _filing(None, {}, TermsHomepage(None, None, source_url, content, 'application/pdf'), None)
+
+
 def _filing(prod, source, homepage, homepage_error):
     fields = _base_fields(prod, '产品条款文字编码')
     structured = []
     for path, row in fields:
         raw = row.get('value')
-        valid = isinstance(raw, str) and FILING_NUMBER.fullmatch(raw.strip())
         structured.append({**source, 'field': f'prodVo.{path}', 'raw': raw, 'raw_field': row,
-                           'normalized': _normalize_number(raw) if valid else None, 'method': 'structured'})
+                           'normalized': normalize_filing_number(raw), 'method': 'structured'})
     home_evidence, home_candidates = _read_homepage(homepage) if homepage else (
         homepage_error or {'status': 'not_read'}, [])
     stable = {entry['normalized'] for entry in structured if entry['normalized']}

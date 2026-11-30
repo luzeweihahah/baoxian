@@ -57,7 +57,7 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
         matching, unmatched = receipt['candidates']
         self.assertEqual((matching['productIds'], matching['matchStatus']), ([2, 3], 'ambiguous'))
         self.assertEqual((unmatched['productIds'], unmatched['matchStatus']), ([], 'unmatched'))
-        self.assertEqual(matching['sourceRef'], {
+        self.assertEqual({key: value for key, value in matching['sourceRef'].items() if key != 'rowKey'}, {
             'entryUrl': receipt['entryUrl'], 'requestStatus': '停售及其他', 'keyword': '友邦示例（',
             'pageSize': 10, 'pageIndex': 0, 'rowIndex': 0, 'field': 'productItem',
         })
@@ -187,13 +187,14 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['unsearchedProductIds'], [])
         self.assertEqual(result['pageFailures'], [])
 
-    async def test_on_sale_disclosure_does_not_match_same_name_stopped_product(self):
+    async def test_on_sale_disclosure_requires_filing_for_same_name_stopped_product(self):
         name = '友邦传世颐年养老年金保险（分红型）'
         class Gateway:
             async def fetch_page(self, url, request=None):
+                status = json.loads(request['body'])['status']
                 body = {'success': True, 'product_publish': {'totalPage': 1, 'records': [
                     {'productName': name, 'productStatus': '在售', 'productItem': 'terms/current'}
-                ]}}
+                ] if status == '在售' else []}}
                 return {'url': url, 'contentType': 'application/json', 'html': json.dumps(body, ensure_ascii=False)}
 
         result = await AiaAdapter(Gateway()).discover_documents(
@@ -204,10 +205,12 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-        self.assertEqual([candidate['productIds'] for candidate in result['candidates']], [[24942]])
-        self.assertEqual(result['notFoundProductIds'], [25851])
+        candidate, = result['candidates']
+        self.assertEqual(candidate['productIds'], [24942, 25851])
+        self.assertEqual(candidate['matchStatus'], 'ambiguous')
+        self.assertEqual(result['notFoundProductIds'], [])
 
-    async def test_stopped_disclosures_use_the_shared_stopped_product_id(self):
+    async def test_same_name_disclosures_in_both_directories_are_pending_without_codes(self):
         name = '友邦传世颐年养老年金保险（分红型）'
         requests = []
         class Gateway:
@@ -232,7 +235,8 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(requests, ['在售', '停售及其他'])
-        self.assertEqual([candidate['productIds'] for candidate in result['candidates']], [[24942], [25851], [25851]])
+        self.assertEqual([candidate['productIds'] for candidate in result['candidates']], [[24942, 25851]] * 3)
+        self.assertTrue(all(candidate['matchStatus'] == 'ambiguous' for candidate in result['candidates']))
 
     async def test_completed_directory_without_product_is_not_a_fetch_failure(self):
         class Gateway:
@@ -248,7 +252,7 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['notFoundProductIds'], [14])
         self.assertEqual(result['pageFailures'], [])
 
-    async def test_page_failure_is_scoped_to_the_requested_sales_status(self):
+    async def test_page_failure_blocks_negative_coverage_for_both_sales_statuses(self):
         class Gateway:
             async def fetch_page(self, url, request=None):
                 status = json.loads(request['body'])['status']
@@ -262,9 +266,9 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
             {'id': 20, 'name': '停售产品', 'salesStatus': 'stopped'},
         ])
 
-        self.assertEqual(result['searchedProductIds'], [10])
-        self.assertEqual(result['notFoundProductIds'], [10])
-        self.assertEqual(result['pageFailures'][0]['productIds'], [20])
+        self.assertEqual(result['searchedProductIds'], [10, 20])
+        self.assertEqual(result['notFoundProductIds'], [])
+        self.assertEqual(result['pageFailures'][0]['productIds'], [10, 20])
 
     async def test_directory_page_totals_must_agree_with_the_first_page(self):
         products = [
@@ -290,15 +294,15 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result['notFoundProductIds'], [11, 22])
                     self.assertEqual(result['pageFailures'], [])
                 else:
-                    self.assertEqual(result['notFoundProductIds'], [11])
+                    self.assertEqual(result['notFoundProductIds'], [])
                     failure, = result['pageFailures']
                     self.assertEqual(failure['code'], 'pagination_mismatch')
-                    self.assertEqual(failure['productIds'], [20, 21, 22])
+                    self.assertEqual(failure['productIds'], [10, 11, 20, 21, 22])
                     self.assertEqual(failure['queryScope']['pageIndex'], 1)
                     self.assertEqual(failure['expectedTotalPages'], first_total)
                     self.assertEqual(failure['actualTotalPages'], next_total)
 
-    async def test_all_failed_status_queries_keep_unknown_products_unsearched(self):
+    async def test_unknown_products_are_included_when_both_directories_fail(self):
         class Gateway:
             async def fetch_page(self, url, request=None):
                 raise RuntimeError('目录不可用')
@@ -310,5 +314,5 @@ class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result['searchedProductIds'], [])
         self.assertEqual(result['notFoundProductIds'], [])
-        self.assertEqual(result['unsearchedProductIds'], [20])
-        self.assertEqual(result['pageFailures'][0]['productIds'], [10])
+        self.assertEqual(result['unsearchedProductIds'], [])
+        self.assertEqual([failure['productIds'] for failure in result['pageFailures']], [[10, 20], [10, 20]])

@@ -1,6 +1,8 @@
 import asyncio
 from urllib.parse import urlsplit
 
+from .downloader import download_pdf
+
 
 class CompanyHttpError(RuntimeError):
     def __init__(self, status):
@@ -13,6 +15,11 @@ class CompanyHttpGateway:
         self.client = client
         self.settings = settings
         self.wait_for_domain = wait_for_domain
+
+    async def fetch_pdf(self, url):
+        settings = await asyncio.to_thread(self.settings)
+        await self.wait_for_domain(urlsplit(url).netloc, settings['domainIntervalMs'])
+        return await download_pdf(url, client=self.client, timeout_ms=settings['requestTimeoutMs'])
 
     async def fetch_page(self, url, request=None):
         settings = await asyncio.to_thread(self.settings)

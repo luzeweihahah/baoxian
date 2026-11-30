@@ -14,7 +14,6 @@ from baoxian_api.worker_runtime import create_runtime
 from baoxian_api.rate_limit import RedisCompanyLock
 from test_queue import test_redis_url
 from baoxian_api.company_adapter import CompanyAdapter
-from baoxian_api.company_registry import CompanyRegistry
 from baoxian_api.company_gateway import CompanyHttpGateway
 
 from test_company_api import test_database_url
@@ -47,6 +46,23 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         async def download(url, **kwargs): return {'ok': True, 'body': b'%PDF-example', 'contentType': 'application/pdf', 'finalUrl': url}
         self.ingestion = DocumentIngestionService(test_database_url(), test_crawl_url(), MemoryStorage(), download)
         self.candidate = {'productIds': [self.product_id], 'type': 'clause', 'title': '条款', 'downloadUrl': 'https://example.test/' + self.name + '.pdf', 'sourcePageUrl': 'https://example.test/list', 'snapshotHtml': '<html>产品资料</html>'}
+
+    async def test_changed_verified_terms_never_link_and_enter_review(self):
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
+        expected = 'a' * 64
+        candidate = {**self.candidate, 'matchStatus': 'matched', 'expectedSha256': expected,
+                     'matchEvidence': {'reason': 'exact_filing_match'}}
+        result = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+
+        self.assertEqual(result['reason'], 'identity_changed')
+        self.assertEqual(result['attributionStatus'], 'pending')
+        self.assertNotIn('documentId', result)
+        self.assertFalse(self.ingestion.storage.objects)
+        self.cc.execute('SELECT payload FROM review_item WHERE id=%s', (result['reviewItemId'],))
+        payload = json.loads(self.cc.fetchone()['payload'])['candidate']
+        self.assertEqual(payload['matchEvidence']['reason'], 'identity_changed')
+        self.assertEqual(payload['matchEvidence']['expectedSha256'], expected)
+        self.assertEqual(payload['matchEvidence']['actualSha256'], hashlib.sha256(b'%PDF-example').hexdigest())
 
     async def test_first_receipt_decides_worker_and_review_versions_in_both_completion_orders(self):
         reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
@@ -488,6 +504,8 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                 hosts = []
                 def respond(request):
                     hosts.append(request.url.host)
+                    if request.url.host == 'cws.aia.com.cn' and json.loads(request.content)['status'] != '在售':
+                        return httpx.Response(200, json={'success': True, 'product_publish': {'totalPage': 0, 'records': []}})
                     return httpx.Response(200, json=payload)
                 created_id = None
                 try:
@@ -506,7 +524,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                                         await asyncio.sleep(.05)
                                 task = await asyncio.wait_for(wait_done(), 12)
                                 self.assertEqual((task['status'], task['readCount']), ('completed', 1))
-                                self.assertEqual(hosts, [expected_host])
+                                self.assertEqual(hosts, [expected_host] * (2 if site == 'https://www.aia.com.cn' else 1))
                                 if ambiguous:
                                     self.assertEqual(task['scope']['searchedProductIds'], [self.product_id])
                                     self.assertEqual(task['scope']['notFoundProductIds'], [])
@@ -565,6 +583,10 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                     def __init__(self): self.calls = 0
                     async def fetch_page(self, url, request=None):
                         self.calls += 1
+                        if kind == 'aia' and json.loads(request['body'])['status'] != '在售':
+                            return {'url': url, 'html': json.dumps({'success': True, 'product_publish': {
+                                'totalPage': 0, 'records': [],
+                            }})}
                         if self.calls == 2: raise RuntimeError('第二页不可用')
                         if kind == 'aia':
                             payload = {'success': True, 'product_publish': {'totalPage': 2, 'records': [{'productName': name, 'productItem': 'terms/test'}]}}
@@ -578,9 +600,16 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((task['status'], task['readCount'], task['units'][0]['state']), ('partial_failed', 1, 'failed'))
                 self.assertIn('第二页不可用', task['units'][0]['lastError'])
                 self.pc.execute('SELECT COUNT(*) AS n FROM document WHERE product_id=%s', (self.product_id,))
-                self.assertEqual(self.pc.fetchone()['n'], 1)
+                self.assertEqual(self.pc.fetchone()['n'], 0 if kind == 'aia' else 1)
                 self.cc.execute('SELECT type,status FROM product_document_status WHERE product_id=%s', (self.product_id,))
-                self.assertEqual([(row['type'], row['status']) for row in self.cc.fetchall()], [('clause', 'downloaded')])
+                status = 'attribution_pending' if kind == 'aia' else 'downloaded'
+                self.assertEqual([(row['type'], row['status']) for row in self.cc.fetchall()], [('clause', status)])
+                if kind == 'aia':
+                    self.cc.execute('SELECT payload FROM review_item WHERE task_id=%s', (self.task_id,))
+                    payload = json.loads(self.cc.fetchone()['payload'])
+                    self.assertEqual(payload['candidate']['matchEvidence']['reason'], 'incomplete_catalog')
+                    self.pc.execute('DELETE FROM document WHERE id=%s', (payload['documentId'],))
+                    self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
                 self.cc.execute('DELETE FROM document_snapshot WHERE task_id=%s', (self.task_id,))
                 self.cc.execute('DELETE FROM product_document_status WHERE product_id=%s', (self.product_id,))
                 self.pc.execute('DELETE FROM document WHERE product_id=%s', (self.product_id,))
@@ -868,14 +897,13 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         requested = []
         def respond(request):
             requested.append(request)
+            if request.url.host == 'cws.aia.com.cn' and json.loads(request.content)['status'] != '在售':
+                return httpx.Response(200, json={'success': True, 'product_publish': {'totalPage': 0, 'records': []}})
             return httpx.Response(200, json=payload)
-        async def wait(host, interval): pass
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            gateway = CompanyHttpGateway(client, lambda: {'retryAttempts': 1, 'domainIntervalMs': 0, 'requestTimeoutMs': 3000}, wait)
-            processor = CompanyDocumentProcessor(test_crawl_url(), CompanyRegistry(gateway), self.ingestion, self.review)
             queue_name = 'python-tdd-' + uuid4().hex
             queue = Queue(queue_name, {'connection': test_redis_url()})
-            runtime = await create_runtime({'DATABASE_URL': test_database_url(), 'CRAWL_DATABASE_URL': test_crawl_url(), 'REDIS_URL': test_redis_url(), 'CRAWL_QUEUE_NAME': queue_name}, client=client, storage=MemoryStorage(), download=self.ingestion.download, enable_refresh=False)
+            runtime = await create_runtime({'DATABASE_URL': test_database_url(), 'CRAWL_DATABASE_URL': test_crawl_url(), 'REDIS_URL': test_redis_url(), 'CRAWL_QUEUE_NAME': queue_name}, client=client, storage=MemoryStorage(), download=self.ingestion.download, enable_refresh=False, enable_recovery=False)
             try:
                 await queue.add('association_index', {'taskId': self.task_id})
                 async def wait_until_done():
@@ -889,7 +917,8 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                 await runtime.close()
                 await queue.obliterate(force=True)
                 await queue.close()
-        self.assertEqual(requested[0].url.host, expected_host)
+        self.assertEqual([request.url.host for request in requested],
+                         [expected_host] * (2 if expected_host == 'cws.aia.com.cn' else 1))
         task = self.tasks.get(self.task_id)
         self.assertEqual((task['status'], task['readCount'], task['units'][0]['state']), ('completed', 1, 'completed'))
         self.pc.execute('SELECT type FROM document WHERE product_id=%s', (self.product_id,))
