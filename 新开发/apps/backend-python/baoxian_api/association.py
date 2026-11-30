@@ -2,6 +2,7 @@ import base64
 import json
 import secrets
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
@@ -17,6 +18,13 @@ class AssociationGatewayError(Exception):
     def __init__(self, kind, message):
         super().__init__(message)
         self.kind = kind
+
+
+@dataclass(frozen=True)
+class AssociationChallenge:
+    uuid: str = field(repr=False)
+    kind: str
+    image: bytes = field(repr=False)
 
 
 def encrypt_payload(value):
@@ -102,6 +110,18 @@ class AssociationGateway:
 
     def product_detail_url(self, termsno):
         return self.site_url.split('#', 1)[0] + '#/center?' + urlencode({'data': termsno})
+
+    async def request_challenge(self):
+        """Request one image for the operator to complete in this session."""
+        body = await self._request('GET', '/captcha', headers={'accept': 'application/json'})
+        if any(not isinstance(body.get(key), str) or not body[key].strip()
+               for key in ('uuid', 'captchaType', 'img')):
+            raise AssociationGatewayError('invalid_response', '协会验证码响应缺少必要字段')
+        try:
+            image = base64.b64decode(body['img'], validate=True)
+        except ValueError as error:
+            raise AssociationGatewayError('invalid_response', '协会验证码图片编码无效') from error
+        return AssociationChallenge(uuid=body['uuid'], kind=body['captchaType'], image=image)
 
     async def product_detail(self, termsno, *, verification=None):
         """Read the detail after the operator supplies the answer to the site's challenge."""
@@ -214,6 +234,10 @@ class RateLimitedAssociationGateway:
 
     def product_detail_url(self, termsno):
         return self.gateway.product_detail_url(termsno)
+
+    async def request_challenge(self):
+        await self.limiter.wait(self.host, self.interval_ms())
+        return await self.gateway.request_challenge()
 
     async def product_detail(self, termsno, *, verification=None):
         if verification is not None:
