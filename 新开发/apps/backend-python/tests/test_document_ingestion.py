@@ -178,6 +178,22 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
 
+    async def test_old_review_still_assigns_source_after_newer_integration(self):
+        from baoxian_api.review_reporter import MySQLReviewReporter
+
+        candidate = {**self.candidate, 'productIds': []}
+        saved = await self.service.ingest_candidate(self.company_id, candidate, task_id=self.task_id)
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        item = reporter.record_document_attribution(self.task_id, candidate, saved['documentId'], saved['sourceId'])
+        await self.service.set_product_integration_status(self.product_id, 'running', self.task_id + 1)
+        reporter.resolve(item['id'], {'action': 'assign', 'productId': self.product_id})
+
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+        self.assertEqual(detail['sources'][0]['id'], saved['sourceId'])
+        self.assertEqual(detail['integrationLastTaskId'], self.task_id + 1)
+        self.cc.execute('SELECT task_id FROM product_document_status WHERE product_id=%s', (self.product_id,))
+        self.assertIsNone(self.cc.fetchone())
+
     async def test_review_assignment_keeps_latest_receipt_in_both_confirmation_orders(self):
         from unittest.mock import AsyncMock
         from baoxian_api.review_reporter import MySQLReviewReporter

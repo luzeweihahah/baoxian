@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
-from .document_status import write_official_result
+from .document_status import has_newer_task, write_official_result
 from .document_versions import ProductDocumentVersions
 from .products import company_owned_product_ids
 
@@ -81,7 +81,7 @@ class DocumentIngestionService:
                     if original is None:
                         raise ValueError('文件不存在')
                     status = versions.assign(
-                        product_id, original, snapshot, candidate, task_id, automatic=True,
+                        product, original, snapshot, candidate, task_id, automatic=True,
                     )
                 connection.commit()
                 return status
@@ -97,8 +97,9 @@ class DocumentIngestionService:
                 failure_id = cursor.lastrowid
                 if product_id is not None:
                     status = 'attribution_pending' if reason == 'identity_changed' else 'download_failed'
-                    write_official_result(
-                        cursor, product_id, candidate['type'], status, task_id, f'{reason}: {message}',
+                    self._write_product_result(
+                        cursor, product_id, candidate['type'], status, task_id,
+                        f'{reason}: {message}', candidate.get('verifiedCompanyId'),
                     )
                 connection.commit()
                 return failure_id
@@ -187,46 +188,62 @@ class DocumentIngestionService:
             self._link_existing, product_id, document_id, candidate, task_id, source_id=source_id,
         )
 
-    def _mark_status(self, product_id, kind, status, task_id, reason=None, *, preserve_newer=False):
+    def _write_product_result(self, cursor, product_id, kind, status, task_id, reason, company_id):
+        integration_task_id = None
+        if task_id is not None or company_id is not None:
+            database = qualified_database(self.crawl, self.product)
+            product = ProductDocumentVersions(cursor, database).lock_product(product_id)
+            if not product or (company_id is not None and product['company_id'] != company_id):
+                return
+            integration_task_id = product['integration_last_task_id']
+        write_official_result(cursor, product_id, kind, status, task_id, reason,
+                              integration_task_id=integration_task_id)
+
+    def _mark_status(self, product_id, kind, status, task_id, reason, company_id):
         with self.crawl._connect() as connection, connection.cursor() as cursor:
-            write_official_result(cursor, product_id, kind, status, task_id, reason, preserve_newer=preserve_newer)
+            connection.begin()
+            self._write_product_result(cursor, product_id, kind, status, task_id, reason, company_id)
+            connection.commit()
 
-    async def mark_not_found(self, product_id, kind, task_id=None, *, catalog_proof=None):
-        await asyncio.to_thread(
-            self._mark_status, product_id, kind, 'not_found', task_id, catalog_proof,
-            preserve_newer=catalog_proof is not None,
-        )
+    async def mark_not_found(self, product_id, kind, task_id=None, *, catalog_proof=None, company_id=None):
+        await asyncio.to_thread(self._mark_status, product_id, kind, 'not_found', task_id, catalog_proof, company_id)
 
-    async def mark_search_failed(self, product_id, kind, task_id=None, reason=None):
-        await asyncio.to_thread(self._mark_status, product_id, kind, 'search_failed', task_id, reason)
+    async def mark_search_failed(self, product_id, kind, task_id=None, reason=None, *, company_id=None):
+        await asyncio.to_thread(self._mark_status, product_id, kind, 'search_failed', task_id, reason, company_id)
 
-    async def mark_download_failed(self, product_id, kind, task_id=None, reason=None):
-        await asyncio.to_thread(self._mark_status, product_id, kind, 'download_failed', task_id, reason)
+    async def mark_download_failed(self, product_id, kind, task_id=None, reason=None, *, company_id=None):
+        await asyncio.to_thread(self._mark_status, product_id, kind, 'download_failed', task_id, reason, company_id)
 
-    async def mark_attribution_pending(self, product_id, kind, task_id=None, reason=None):
-        await asyncio.to_thread(self._mark_status, product_id, kind, 'attribution_pending', task_id, reason)
+    async def mark_attribution_pending(self, product_id, kind, task_id=None, reason=None, *, company_id=None):
+        await asyncio.to_thread(self._mark_status, product_id, kind, 'attribution_pending', task_id, reason, company_id)
 
     async def set_product_integration_status(self, product_id, status, task_id=None, reason=None, *, company_id=None):
         def update():
-            nonlocal status, reason
-            with self.product._connect() as connection:
-                with connection.cursor() as cursor:
-                    if status in ('completed', 'partial_failed'):
-                        cursor.execute("SELECT DISTINCT type FROM document WHERE product_id=%s AND link_status='current'", (product_id,))
-                        present = {row['type'] for row in cursor.fetchall()}
-                        complete = all(kind in present for kind in ('clause', 'rate_table', 'cash_value_table', 'prospectus'))
-                        status = 'completed' if complete else 'partial_failed'
-                        if not complete and not reason:
-                            reason = '四类资料尚未齐全'
-                    sql = 'UPDATE product SET integration_status=%s,integration_status_reason=%s,integration_last_task_id=%s,integration_status_updated_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s'
-                    args = (status, reason, task_id, product_id)
-                    if company_id is not None:
-                        sql += " AND company_id=%s AND integration_status='running' AND integration_last_task_id=%s"
-                        args += (company_id, task_id)
-                    cursor.execute(sql, args)
+            with self.product._connect() as connection, connection.cursor() as cursor:
+                connection.begin()
+                cursor.execute('SELECT company_id,integration_status,integration_last_task_id FROM product WHERE id=%s FOR UPDATE',
+                               (product_id,))
+                product = cursor.fetchone()
+                if product is None or has_newer_task(product['integration_last_task_id'], task_id):
+                    return
+                if company_id is not None and (product['company_id'] != company_id
+                        or product['integration_status'] != 'running' or product['integration_last_task_id'] != task_id):
+                    return
+                final_status, final_reason = status, reason
+                if status in ('completed', 'partial_failed'):
+                    cursor.execute("SELECT DISTINCT type FROM document WHERE product_id=%s AND link_status='current'", (product_id,))
+                    present = {row['type'] for row in cursor.fetchall()}
+                    complete = all(kind in present for kind in ('clause', 'rate_table', 'cash_value_table', 'prospectus'))
+                    final_status = 'completed' if complete else 'partial_failed'
+                    if not complete and not reason:
+                        final_reason = '四类资料尚未齐全'
+                cursor.execute('UPDATE product SET integration_status=%s,integration_status_reason=%s,'
+                               'integration_last_task_id=%s,integration_status_updated_at=UTC_TIMESTAMP(),'
+                               'updated_at=UTC_TIMESTAMP() WHERE id=%s', (final_status, final_reason, task_id, product_id))
+                connection.commit()
         await asyncio.to_thread(update)
 
-    async def begin_product_integration(self, product_id, task_id):
+    async def begin_product_integration(self, product_id, task_id, *, company_id=None):
         def begin():
             crawl_database = qualified_database(self.product, self.crawl)
             with self.product._connect() as connection:
@@ -238,9 +255,13 @@ class DocumentIngestionService:
                         if task is None or task['status'] in ('cancelled', 'completed'):
                             connection.rollback()
                             return None
-                        cursor.execute('SELECT integration_status,integration_status_reason,integration_last_task_id,integration_status_updated_at FROM product WHERE id=%s FOR UPDATE', (product_id,))
+                        cursor.execute('SELECT company_id,integration_status,integration_status_reason,'
+                                       'integration_last_task_id,integration_status_updated_at FROM product WHERE id=%s FOR UPDATE',
+                                       (product_id,))
                         previous = cursor.fetchone()
-                        if previous is not None:
+                        if (previous is not None and (company_id is None or previous['company_id'] == company_id)
+                                and not has_newer_task(previous['integration_last_task_id'], task_id)):
+                            previous.pop('company_id')
                             scope = json.loads(task['scope']) if isinstance(task['scope'], str) else task['scope']
                             snapshots = scope.setdefault('_integrationBefore', {})
                             key = str(product_id)
@@ -253,6 +274,8 @@ class DocumentIngestionService:
                                 snapshots[key] = previous
                             cursor.execute(f'UPDATE {crawl_database}.crawl_task SET scope=%s WHERE id=%s', (json.dumps(scope, ensure_ascii=False), task_id))
                             cursor.execute("UPDATE product SET integration_status='running',integration_status_reason=NULL,integration_last_task_id=%s,integration_status_updated_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s", (task_id, product_id))
+                        else:
+                            previous = None
                     connection.commit()
                     return previous
                 except BaseException:

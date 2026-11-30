@@ -747,12 +747,15 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_during_startup_does_not_revive_task(self):
         tasks, ingestion = self.tasks, self.ingestion
-        self.pc.execute("UPDATE product SET integration_status='failed',integration_status_reason='旧失败',integration_last_task_id=987 WHERE id=%s", (self.product_id,))
+        older_task_id = self.task_id - 1
+        self.pc.execute("UPDATE product SET integration_status='failed',integration_status_reason='旧失败',integration_last_task_id=%s WHERE id=%s", (older_task_id, self.product_id))
+        assert_started = self.assertIsNotNone
         class Ingestion:
             product = ingestion.product
 
-            async def begin_product_integration(self, product_id, task_id):
-                previous = await ingestion.begin_product_integration(product_id, task_id)
+            async def begin_product_integration(self, product_id, task_id, **kwargs):
+                previous = await ingestion.begin_product_integration(product_id, task_id, **kwargs)
+                assert_started(previous)
                 tasks.cancel(task_id)
                 return previous
             async def restore_product_integration(self, *args):
@@ -763,7 +766,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         await CompanyDocumentProcessor(test_crawl_url(), Adapter(), Ingestion(), self.review).process(self.task_id)
         self.assertEqual(self.tasks.get(self.task_id)['status'], 'cancelled')
         self.pc.execute('SELECT integration_status,integration_status_reason,integration_last_task_id FROM product WHERE id=%s', (self.product_id,))
-        self.assertEqual(self.pc.fetchone(), {'integration_status': 'failed', 'integration_status_reason': '旧失败', 'integration_last_task_id': 987})
+        self.assertEqual(self.pc.fetchone(), {'integration_status': 'failed', 'integration_status_reason': '旧失败', 'integration_last_task_id': older_task_id})
 
     async def test_discovered_pdf_is_saved_and_missing_types_are_recorded(self):
         candidate = self.candidate
@@ -906,8 +909,8 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         class CancelAfterNotFound:
             def __init__(self): self.cancelled = False
             def __getattr__(self, name): return getattr(ingestion, name)
-            async def mark_not_found(self, product_id, kind, task_id=None):
-                await ingestion.mark_not_found(product_id, kind, task_id)
+            async def mark_not_found(self, product_id, kind, task_id=None, **kwargs):
+                await ingestion.mark_not_found(product_id, kind, task_id, **kwargs)
                 if not self.cancelled:
                     self.cancelled = True
                     tasks.cancel(task_id)
@@ -937,8 +940,9 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.gather(running, return_exceptions=True)
 
     async def test_cancel_after_worker_exit_restores_persisted_previous_status(self):
-        self.pc.execute("UPDATE product SET integration_status='failed',integration_status_reason='旧失败',integration_last_task_id=987 WHERE id=%s", (self.product_id,))
-        await self.ingestion.begin_product_integration(self.product_id, self.task_id)
+        older_task_id = self.task_id - 1
+        self.pc.execute("UPDATE product SET integration_status='failed',integration_status_reason='旧失败',integration_last_task_id=%s WHERE id=%s", (older_task_id, self.product_id))
+        self.assertIsNotNone(await self.ingestion.begin_product_integration(self.product_id, self.task_id))
         self.assertNotIn('_integrationBefore', self.tasks.get(self.task_id)['scope'])
         service = MySQLTaskService(test_crawl_url(), product_database_url=test_database_url())
         from baoxian_api.app import create_app
@@ -946,7 +950,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
             response = await client.post(f'/api/crawl-tasks/{self.task_id}/cancel', headers={'Authorization': 'Bearer token'})
         self.assertEqual(response.status_code, 200)
         self.pc.execute('SELECT integration_status,integration_status_reason,integration_last_task_id FROM product WHERE id=%s', (self.product_id,))
-        self.assertEqual(self.pc.fetchone(), {'integration_status': 'failed', 'integration_status_reason': '旧失败', 'integration_last_task_id': 987})
+        self.assertEqual(self.pc.fetchone(), {'integration_status': 'failed', 'integration_status_reason': '旧失败', 'integration_last_task_id': older_task_id})
         self.assertEqual(service.get(self.task_id)['status'], 'cancelled')
 
     async def test_cancel_rollback_preserves_task_and_product_when_restore_fails(self):
@@ -977,14 +981,16 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_after_worker_exit_preserves_other_task_status(self):
         await self.ingestion.begin_product_integration(self.product_id, self.task_id)
-        self.pc.execute("UPDATE product SET integration_status='running',integration_last_task_id=999 WHERE id=%s", (self.product_id,))
+        newer_task_id = self.task_id + 1
+        self.pc.execute("UPDATE product SET integration_status='running',integration_last_task_id=%s WHERE id=%s", (newer_task_id, self.product_id))
         service = MySQLTaskService(test_crawl_url(), product_database_url=test_database_url())
         service.cancel(self.task_id)
         self.pc.execute('SELECT integration_status,integration_last_task_id FROM product WHERE id=%s', (self.product_id,))
-        self.assertEqual(self.pc.fetchone(), {'integration_status': 'running', 'integration_last_task_id': 999})
+        self.assertEqual(self.pc.fetchone(), {'integration_status': 'running', 'integration_last_task_id': newer_task_id})
 
     async def test_cancellation_restores_previous_product_status(self):
-        self.pc.execute("UPDATE product SET integration_status='failed',integration_status_reason='旧失败',integration_last_task_id=987 WHERE id=%s", (self.product_id,))
+        older_task_id = self.task_id - 1
+        self.pc.execute("UPDATE product SET integration_status='failed',integration_status_reason='旧失败',integration_last_task_id=%s WHERE id=%s", (older_task_id, self.product_id))
         started = asyncio.Event()
         class Adapter:
             async def discover_documents(self, company, products):
@@ -997,7 +1003,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.tasks.cancel(self.task_id)
             await asyncio.wait_for(running, 3)
             self.pc.execute('SELECT integration_status,integration_status_reason,integration_last_task_id FROM product WHERE id=%s', (self.product_id,))
-            self.assertEqual(self.pc.fetchone(), {'integration_status': 'failed', 'integration_status_reason': '旧失败', 'integration_last_task_id': 987})
+            self.assertEqual(self.pc.fetchone(), {'integration_status': 'failed', 'integration_status_reason': '旧失败', 'integration_last_task_id': older_task_id})
         finally:
             if not running.done():
                 running.cancel()
@@ -1013,11 +1019,12 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         running = asyncio.create_task(worker.process(self.task_id))
         try:
             await asyncio.wait_for(started.wait(), 3)
-            self.pc.execute("UPDATE product SET integration_status='running',integration_last_task_id=999 WHERE id=%s", (self.product_id,))
+            newer_task_id = self.task_id + 1
+            self.pc.execute("UPDATE product SET integration_status='running',integration_last_task_id=%s WHERE id=%s", (newer_task_id, self.product_id))
             self.tasks.cancel(self.task_id)
             await asyncio.wait_for(running, 3)
             self.pc.execute('SELECT integration_status,integration_last_task_id FROM product WHERE id=%s', (self.product_id,))
-            self.assertEqual(self.pc.fetchone(), {'integration_status': 'running', 'integration_last_task_id': 999})
+            self.assertEqual(self.pc.fetchone(), {'integration_status': 'running', 'integration_last_task_id': newer_task_id})
         finally:
             if not running.done():
                 running.cancel()

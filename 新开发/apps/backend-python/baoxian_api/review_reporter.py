@@ -104,7 +104,7 @@ class MySQLReviewReporter(MySQLCompanyService):
                         candidate = payload['candidate']
                         if snapshot['download_url'] != candidate['downloadUrl']:
                             raise InvalidReviewResolutionError('该待确认项的下载地址与快照不一致')
-                        versions.assign(resolved_product_id, original, snapshot, candidate, item['task_id'])
+                        versions.assign(product_row, original, snapshot, candidate, item['task_id'])
                         product_ids = json.loads(snapshot['product_ids']) if isinstance(snapshot['product_ids'], str) else snapshot['product_ids']
                         if resolved_product_id not in product_ids:
                             cursor.execute('UPDATE document_snapshot SET product_ids=%s WHERE id=%s', (json.dumps([*product_ids, resolved_product_id]), source_id))

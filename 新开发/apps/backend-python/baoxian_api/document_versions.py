@@ -58,9 +58,10 @@ class ProductDocumentVersions:
             obsolete.append(peer['id'])
         return False, obsolete
 
-    def assign(self, product_id, original, snapshot, candidate, task_id, *, automatic=False):
+    def assign(self, product, original, snapshot, candidate, task_id, *, automatic=False):
         # Callers hold the product row lock before reading versions or copying evidence.
         cursor = self.cursor
+        product_id = product['id']
         kind = candidate['type']
         explicit_history = candidate.get('versionStatus') == 'historical'
         cursor.execute(f'SELECT id,link_status FROM {self.document} WHERE product_id=%s AND type=%s AND sha256=%s',
@@ -108,13 +109,9 @@ class ProductDocumentVersions:
             if parsed.scheme and parsed.netloc and (parsed.path not in ('', '/') or parsed.query):
                 cursor.execute(f'UPDATE {self.product} SET official_product_url=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s',
                                (official, product_id))
-        if automatic:
+        if automatic or not historical:
+            # Review can assign an original without replacing an existing official result.
             write_official_result(cursor, product_id, kind, 'downloaded', task_id,
-                                  '已获取历史版本' if historical else None)
-        elif not historical:
-            # Review may assign evidence from an older search.
-            cursor.execute("""
-                INSERT INTO product_document_status (product_id,type,status,task_id) VALUES (%s,%s,'downloaded',%s)
-                ON DUPLICATE KEY UPDATE id=id
-                """, (product_id, kind, task_id))
+                                  '已获取历史版本' if historical else None,
+                                  integration_task_id=product['integration_last_task_id'], insert_only=not automatic)
         return link_status

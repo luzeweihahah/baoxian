@@ -460,6 +460,129 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.crawl_cursor.execute('DELETE FROM crawl_task WHERE id=%s', (newer_task_id,))
 
+    def _newer_task(self):
+        self.crawl_cursor.execute(
+            "INSERT INTO crawl_task (type,status,scope,config) VALUES ('company_documents','running',%s,'{}')",
+            (json.dumps(self.scope),),
+        )
+        task_id = self.crawl_cursor.lastrowid
+
+        def remove():
+            with self.tasks._connect() as connection, connection.cursor() as cursor:
+                cursor.execute('DELETE FROM crawl_task WHERE id=%s', (task_id,))
+
+        self.addCleanup(remove)
+        return task_id
+
+    async def test_old_worker_after_newer_claim_keeps_its_attachment_receipt(self):
+        _, processor = self._changed_catalog(malformed=True)
+        newer = self._newer_task()
+        await self.ingestion.begin_product_integration(self.stopped_id, newer)
+        await self.ingestion.mark_search_failed(self.stopped_id, 'cash_value_table', newer, '新任务结果')
+        await processor.process(self.task_id)
+
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        detail = products.get(self.stopped_id)
+        self.assertEqual((detail['integrationStatus'], detail['integrationLastTaskId']), ('running', newer))
+        self.assertEqual(self._official_states(detail)['cash_value_table'], {
+            'status': 'search_failed', 'reason': '新任务结果', 'taskId': newer,
+        })
+        receipt = self.tasks.get(self.task_id)
+        self.assertEqual(receipt['status'], 'partial_failed')
+        self.assertTrue(any(self.stopped_id in item['productIds'] for item in receipt['scope']['attachmentFailures']))
+
+    async def test_old_bound_hermes_keeps_attachment_receipt_without_replacing_newer_type(self):
+        adapter, processor = self._changed_catalog(malformed=True)
+        newer = self._newer_task()
+        await self.ingestion.mark_search_failed(self.stopped_id, 'cash_value_table', newer, '新任务结果')
+
+        def model(goal, system, config, task_id, tools):
+            handlers = {tool['schema']['name']: tool['handler'] for tool in tools}
+            handlers['query_product_catalog']({'sales_status': '在售'})
+            catalog = handlers['query_product_catalog']({'sales_status': '停售'})
+            self.assertTrue(any(self.stopped_id in item['productIds'] for item in catalog['attachmentFailures']))
+            candidate, = catalog['candidates']
+            self.assertEqual(handlers['acquire_product_document'](
+                {'candidate_id': candidate['candidateId']})['reason'], 'identity_changed')
+            return {'status': 'completed'}
+
+        await self._run_changed_hermes(adapter, processor, model)
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.stopped_id)
+        self.assertEqual(self._official_states(detail)['cash_value_table']['taskId'], newer)
+        self.assertEqual(self._official_states(detail)['clause']['taskId'], self.task_id)
+
+    async def test_old_download_still_retains_source_and_failure_receipt(self):
+        newer = self._newer_task()
+        await self.ingestion.mark_search_failed(self.on_sale_id, 'clause', newer, '新任务结果')
+        success = await self.ingestion.ingest_candidate(
+            self.company_id, self._clause(), product_id=self.on_sale_id, task_id=self.task_id,
+        )
+        detail = self._read_detail()
+        self.assertEqual(self._official_states(detail)['clause']['taskId'], newer)
+        self.assertEqual(detail['sources'][0]['documentId'], success['documentId'])
+        self.assertEqual(detail['sources'][0]['id'], success['sourceId'])
+        failure = await self.ingestion.ingest_candidate(
+            self.company_id, self._clause(), product_id=self.on_sale_id, task_id=self.task_id,
+            downloaded={'ok': False, 'reason': 'network', 'message': '旧任务下载失败'},
+        )
+        self.assertEqual(failure['status'], 'failed')
+        self.crawl_cursor.execute('SELECT task_id FROM document_failure WHERE id=%s', (failure['failureId'],))
+        self.assertEqual(self.crawl_cursor.fetchone()['task_id'], self.task_id)
+        self.assertEqual(self._official_states(self._read_detail())['clause']['taskId'], newer)
+
+    async def test_contending_status_writes_allow_newer_and_same_task_retry(self):
+        older, newer = self.task_id, self._newer_task()
+        await asyncio.gather(
+            self.ingestion.mark_search_failed(self.on_sale_id, 'clause', newer, '新任务结果'),
+            self.ingestion.mark_download_failed(self.on_sale_id, 'clause', older, '旧任务结果'),
+        )
+        await self.ingestion.mark_search_failed(self.on_sale_id, 'rate_table', older, '其他资料')
+        await self.ingestion.mark_search_failed(self.stopped_id, 'clause', older, '其他产品')
+        self.assertEqual(self._official_states(self._read_detail())['clause']['taskId'], newer)
+        await self.ingestion.mark_download_failed(self.on_sale_id, 'clause', newer, '同任务重试')
+        states = self._official_states(self._read_detail())
+        self.assertEqual(states['clause'], {'status': 'download_failed', 'reason': '同任务重试', 'taskId': newer})
+        self.assertEqual(states['rate_table']['taskId'], older)
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.stopped_id)
+        self.assertEqual(self._official_states(detail)['clause']['taskId'], older)
+        await asyncio.gather(
+            self.ingestion.begin_product_integration(self.stopped_id, older),
+            self.ingestion.begin_product_integration(self.stopped_id, newer),
+        )
+        await self.ingestion.set_product_integration_status(self.stopped_id, 'failed', older, '旧任务失败')
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.stopped_id)
+        self.assertEqual((detail['integrationStatus'], detail['integrationLastTaskId']), ('running', newer))
+        await self.ingestion.set_product_integration_status(self.stopped_id, 'failed', newer, '新任务失败')
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.stopped_id)
+        self.assertEqual((detail['integrationStatus'], detail['integrationLastTaskId']), ('failed', newer))
+
+    async def test_directory_exception_preserves_newer_result_without_newer_claim(self):
+        newer = self._newer_task()
+        await self.ingestion.mark_search_failed(self.on_sale_id, 'clause', newer, '新任务查证')
+        adapter = Mock(discover_documents=AsyncMock(side_effect=RuntimeError('旧目录失败')))
+        processor = CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review)
+        with self.assertRaisesRegex(RuntimeError, '旧目录失败'):
+            await processor.process(self.task_id)
+        detail = self._read_detail()
+        self.assertEqual((detail['integrationStatus'], detail['integrationLastTaskId']), ('failed', self.task_id))
+        states = self._official_states(detail)
+        self.assertEqual(states['clause'], {'status': 'search_failed', 'reason': '新任务查证', 'taskId': newer})
+        self.assertEqual(states['rate_table'], {
+            'status': 'search_failed', 'reason': '旧目录失败', 'taskId': self.task_id,
+        })
+        self.assertTrue(all(unit['lastError'] == '旧目录失败' for unit in self.tasks.get(self.task_id)['units']))
+
+    async def test_unbound_status_write_keeps_last_write_behavior(self):
+        newer = self._newer_task()
+        await self.ingestion.begin_product_integration(self.on_sale_id, newer)
+        await self.ingestion.mark_search_failed(self.on_sale_id, 'rate_table', newer, '绑定任务结果')
+        await self.ingestion.mark_not_found(self.on_sale_id, 'rate_table')
+        detail = self._read_detail()
+        self.assertEqual(self._official_states(detail)['rate_table'], {
+            'status': 'not_found', 'reason': '官网查全未见，协会披露情况未知', 'taskId': None,
+        })
+        self.assertEqual((detail['integrationStatus'], detail['integrationLastTaskId']), ('running', newer))
+
     async def test_worker_keeps_invalidation_when_review_fails_and_a_retry_is_cancelled(self):
         _, processor = self._changed_catalog()
         record = self.review.record_document_attribution
