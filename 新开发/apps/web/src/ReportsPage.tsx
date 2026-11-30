@@ -47,6 +47,7 @@ const materialLabels: Record<string, string> = {
 const materialStatusLabels: Record<string, string> = {
   downloaded: '已下载',
   not_found: '未找到',
+  search_failed: '官网读取失败',
   download_failed: '下载失败',
   attribution_pending: '归属待确认',
   not_run: '尚未执行',

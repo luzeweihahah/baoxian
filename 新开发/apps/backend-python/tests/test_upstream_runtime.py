@@ -85,7 +85,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evidence['identityCandidateProductIds'], [7, 8, 9])
         self.assertEqual(evidence['matchEvidence']['reason'], 'filing_evidence_incomplete')
         self.assertIsNone(ingestion.ingest_candidate.call_args.kwargs['product_id'])
-        ingestion.mark_attribution_pending.assert_awaited_once_with(7, 'clause', 81)
+        ingestion.mark_attribution_pending.assert_awaited_once_with(7, 'clause', 81, '协会或官网备案证据不完整')
 
     async def test_worker_and_hermes_use_same_exact_filing_before_acquiring(self):
         from baoxian_api.agent_runtime.upstream import ProductScope

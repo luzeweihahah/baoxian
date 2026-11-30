@@ -63,6 +63,12 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['matchEvidence']['reason'], 'identity_changed')
         self.assertEqual(payload['matchEvidence']['expectedSha256'], expected)
         self.assertEqual(payload['matchEvidence']['actualSha256'], hashlib.sha256(b'%PDF-example').hexdigest())
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+        self.assertEqual(detail['materials'][0]['officialResult'], {
+            'status': 'attribution_pending',
+            'reason': '下载条款的哈希与归属核验时不同',
+            'taskId': self.task_id,
+        })
 
     async def test_first_receipt_decides_worker_and_review_versions_in_both_completion_orders(self):
         reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
@@ -234,6 +240,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.cc.execute('DELETE FROM product_document_status WHERE product_id=%s', (self.product_id,))
         self.cc.execute('DELETE FROM crawl_task_unit WHERE task_id=%s', (self.task_id,))
         self.cc.execute('DELETE FROM crawl_task WHERE id=%s', (self.task_id,))
+        self.pc.execute('DELETE FROM product_index_record WHERE product_id=%s', (self.product_id,))
         self.pc.execute('DELETE FROM document WHERE product_id=%s OR (product_id IS NULL AND download_url=%s)', (self.product_id, self.candidate['downloadUrl']))
         self.pc.execute('DELETE FROM product WHERE id=%s', (self.product_id,))
         if self.other_product_id is not None:
@@ -410,6 +417,9 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
         candidate = {**self.candidate, 'type': 'cash_value_table'}
         await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        original = products.get(self.product_id)['sources']
+        self.assertEqual(len(original), 1)
         stored_keys = set(self.ingestion.storage.objects)
         large_url = candidate['downloadUrl'] + '?large=1'
         requests = []
@@ -437,6 +447,9 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                                              'download_url': large_url, 'source_page_url': candidate['sourcePageUrl']})
         self.cc.execute("SELECT status,reason FROM product_document_status WHERE product_id=%s AND type='cash_value_table'", (self.product_id,))
         self.assertEqual(self.cc.fetchone(), {'status': 'downloaded', 'reason': None})
+        detail = products.get(self.product_id)
+        self.assertEqual(detail['sources'], original)
+        self.assertEqual(detail['materials'][2]['officialResult']['status'], 'downloaded')
 
     async def test_cancel_inflight_candidate_stops_download_before_persistence(self):
         started, stopped = asyncio.Event(), asyncio.Event()
@@ -603,7 +616,12 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.pc.fetchone()['n'], 0 if kind == 'aia' else 1)
                 self.cc.execute('SELECT type,status FROM product_document_status WHERE product_id=%s', (self.product_id,))
                 status = 'attribution_pending' if kind == 'aia' else 'downloaded'
-                self.assertEqual([(row['type'], row['status']) for row in self.cc.fetchall()], [('clause', status)])
+                self.assertEqual({row['type']: row['status'] for row in self.cc.fetchall()}, {
+                    'clause': status,
+                    'rate_table': 'search_failed',
+                    'cash_value_table': 'search_failed',
+                    'prospectus': 'search_failed',
+                })
                 if kind == 'aia':
                     self.cc.execute('SELECT payload FROM review_item WHERE task_id=%s', (self.task_id,))
                     payload = json.loads(self.cc.fetchone()['payload'])
@@ -651,6 +669,55 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.cc.execute("SELECT COUNT(*) AS n FROM review_item WHERE task_id=%s AND type='document_attribution'", (self.task_id,))
         self.assertEqual(self.cc.fetchone()['n'], 0)
 
+    async def test_detail_reads_four_association_and_official_outcomes_after_collection(self):
+        from fastapi.testclient import TestClient
+        from baoxian_api.app import create_app
+
+        evidence = {'disclosures': {
+            'clause': {'status': 'not_disclosed'},
+            'rate_table': {'status': 'disclosed'},
+            'cash_value_table': {'status': 'not_disclosed'},
+            'prospectus': {'status': 'unknown', 'reason': 'field_missing'},
+        }}
+        self.pc.execute(
+            "INSERT INTO product_index_record (product_id,company_id,source_key,association_record_id,name,normalized_name,"
+            "sales_status,status_fetched_at,source_url,category_code,category_name,detail_evidence) "
+            "VALUES (%s,%s,%s,%s,%s,%s,'on_sale',UTC_TIMESTAMP(),'https://example.test/index','test','测试',%s)",
+            (self.product_id, self.company_id, self.name, self.name, self.name, self.name, json.dumps(evidence)),
+        )
+        missing_pdf = {**self.candidate, 'type': 'prospectus', 'downloadUrl': 'https://example.test/missing.pdf'}
+        candidates = [self.candidate, missing_pdf]
+        download_success = self.ingestion.download
+
+        async def download(url, **kwargs):
+            if url == missing_pdf['downloadUrl']:
+                return {'ok': False, 'reason': 'http', 'message': 'HTTP 503'}
+            return await download_success(url, **kwargs)
+
+        class Adapter:
+            async def discover_documents(self, company, products):
+                return {'candidates': candidates, 'searchedPages': ['https://example.test/list'], 'pageFailures': []}
+
+        self.ingestion.download = download
+        await CompanyDocumentProcessor(test_crawl_url(), Adapter(), self.ingestion, self.review).process(self.task_id)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        with TestClient(create_app(internal_api_token='token', product_service=products)) as client:
+            response = client.get(f'/api/products/{self.product_id}', headers={'Authorization': 'Bearer token'})
+        self.assertEqual(response.status_code, 200)
+        detail = response.json()
+        self.assertEqual([
+            (row['type'], row['associationDisclosure']['status'], row['officialResult']['status'])
+            for row in detail['materials']
+        ], [
+            ('clause', 'not_disclosed', 'downloaded'),
+            ('rate_table', 'disclosed', 'disclosed_not_found'),
+            ('cash_value_table', 'not_disclosed', 'not_provided'),
+            ('prospectus', 'unknown', 'download_failed'),
+        ])
+        self.assertEqual(detail['materials'][3]['officialResult']['reason'], 'http: HTTP 503')
+        self.assertEqual(detail['materials'][3]['officialResult']['taskId'], self.task_id)
+        self.assertEqual([source['type'] for source in detail['sources']], ['clause'])
+
     async def test_first_directory_page_failure_is_reported_on_product_and_task(self):
         class Adapter:
             async def discover_documents(self, company, products): raise RuntimeError('目录超时')
@@ -695,22 +762,26 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         task = self.tasks.get(self.task_id)
         self.assertEqual((task['status'], task['units'][0]['state']), ('partial_failed', 'failed'))
         self.assertIn('page2', task['units'][0]['lastError'])
-        self.cc.execute('SELECT COUNT(*) AS n FROM product_document_status WHERE product_id=%s', (self.product_id,))
-        self.assertEqual(self.cc.fetchone()['n'], 0)
         detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
         self.assertEqual(detail['integrationStatus'], 'partial_failed')
+        self.assertEqual([row['officialResult']['status'] for row in detail['materials']], ['search_failed'] * 4)
+        self.assertTrue(all('page2' in row['officialResult']['reason'] for row in detail['materials']))
 
     async def test_complete_empty_search_replaces_prior_download_failure_with_not_found(self):
-        self.cc.execute("INSERT INTO product_document_status (product_id,type,status,reason,task_id) VALUES (%s,'clause','download_failed','旧任务下载失败',%s)", (self.product_id, self.task_id + 900000))
         class Adapter:
             async def discover_documents(self, company, products):
                 return {'candidates': [], 'searchedPages': ['https://example.test/list'], 'pageFailures': []}
-        await CompanyDocumentProcessor(test_crawl_url(), Adapter(), self.ingestion, self.review).process(self.task_id)
-        self.cc.execute("SELECT status,reason,task_id FROM product_document_status WHERE product_id=%s AND type='clause'", (self.product_id,))
-        self.assertEqual(self.cc.fetchone(), {'status': 'not_found', 'reason': None, 'task_id': self.task_id})
-        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
-        self.assertEqual(next(item['status'] for item in detail['materials'] if item['type'] == 'clause'), 'not_found')
-        self.assertEqual(self.tasks.get(self.task_id)['status'], 'completed')
+        for previous_task in (None, self.task_id):
+            with self.subTest(previous_task=previous_task):
+                self.cc.execute('DELETE FROM product_document_status WHERE product_id=%s', (self.product_id,))
+                self.cc.execute("INSERT INTO product_document_status (product_id,type,status,reason,task_id) VALUES (%s,'clause','download_failed','上次下载失败',%s)", (self.product_id, previous_task))
+                self.cc.execute("UPDATE crawl_task SET status='queued' WHERE id=%s", (self.task_id,))
+                await CompanyDocumentProcessor(test_crawl_url(), Adapter(), self.ingestion, self.review).process(self.task_id)
+                self.cc.execute("SELECT status,reason,task_id FROM product_document_status WHERE product_id=%s AND type='clause'", (self.product_id,))
+                self.assertEqual(self.cc.fetchone(), {'status': 'not_found', 'reason': None, 'task_id': self.task_id})
+                detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+                self.assertEqual(next(item['status'] for item in detail['materials'] if item['type'] == 'clause'), 'not_found')
+                self.assertEqual(self.tasks.get(self.task_id)['status'], 'completed')
 
     async def test_cancel_during_postprocessing_does_not_complete_task_unit(self):
         tasks, ingestion = self.tasks, self.ingestion

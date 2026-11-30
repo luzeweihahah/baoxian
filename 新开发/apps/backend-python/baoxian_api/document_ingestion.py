@@ -80,7 +80,7 @@ class DocumentIngestionService:
                             task_id=IF(status='downloaded',task_id,VALUES(task_id)),
                             updated_at=IF(status='downloaded',updated_at,UTC_TIMESTAMP()),
                             status=IF(status='downloaded',status,'download_failed')""",
-                        (product_id, candidate['type'], f'{reason}: {message}', task_id),
+                        (product_id, candidate['type'], f'{reason}: {message}'[:512], task_id),
                     )
                 return failure_id
 
@@ -151,23 +151,28 @@ class DocumentIngestionService:
     def _mark_status(self, product_id, kind, status, task_id, reason=None):
         with self.crawl._connect() as connection:
             with connection.cursor() as cursor:
-                cursor.execute('SELECT * FROM product_document_status WHERE product_id=%s AND type=%s LIMIT 1', (product_id, kind))
-                existing = cursor.fetchone()
-                if existing and (existing['status'] == 'downloaded' or status == 'not_found' and existing['task_id'] == task_id):
-                    return
-                if status == 'attribution_pending' and existing:
-                    cursor.execute("UPDATE product_document_status SET status='attribution_pending',task_id=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s", (task_id, existing['id']))
-                else:
-                    cursor.execute('INSERT INTO product_document_status (product_id,type,status,reason,task_id) VALUES (%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE status=VALUES(status),reason=VALUES(reason),task_id=VALUES(task_id),updated_at=UTC_TIMESTAMP()', (product_id, kind, status, reason, task_id))
+                cursor.execute(
+                    """INSERT INTO product_document_status (product_id,type,status,reason,task_id)
+                    VALUES (%s,%s,%s,%s,%s)
+                    ON DUPLICATE KEY UPDATE
+                        reason=IF(status='downloaded',reason,VALUES(reason)),
+                        task_id=IF(status='downloaded',task_id,VALUES(task_id)),
+                        updated_at=IF(status='downloaded',updated_at,UTC_TIMESTAMP()),
+                        status=IF(status='downloaded',status,VALUES(status))""",
+                    (product_id, kind, status, reason[:512] if reason else None, task_id),
+                )
 
     async def mark_not_found(self, product_id, kind, task_id=None):
         await asyncio.to_thread(self._mark_status, product_id, kind, 'not_found', task_id)
 
+    async def mark_search_failed(self, product_id, kind, task_id=None, reason=None):
+        await asyncio.to_thread(self._mark_status, product_id, kind, 'search_failed', task_id, reason)
+
     async def mark_download_failed(self, product_id, kind, task_id=None, reason=None):
         await asyncio.to_thread(self._mark_status, product_id, kind, 'download_failed', task_id, reason)
 
-    async def mark_attribution_pending(self, product_id, kind, task_id=None):
-        await asyncio.to_thread(self._mark_status, product_id, kind, 'attribution_pending', task_id)
+    async def mark_attribution_pending(self, product_id, kind, task_id=None, reason=None):
+        await asyncio.to_thread(self._mark_status, product_id, kind, 'attribution_pending', task_id, reason)
 
     async def set_product_integration_status(self, product_id, status, task_id=None, reason=None):
         def update():

@@ -330,7 +330,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             limit: int | None = Query(default=None, ge=1, le=200),
             offset: int | None = Query(default=None, ge=0),
             materialType: Literal['clause', 'rate_table', 'cash_value_table', 'prospectus'] | None = None,
-            materialStatus: Literal['not_run', 'not_found', 'downloaded', 'download_failed', 'attribution_pending'] | None = None,
+            materialStatus: Literal['not_run', 'not_found', 'downloaded', 'search_failed', 'download_failed', 'attribution_pending'] | None = None,
         ):
             return {"items": product_service.list(company_id=companyId, status=status, q=q, integration_status=integrationStatus, limit=limit, offset=offset, material_type=materialType, material_status=materialStatus)}
 

@@ -23,6 +23,55 @@ FIELDS = {
     'integration_status_updated_at': 'integrationStatusUpdatedAt',
 }
 
+MATERIAL_LABELS = {
+    'clause': '条款', 'rate_table': '费率表', 'cash_value_table': '现金价值表', 'prospectus': '说明书',
+}
+
+
+def _material_detail(kind, label, current_types, statuses, association_records):
+    records = []
+    for record in association_records:
+        evidence = record['detailEvidence'] or {}
+        disclosure = evidence.get('disclosures', {}).get(kind, {})
+        records.append({
+            'associationRecordId': record['associationRecordId'],
+            'status': disclosure.get('status', 'unknown'),
+            'reason': disclosure.get('reason') or (
+                evidence.get('latestAttempt', {}).get('reason') if not disclosure else None
+            ),
+        })
+    states = {record['status'] for record in records}
+    disclosure_status = next(iter(states)) if len(states) == 1 else 'unknown'
+
+    check = statuses.get(kind, {})
+    status = check.get('status')
+    reason, task_id = check.get('reason'), check.get('task_id')
+    if kind in current_types:
+        task_id = task_id if status == 'downloaded' else None
+        status = result = 'downloaded'
+        reason = '协会详情未披露，官网已获取原件' if disclosure_status == 'not_disclosed' else None
+    elif status == 'not_found':
+        result, reason = {
+            'disclosed': ('disclosed_not_found', '已查完官网范围，未见对应附件'),
+            'not_disclosed': ('not_provided', '协会详情明确无附件，官网查全未见'),
+            'unknown': ('not_found', '官网查全未见，协会披露情况未知'),
+        }[disclosure_status]
+    elif status in ('search_failed', 'download_failed', 'attribution_pending'):
+        result = status
+        reason = reason or {
+            'search_failed': '官网目录未能查全',
+            'download_failed': '官网附件下载失败',
+            'attribution_pending': '官网候选资料归属待确认',
+        }[status]
+    else:
+        status = result = 'not_run'
+        reason, task_id = '待查证官网资料', None
+    return {
+        'type': kind, 'label': label, 'status': status,
+        'associationDisclosure': {'status': disclosure_status, 'records': records},
+        'officialResult': {'status': result, 'reason': reason, 'taskId': task_id},
+    }
+
 
 class ProductNotFoundError(Exception):
     pass
@@ -110,8 +159,7 @@ class MySQLProductService(MySQLCompanyService):
             conditions.append('COALESCE(p.confirmed_name, p.name) LIKE %s')
             args.append('%' + q.strip() + '%')
         if material_status is not None:
-            types = ('clause', 'rate_table', 'cash_value_table', 'prospectus')
-            selected = (material_type,) if material_type else types
+            selected = (material_type,) if material_type else tuple(MATERIAL_LABELS)
             placeholders = ','.join(['%s'] * len(selected))
             with self._connect() as product_connection:
                 with product_connection.cursor() as cursor:
@@ -165,8 +213,8 @@ class MySQLProductService(MySQLCompanyService):
             raise ProductNotFoundError(product_id)
         with self._crawl._connect() as connection:
             with connection.cursor() as cursor:
-                cursor.execute('SELECT type, status FROM product_document_status WHERE product_id = %s', (product_id,))
-                statuses = {row['type']: row['status'] for row in cursor.fetchall()}
+                cursor.execute('SELECT type, status, reason, task_id FROM product_document_status WHERE product_id = %s', (product_id,))
+                statuses = {row['type']: row for row in cursor.fetchall()}
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute('SELECT * FROM document WHERE product_id = %s ORDER BY updated_at DESC', (product_id,))
@@ -192,8 +240,6 @@ class MySQLProductService(MySQLCompanyService):
                 'linkStatus': doc['link_status'], 'mimeType': doc['mime_type'], 'size': doc['size'],
             })
         current_types = {row['type'] for row in sources if row['linkStatus'] == 'current'}
-        labels = [('clause', '条款'), ('rate_table', '费率表'), ('cash_value_table', '现金价值表'), ('prospectus', '说明书')]
-        items[0]['materials'] = [{'type': kind, 'label': label, 'status': 'downloaded' if kind in current_types else statuses.get(kind) if statuses.get(kind) in ('not_found', 'download_failed', 'attribution_pending') else 'not_run'} for kind, label in labels]
         items[0]['associationRecords'] = [{
             'associationRecordId': row['association_record_id'], 'salesStatus': row['sales_status'],
             'salesStatusRaw': row['sales_status_raw'], 'saleDateRaw': row['sale_date_raw'],
@@ -203,6 +249,10 @@ class MySQLProductService(MySQLCompanyService):
             'filingNumber': row['filing_number'],
             'detailEvidence': json.loads(row['detail_evidence']) if row['detail_evidence'] is not None else None,
         } for row in association_records]
+        items[0]['materials'] = [
+            _material_detail(kind, label, current_types, statuses, items[0]['associationRecords'])
+            for kind, label in MATERIAL_LABELS.items()
+        ]
         items[0]['sources'] = [source for source in sources if source['linkStatus'] == 'current']
         items[0]['history'] = [source for source in sources if source['linkStatus'] == 'historical']
         return items[0]

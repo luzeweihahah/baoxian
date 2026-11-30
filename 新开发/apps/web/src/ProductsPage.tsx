@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 
 import { authHeaders, readError } from './api';
-import ProductDetailPanel from './ProductDetailPanel';
+import ProductDetailPanel, { type ProductDetailData } from './ProductDetailPanel';
 
 interface Product {
   id: number;
@@ -27,42 +27,6 @@ interface Product {
   integrationStatusUpdatedAt: string | null;
 }
 
-interface ProductMaterial {
-  type: string;
-  label: string;
-  status: string;
-}
-
-interface ProductDetail extends Product {
-  statusFetchedAt: string;
-  materials: ProductMaterial[];
-  associationRecords: {
-    associationRecordId: string | null;
-    salesStatus: string;
-    salesStatusRaw: string | null;
-    saleDateRaw: string | null;
-    statusFetchedAt: string;
-    sourceUrl: string;
-    categoryName: string;
-    officialProductCode: string | null;
-    filingNumber: string | null;
-  }[];
-  sources: ProductSource[];
-  history: ProductSource[];
-}
-
-interface ProductSource {
-  id: number;
-  documentId: number;
-  type: string;
-  mimeType?: string;
-  sourceUrl: string;
-  downloadUrl: string;
-  snapshotKey: string;
-  fetchedAt: string;
-  linkStatus: string;
-}
-
 const statusLabels: Record<string, string> = {
   on_sale: '在售',
   off_sale: '停售',
@@ -75,6 +39,7 @@ const materialStatusLabels: Record<string, string> = {
   not_run: '尚未执行',
   not_found: '未找到',
   downloaded: '已下载',
+  search_failed: '官网读取失败',
   download_failed: '下载失败',
   attribution_pending: '归属待确认',
 };
@@ -103,7 +68,7 @@ export default function ProductsPage({ token }: { token: string }) {
   const [editName, setEditName] = useState('');
   const [editStatus, setEditStatus] = useState('');
   const [editNote, setEditNote] = useState('');
-  const [detail, setDetail] = useState<ProductDetail | null>(null);
+  const [detail, setDetail] = useState<ProductDetailData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -171,7 +136,7 @@ export default function ProductsPage({ token }: { token: string }) {
         return;
       }
 
-      const data = (await response.json()) as ProductDetail;
+      const data = (await response.json()) as ProductDetailData;
       setDetail(data);
       setEditName(data.confirmedName ?? data.name);
       setEditStatus(data.confirmedSalesStatus ?? data.salesStatus);

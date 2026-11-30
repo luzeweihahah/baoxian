@@ -201,6 +201,34 @@ describe('中台列表交互', () => {
     expect(await screen.findByText('第十一项')).toBeTruthy();
   });
 
+  it('产品详情逐类显示协会披露和官网结果及原因', async () => {
+    const materials = [
+      { type: 'clause', label: '条款', status: 'downloaded', associationDisclosure: { status: 'not_disclosed' }, officialResult: { status: 'downloaded', reason: '协会详情未披露，官网已获取原件' } },
+      { type: 'rate_table', label: '费率表', status: 'not_found', associationDisclosure: { status: 'disclosed' }, officialResult: { status: 'disclosed_not_found', reason: '已查完官网范围，未见对应附件' } },
+      { type: 'cash_value_table', label: '现金价值表', status: 'not_found', associationDisclosure: { status: 'not_disclosed' }, officialResult: { status: 'not_provided', reason: '协会详情明确无附件，官网查全未见' } },
+      { type: 'prospectus', label: '说明书', status: 'download_failed', associationDisclosure: { status: 'unknown' }, officialResult: { status: 'download_failed', reason: 'HTTP 503' } },
+    ];
+    const product = { id: 1, name: '四类资料产品', companyName: '测试公司', salesStatus: 'on_sale', sameNameCount: 1, categoryName: '人寿', integrationStatus: 'partial_failed', sourceUrl: 'https://example.test', materials, sources: [], history: [], associationRecords: [], statusFetchedAt: '2026-11-10T00:00:00Z' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url === '/api/products/1' ? product : { items: url.startsWith('/api/products?') ? [product] : [] },
+    })));
+    render(<ProductsPage token="test" />);
+    fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+    const table = (await screen.findByRole('columnheader', { name: '协会披露' })).closest('table')!;
+    for (const [name, disclosure, result, reason] of [
+      ['条款', '明确未披露', '已获取原件', '协会详情未披露，官网已获取原件'],
+      ['费率表', '已披露', '已披露未找到', '已查完官网范围，未见对应附件'],
+      ['现金价值表', '明确未披露', '明确未提供', '协会详情明确无附件，官网查全未见'],
+      ['说明书', '未知', '文件下载失败', 'HTTP 503'],
+    ]) {
+      const row = within(table).getByRole('row', { name: new RegExp('^' + name) });
+      expect(within(row).getByText(disclosure)).toBeTruthy();
+      expect(within(row).getByText(result)).toBeTruthy();
+      expect(within(row).getByText(reason)).toBeTruthy();
+    }
+  });
+
   it('官网发现详情显示公司结果与当前官网，不展示内部单元名', async () => {
     const task = { id: 91, type: 'company_site_discovery', status: 'completed', scope: { category: { code: 'company_site', name: '公司官网发现' }, companies: [{ id: 6, name: '测试人寿' }] }, createdAt: '2026-11-10T00:00:00Z' };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
