@@ -1,3 +1,4 @@
+import json
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 from test_company_api import test_database_url
 from test_product_api import test_crawl_url
 from baoxian_api.app import create_app
+from baoxian_api.association_detail import inspect_association_detail
 from baoxian_api.companies import MySQLCompanyService
 from baoxian_api.ingestion import ProductIngestionService
 from baoxian_api.products import MySQLProductService
@@ -186,23 +188,153 @@ class ProductIngestionTests(unittest.TestCase):
         self.assertEqual(len({row['productId'] for row in results}), 1)
         self.assertEqual(sum(row['status'] == 'inserted' for row in results), 1)
 
-    def test_same_termsno_keeps_id_when_company_name_is_corrected(self):
+    def detail_attempt(self, termsno, *company_names, filing='甲公司[2026]终身寿险100号', clause='terms-a.pdf'):
+        payload = {
+            'termsno': termsno,
+            'prodVo': {'base': [
+                *({'name': '公司名称：', 'value': name} for name in company_names),
+                {'name': '产品条款文字编码：', 'value': filing},
+            ]},
+            'termsVo': {'termsfiletype': '03', 'termsfilename': clause, 'file': []},
+        }
+        snapshot = inspect_association_detail(
+            termsno, payload, source_url='https://example.test/detail', fetched_at='2026-11-07T06:00:00Z',
+        )
+        return {'termsno': termsno, 'latestAttempt': {
+            **snapshot['detail'], 'company': snapshot['company'], 'filing': snapshot['filing'],
+            'disclosures': snapshot['disclosures'],
+        }}
+
+    def test_first_detail_company_conflict_is_effective_and_missing_is_distinct(self):
+        products = MySQLProductService(self.database_url, test_crawl_url())
+        missing = self.record('公司字段缺失', 'missing')
+        missing_id = self.service.upsert(
+            missing, self.category, detail_evidence=self.detail_attempt(missing['sourceRecordId']),
+        )['productId']
+        detail = products.get(missing_id)['associationRecords'][0]['detailEvidence']
+        self.assertEqual(detail['company']['status'], 'missing')
+        self.assertEqual(detail['filing']['status'], 'structured_only')
+
+        record = self.record('公司字段冲突', 'conflict')
+        other = self.company + '-other'
+        evidence = self.detail_attempt(record['sourceRecordId'], self.company, other)
+        product_id = self.service.upsert(record, self.category, detail_evidence=evidence)['productId']
+        product = products.get(product_id)
+        detail = product['associationRecords'][0]['detailEvidence']
+        company = detail['company']
+        self.assertEqual(company['status'], 'conflict')
+        self.assertIsNone(company['raw'])
+        self.assertEqual([item['raw'] for item in company['evidence']], [self.company, other])
+        self.assertNotIn('filing', detail)
+        self.assertEqual(detail['latestAttempt']['filing']['status'], 'structured_only')
+        catalog = {item['id']: item for item in products.list_catalog_products(product['companyId'])}
+        self.assertEqual(catalog[product_id]['filingEvidence'][0]['filing']['status'], 'company_conflict')
+
+    def test_detail_company_conflict_stays_effective_until_owner_is_confirmed(self):
+        products = MySQLProductService(self.database_url, test_crawl_url())
+        record = self.record('复核公司产品', 'R1')
+        termsno = record['sourceRecordId']
+        prior = self.detail_attempt(termsno, self.company)
+        product_id = self.service.upsert(record, self.category, detail_evidence=prior)['productId']
+        product = products.get(product_id)
+        previous = product['associationRecords'][0]['detailEvidence']
+
+        other = self.company + '-other'
+        conflict = self.detail_attempt(
+            termsno, self.company, other, filing='乙公司[2026]终身寿险200号', clause='terms-b.pdf',
+        )
+        self.service.upsert(record, self.category, detail_evidence=conflict)
+        conflicted = products.get(product_id)['associationRecords'][0]['detailEvidence']
+        self.assertEqual(conflicted['company']['status'], 'conflict')
+        self.assertEqual(conflicted['company']['raw'], self.company)
+        self.assertEqual(conflicted['company']['confirmed'], previous['company'])
+        self.assertEqual(conflicted['filing'], previous['filing'])
+        self.assertEqual(conflicted['disclosures'], previous['disclosures'])
+
+        failed = {'termsno': termsno, 'latestAttempt': {'status': 'failed', 'reason': 'timeout'}}
+        for patch in (failed, self.detail_attempt(termsno)):
+            self.service.update_association_detail(termsno, patch)
+            detail = products.get(product_id)['associationRecords'][0]['detailEvidence']
+            self.assertEqual(detail['latestAttempt'], patch['latestAttempt'])
+            self.assertEqual(detail['company'], conflicted['company'])
+        # A manual refresh naming only the other entity still contradicts the indexed owner.
+        self.service.update_association_detail(termsno, self.detail_attempt(termsno, other))
+        detail = products.get(product_id)['associationRecords'][0]['detailEvidence']
+        self.assertEqual(detail['company']['status'], 'conflict')
+        self.assertEqual(detail['company']['confirmed'], previous['company'])
+        self.assertEqual(detail['filing'], previous['filing'])
+        with self.assertRaisesRegex(ValueError, '详情编号与协会索引不一致'):
+            self.service.update_association_detail(termsno, self.detail_attempt('other-record', self.company))
+        self.assertEqual(products.get(product_id)['associationRecords'][0]['detailEvidence'], detail)
+
+        resolved = self.detail_attempt(termsno, self.company, f' {self.company} ', clause='terms-a-v2.pdf')
+        self.service.update_association_detail(termsno, resolved)
+        product = products.get(product_id)
+        detail = product['associationRecords'][0]['detailEvidence']
+        self.assertEqual(detail['company']['status'], 'confirmed')
+        self.assertEqual(detail['company']['raw'], self.company)
+        self.assertEqual(detail['disclosures']['clause']['attachments'][0]['attachment_id'], 'terms-a-v2.pdf')
+        catalog, = products.list_catalog_products(product['companyId'])
+        self.assertEqual(catalog['filingEvidence'][0]['filing']['status'], 'structured_only')
+
+    def test_same_termsno_company_change_only_enters_identity_review(self):
+        products = MySQLProductService(self.database_url, test_crawl_url())
+        reporter = MySQLReviewReporter(test_crawl_url(), self.database_url)
         record = self.record('公司更名产品', 'R1')
-        product_id = self.service.upsert(record, self.category)['productId']
+        termsno = record['sourceRecordId']
+        product_id = self.service.upsert(
+            record, self.category, detail_evidence=self.detail_attempt(termsno, self.company),
+        )['productId']
+        self.cursor.execute(
+            'INSERT INTO document (sha256,filename,mime_type,size,storage_key,product_id,type) VALUES (%s,%s,%s,%s,%s,%s,%s)',
+            (uuid4().hex, 'terms-a.pdf', 'application/pdf', 10, 'terms-a', product_id, 'clause'),
+        )
+        document_id = self.cursor.lastrowid
+        task_id = int(uuid4().int % 1000000000000) + 1000000000000
         corrected_company = self.company + '-corrected'
-        try:
-            changed = self.service.upsert({**record, 'companyName': corrected_company}, self.category)
-            self.assertEqual(changed, {'status': 'updated', 'productId': product_id})
-            product = MySQLProductService(self.database_url, test_crawl_url()).get(product_id)
-            self.assertEqual(product['companyName'], corrected_company)
-            self.assertEqual(len(product['associationRecords']), 1)
-        finally:
-            self.cursor.execute('SELECT id FROM company WHERE name=%s', (corrected_company,))
-            company = self.cursor.fetchone()
-            if company:
-                self.cursor.execute('DELETE FROM product_index_record WHERE company_id=%s', (company['id'],))
-                self.cursor.execute('DELETE FROM product WHERE company_id=%s', (company['id'],))
-                self.cursor.execute('DELETE FROM company WHERE id=%s', (company['id'],))
+        with reporter._connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO document_snapshot (document_id, product_ids, source_url, download_url, snapshot_key, fetched_at) '
+                'VALUES (%s,%s,%s,%s,%s,UTC_TIMESTAMP())',
+                (document_id, json.dumps([product_id]), 'https://a.example.test/terms',
+                 'https://a.example.test/terms.pdf', 'terms-a-snapshot'),
+            )
+            snapshot_id = cursor.lastrowid
+            try:
+                original = products.get(product_id)
+                original_catalog = products.list_catalog_products(original['companyId'])
+                self.assertEqual(original['sources'][0]['id'], snapshot_id)
+                self.assertEqual([row['id'] for row in original_catalog], [product_id])
+                changed = self.service.upsert(
+                    {**record, 'companyName': corrected_company, 'sourceUrl': 'https://b.example.test/list'},
+                    self.category, detail_evidence=self.detail_attempt(termsno, corrected_company, clause='terms-b.pdf'),
+                )
+                self.assertEqual(changed['status'], 'ambiguous')
+                self.assertEqual(changed['incoming']['sourceRecordId'], termsno)
+                self.assertEqual([candidate['id'] for candidate in changed['candidates']], [product_id])
+                self.cursor.execute('SELECT id FROM company WHERE name=%s', (corrected_company,))
+                self.assertIsNone(self.cursor.fetchone())
+
+                self.cursor.execute('INSERT INTO company (name) VALUES (%s)', (corrected_company,))
+                other_id = self.cursor.lastrowid
+                changed = self.service.upsert({**record, 'companyName': corrected_company}, self.category)
+                self.assertEqual(changed['incoming']['companyId'], other_id)
+                item = reporter.record_product_identity(task_id, changed['incoming'], changed['candidates'])
+                for resolution in ({'action': 'merge', 'productId': product_id}, {'action': 'new'}):
+                    with self.assertRaises(InvalidReviewResolutionError):
+                        reporter.resolve(item['id'], resolution)
+                self.assertEqual(products.get(product_id), original)
+                self.assertEqual(products.list_catalog_products(original['companyId']), original_catalog)
+                self.assertEqual(products.list_catalog_products(other_id), [])
+            finally:
+                cursor.execute('DELETE FROM review_item WHERE task_id=%s', (task_id,))
+                cursor.execute('DELETE FROM document_snapshot WHERE id=%s', (snapshot_id,))
+                self.cursor.execute('DELETE FROM document WHERE id=%s', (document_id,))
+                self.cursor.execute('SELECT id FROM company WHERE name=%s', (corrected_company,))
+                if company := self.cursor.fetchone():
+                    self.cursor.execute('DELETE FROM product_index_record WHERE product_id=%s', (product_id,))
+                    self.cursor.execute('DELETE FROM product WHERE id=%s', (product_id,))
+                    self.cursor.execute('DELETE FROM company WHERE id=%s', (company['id'],))
 
     def test_manual_missing_id_merge_cannot_replace_a_termsno(self):
         reporter = MySQLReviewReporter(test_crawl_url(), self.database_url)

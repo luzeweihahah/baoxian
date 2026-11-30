@@ -6,6 +6,14 @@ from datetime import datetime, timezone
 from pymysql import IntegrityError, OperationalError
 
 from .companies import MySQLCompanyService
+from .company_adapter import normalize_text
+
+
+REVIEW_CANDIDATE_FIELDS = {
+    'id': 'id', 'name': 'name', 'sales_status': 'salesStatus',
+    'sales_status_raw': 'salesStatusRaw', 'association_record_id': 'associationRecordId',
+    'confirmed_name': 'confirmedName', 'confirmed_sales_status': 'confirmedSalesStatus',
+}
 
 
 def clean_whitespace(value):
@@ -46,20 +54,50 @@ class ProductIngestionService(MySQLCompanyService):
         cursor.execute('UPDATE product SET same_name_count=%s WHERE company_id=%s AND normalized_name=%s', (count, company_id, normalized))
 
     @staticmethod
-    def _merge_detail_evidence(source, patch):
+    def _effective_company(previous, attempt, company_name):
+        if attempt is None:
+            return previous
+        raw = attempt.get('raw')
+        owner = normalize_text(company_name)
+        if attempt.get('status') == 'conflict' or (raw and normalize_text(raw) != owner):
+            confirmed = previous.get('confirmed', previous)
+            confirmed_raw = confirmed.get('raw')
+            company = {**attempt, 'status': 'conflict', 'raw': None}
+            if confirmed_raw and normalize_text(confirmed_raw) == owner:
+                company['raw'] = confirmed_raw
+                company['confirmed'] = confirmed
+            return company
+        if raw:
+            return {**attempt, 'status': 'confirmed'}
+        return previous or {**attempt, 'status': 'missing'}
+
+    @classmethod
+    def _merge_detail_evidence(cls, source, patch, company_name, termsno):
+        if 'termsno' in patch and patch['termsno'] != termsno:
+            raise ValueError(f'详情编号与协会索引不一致：{termsno}')
         previous = json.loads(source['detail_evidence']) if source and source['detail_evidence'] else {}
         current = {**previous, **patch}
+        latest = patch.get('latestAttempt', {})
+        company = cls._effective_company(previous.get('company') or {},
+                                         latest.get('company', patch.get('company')), company_name)
+        if company:
+            current['company'] = company
+        if company.get('status') == 'conflict':
+            # Keep the new attempt for review without applying another entity's materials.
+            for key in ('filing', 'disclosures'):
+                if key in previous:
+                    current[key] = previous[key]
+                else:
+                    current.pop(key, None)
+            return json.dumps(current, ensure_ascii=False)
         if 'disclosures' in patch:
             current['disclosures'] = {**previous.get('disclosures', {}), **patch['disclosures']}
-        latest = patch.get('latestAttempt', {})
         if 'disclosures' in latest:
             effective = dict(current.get('disclosures', {}))
             for kind, disclosure in latest['disclosures'].items():
                 if disclosure['status'] != 'unknown' or effective.get(kind, {}).get('status', 'unknown') == 'unknown':
                     effective[kind] = disclosure
             current['disclosures'] = effective
-        if latest.get('company', {}).get('raw') is not None:
-            current['company'] = latest['company']
         filing = latest.get('filing')
         earlier = current.get('filing', {})
         if filing and (filing['status'] != 'missing' or not earlier):
@@ -78,12 +116,17 @@ class ProductIngestionService(MySQLCompanyService):
     def update_association_detail(self, termsno, patch):
         with self._connect() as connection, connection.cursor() as cursor:
             connection.begin()
-            cursor.execute('SELECT id,detail_evidence FROM product_index_record WHERE source_key=%s FOR UPDATE',
-                           ('association:' + termsno,))
+            cursor.execute(
+                'SELECT r.id,r.detail_evidence,c.name AS company_name FROM product_index_record r '
+                'JOIN product p ON p.id=r.product_id AND p.company_id=r.company_id '
+                'JOIN company c ON c.id=r.company_id WHERE r.source_key=%s FOR UPDATE OF r',
+                ('association:' + termsno,),
+            )
             source = cursor.fetchone()
             if source is None:
-                raise ValueError(f'协会记录尚未索引：{termsno}')
-            self._update(cursor, 'product_index_record', source['id'], {'detail_evidence': self._merge_detail_evidence(source, patch)})
+                raise ValueError(f'协会记录尚未索引或公司归属不一致：{termsno}')
+            detail = self._merge_detail_evidence(source, patch, source['company_name'], termsno)
+            self._update(cursor, 'product_index_record', source['id'], {'detail_evidence': detail})
             connection.commit()
 
     def upsert(self, record, category, task_id=None, *, detail_evidence=None):
@@ -142,6 +185,19 @@ class ProductIngestionService(MySQLCompanyService):
                     cursor.execute('SELECT * FROM product WHERE id=%s FOR UPDATE', (source['product_id'],))
                     existing = cursor.fetchone()
                     if record_id:
+                        if company_id != existing['company_id'] or company_id != source['company_id']:
+                            cursor.execute('SELECT name FROM company WHERE id=%s', (existing['company_id'],))
+                            owner_name = cursor.fetchone()['name']
+                            connection.rollback()
+                            cursor.execute('SELECT id FROM company WHERE name=%s', (incoming['companyName'],))
+                            incoming_company = cursor.fetchone()
+                            candidate = {target: existing[column] for column, target in REVIEW_CANDIDATE_FIELDS.items()}
+                            return {
+                                'status': 'ambiguous',
+                                'incoming': {**incoming, 'companyId': incoming_company['id'] if incoming_company else None,
+                                             'identityConflict': 'company_conflict'},
+                                'candidates': [{**candidate, 'companyId': existing['company_id'], 'companyName': owner_name}],
+                            }, None, None
                         cursor.execute(
                             'SELECT id FROM product_index_record WHERE product_id=%s AND id<>%s AND association_record_id IS NOT NULL LIMIT 1',
                             (existing['id'], source['id']),
@@ -161,15 +217,11 @@ class ProductIngestionService(MySQLCompanyService):
                     cursor.execute('SELECT * FROM product WHERE company_id=%s AND normalized_name=%s ORDER BY id', (company_id, normalized))
                     candidates = cursor.fetchall()
                     if candidates:
-                        fields = {
-                            'id': 'id', 'name': 'name', 'sales_status': 'salesStatus',
-                            'sales_status_raw': 'salesStatusRaw', 'association_record_id': 'associationRecordId',
-                            'confirmed_name': 'confirmedName', 'confirmed_sales_status': 'confirmedSalesStatus',
-                        }
                         connection.rollback()
                         return {
                             'status': 'ambiguous', 'incoming': {**incoming, 'companyId': company_id},
-                            'candidates': [{target: row[column] for column, target in fields.items()} for row in candidates],
+                            'candidates': [{target: row[column] for column, target in REVIEW_CANDIDATE_FIELDS.items()}
+                                           for row in candidates],
                         }, None, None
 
                 prior = source or existing or {}
@@ -196,7 +248,9 @@ class ProductIngestionService(MySQLCompanyService):
 
                 source_fields = {**fields, 'product_id': product_id}
                 if detail_evidence is not None:
-                    source_fields['detail_evidence'] = self._merge_detail_evidence(source, detail_evidence)
+                    source_fields['detail_evidence'] = self._merge_detail_evidence(
+                        source, detail_evidence, incoming['companyName'], record_id,
+                    )
                 if source:
                     self._update(cursor, 'product_index_record', source['id'], source_fields)
                 else:

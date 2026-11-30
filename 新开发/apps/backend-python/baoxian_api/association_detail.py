@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from .association import AssociationGatewayError
+from .company_adapter import normalize_text
 
 
 ATTACHMENT_TYPES = {'03': 'clause', '04': 'rate_table', '05': 'cash_value_table', '06': 'prospectus'}
@@ -243,8 +244,14 @@ def _result(termsno, payload, *, source_url, fetched_at, previous, homepage=None
     companies = _base_fields(prod, '公司名称')
     company_evidence = [{**source, 'field': f'prodVo.{path}', 'raw': row.get('value'), 'raw_field': row}
                         for path, row in companies]
-    names = {e['raw'] for e in company_evidence if isinstance(e['raw'], str) and e['raw'].strip()}
-    company = {'raw': next(iter(names)) if len(names) == 1 else None, 'evidence': company_evidence}
+    names = {}
+    for entry in company_evidence:
+        raw = entry['raw']
+        if isinstance(raw, str) and raw.strip():
+            names.setdefault(normalize_text(raw), raw)
+    company_status = 'missing' if not names else 'reported' if len(names) == 1 else 'conflict'
+    company = {'status': company_status, 'raw': next(iter(names.values())) if len(names) == 1 else None,
+               'evidence': company_evidence}
     earlier = previous['effective_disclosures'] if previous else {}
     effective = {kind: earlier[kind] if row['status'] == 'unknown' and kind in earlier
                  and earlier[kind]['status'] != 'unknown' else row

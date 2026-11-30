@@ -88,6 +88,9 @@ class AssociationOperatorTests(unittest.IsolatedAsyncioTestCase):
             if path == 'getHtmlData':
                 self.assertEqual(request.url.params['termsno'], TAIPING)
                 detail = recorded('taiping')
+                for field in detail['prodVo']['base']:
+                    if field.get('name', '').rstrip('：:') == '公司名称':
+                        field['value'] = marker
                 if partial:
                     detail['termsVo'].pop('file')
                 return httpx.Response(200, json={'code': 200, 'data': encrypt_payload(json.dumps(detail))})

@@ -77,6 +77,9 @@ class IndexWorkerTests(unittest.IsolatedAsyncioTestCase):
                 if (termsno == DAJIA and detail_phase == 'initial') or detail_phase == 'network_error':
                     raise httpx.ConnectError('controlled failure')
                 detail = recorded('taiping' if termsno == TAIPING else 'dajia')
+                for field in detail['prodVo']['base']:
+                    if field.get('name', '').rstrip('：:') == '公司名称':
+                        field['value'] = self.marker
                 if detail_phase == 'partial':
                     detail['termsVo'].pop('file')
                     detail['prodVo'].pop('base')
