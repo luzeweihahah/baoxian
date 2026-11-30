@@ -261,6 +261,48 @@ describe('中台列表交互', () => {
     expect(fetchMock.mock.calls.find((call) => call[1]?.method === 'POST')?.[1]?.body).toBe(JSON.stringify({ action: 'select_site', siteUrl: 'https://candidate.example' }));
   });
 
+  it('法人冲突显示双方归属并仅提供保留原归属的操作', async () => {
+    const incoming = {
+      companyName: '来源保司', name: '测试产品', salesStatus: 'on_sale',
+      sourceUrl: 'https://association.example/terms-1', sourceRecordId: 'terms-1',
+      category: { name: '人寿保险' },
+    };
+    const candidates = [{ id: 10, name: '测试产品', salesStatus: 'on_sale', companyName: '原保司' }];
+    const items = [
+      { id: 8, type: 'product_identity', payload: { incoming: { ...incoming, identityConflict: 'company_conflict' }, candidates } },
+      { id: 9, type: 'product_identity', payload: { incoming: { ...incoming, name: '普通身份待确认' }, candidates } },
+    ];
+    let submitted = false;
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+      if (options?.method === 'POST') submitted = true;
+      return {
+        ok: true,
+        json: async () => ({ items: url.includes('?status=pending') ? items.slice(submitted ? 1 : 0) : [] }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ReviewPage token="test" />);
+
+    const conflict = within((await screen.findByText('来源保司 · 测试产品')).closest('article')!);
+    expect(conflict.getByText(/协会编号 terms-1/)).toBeTruthy();
+    expect(conflict.getByText(/原保司.*#10/)).toBeTruthy();
+    expect(conflict.queryByRole('radio')).toBeNull();
+    const keep = conflict.getByRole('button', { name: '保留原归属并关闭' });
+    expect(conflict.getAllByRole('button')).toEqual([keep]);
+
+    const ordinary = within(screen.getByText('来源保司 · 普通身份待确认').closest('article')!);
+    expect(ordinary.getByRole('button', { name: '合并到选中候选' })).toBeTruthy();
+    expect(ordinary.getByRole('button', { name: '作为新产品' })).toBeTruthy();
+
+    fireEvent.click(keep);
+    expect(await screen.findByText('已保留原归属并关闭本次冲突')).toBeTruthy();
+    expect(screen.queryByText('来源保司 · 测试产品')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith('/api/review-items/8/resolve', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ action: 'keep' }),
+    }));
+  });
+
   it.each([
     { identityIds: [17647, 17648], expectedIds: [17647, 17648], selectedId: 17648 },
     { identityIds: undefined, expectedIds: [17647], selectedId: 17647 },

@@ -285,13 +285,14 @@ class ProductIngestionTests(unittest.TestCase):
         product_id = self.service.upsert(
             record, self.category, detail_evidence=self.detail_attempt(termsno, self.company),
         )['productId']
+        corrected_company = self.company + '-corrected'
+        self.service.update_association_detail(termsno, self.detail_attempt(termsno, corrected_company))
         self.cursor.execute(
             'INSERT INTO document (sha256,filename,mime_type,size,storage_key,product_id,type) VALUES (%s,%s,%s,%s,%s,%s,%s)',
             (uuid4().hex, 'terms-a.pdf', 'application/pdf', 10, 'terms-a', product_id, 'clause'),
         )
         document_id = self.cursor.lastrowid
         task_id = int(uuid4().int % 1000000000000) + 1000000000000
-        corrected_company = self.company + '-corrected'
         with reporter._connect() as connection, connection.cursor() as cursor:
             cursor.execute(
                 'INSERT INTO document_snapshot (document_id, product_ids, source_url, download_url, snapshot_key, fetched_at) '
@@ -301,10 +302,15 @@ class ProductIngestionTests(unittest.TestCase):
             )
             snapshot_id = cursor.lastrowid
             try:
+                cursor.execute('SELECT * FROM document_snapshot WHERE id=%s', (snapshot_id,))
+                original_snapshot = cursor.fetchone()
+                self.cursor.execute('SELECT * FROM document WHERE id=%s', (document_id,))
+                original_document = self.cursor.fetchone()
                 original = products.get(product_id)
                 original_catalog = products.list_catalog_products(original['companyId'])
                 self.assertEqual(original['sources'][0]['id'], snapshot_id)
                 self.assertEqual([row['id'] for row in original_catalog], [product_id])
+                self.assertEqual(original_catalog[0]['filingEvidence'][0]['filing']['status'], 'company_conflict')
                 changed = self.service.upsert(
                     {**record, 'companyName': corrected_company, 'sourceUrl': 'https://b.example.test/list'},
                     self.category, detail_evidence=self.detail_attempt(termsno, corrected_company, clause='terms-b.pdf'),
@@ -314,18 +320,53 @@ class ProductIngestionTests(unittest.TestCase):
                 self.assertEqual([candidate['id'] for candidate in changed['candidates']], [product_id])
                 self.cursor.execute('SELECT id FROM company WHERE name=%s', (corrected_company,))
                 self.assertIsNone(self.cursor.fetchone())
+                self.assertIsNone(changed['incoming']['companyId'])
+                item = reporter.record_product_identity(task_id, changed['incoming'], changed['candidates'])
+
+                app = create_app(internal_api_token='token', review_service=reporter)
+                headers = {'Authorization': 'Bearer token'}
+                url = f"/api/review-items/{item['id']}/resolve"
+                with TestClient(app) as client:
+                    for resolution in ({'action': 'merge', 'productId': product_id},
+                                       {'action': 'new'}, {'action': 'ignore'},
+                                       {'action': 'keep', 'productId': product_id + 1}):
+                        rejected = client.post(url, headers=headers, json=resolution)
+                        self.assertEqual((rejected.status_code, rejected.json()['code']), (400, 'invalid_resolution'))
+
+                    kept = client.post(url, headers=headers, json={'action': 'keep'})
+                    self.assertEqual(kept.status_code, 200, kept.text)
+                    self.assertEqual(kept.json()['product']['id'], product_id)
+                    resolved = kept.json()['item']
+                    self.assertEqual(resolved['status'], 'resolved')
+                    self.assertEqual(resolved['resolution'], 'keep')
+                    self.assertEqual(resolved['resolvedProductId'], product_id)
+                    self.assertEqual(resolved['resolvedBy'], 'internal-token')
+                    self.assertTrue(resolved['resolvedAt'])
+                    self.assertEqual(resolved['payload'], item['payload'])
+
+                    repeated = client.post(url, headers=headers, json={'action': 'keep'})
+                    self.assertEqual((repeated.status_code, repeated.json()['code']), (409, 'review_resolved'))
+                    for status, expected in (('pending', []), ('resolved', [resolved])):
+                        rows = client.get('/api/review-items', headers=headers, params={'status': status}).json()['items']
+                        self.assertEqual([row for row in rows if row['id'] == item['id']], expected)
 
                 self.cursor.execute('INSERT INTO company (name) VALUES (%s)', (corrected_company,))
                 other_id = self.cursor.lastrowid
-                changed = self.service.upsert({**record, 'companyName': corrected_company}, self.category)
-                self.assertEqual(changed['incoming']['companyId'], other_id)
-                item = reporter.record_product_identity(task_id, changed['incoming'], changed['candidates'])
-                for resolution in ({'action': 'merge', 'productId': product_id}, {'action': 'new'}):
-                    with self.assertRaises(InvalidReviewResolutionError):
-                        reporter.resolve(item['id'], resolution)
+                replay = self.service.upsert({**record, 'companyName': corrected_company}, self.category)
+                self.assertEqual(replay['status'], 'ambiguous')
+                self.assertEqual(replay['incoming']['companyId'], other_id)
+                self.assertEqual(replay['incoming']['identityConflict'], 'company_conflict')
+                self.assertEqual(replay['candidates'], item['payload']['candidates'])
+                reopened = reporter.record_product_identity(task_id, replay['incoming'], replay['candidates'])
+                self.assertNotEqual(reopened['id'], item['id'])
+                self.assertEqual(reopened['status'], 'pending')
                 self.assertEqual(products.get(product_id), original)
                 self.assertEqual(products.list_catalog_products(original['companyId']), original_catalog)
                 self.assertEqual(products.list_catalog_products(other_id), [])
+                cursor.execute('SELECT * FROM document_snapshot WHERE id=%s', (snapshot_id,))
+                self.assertEqual(cursor.fetchone(), original_snapshot)
+                self.cursor.execute('SELECT * FROM document WHERE id=%s', (document_id,))
+                self.assertEqual(self.cursor.fetchone(), original_document)
             finally:
                 cursor.execute('DELETE FROM review_item WHERE task_id=%s', (task_id,))
                 cursor.execute('DELETE FROM document_snapshot WHERE id=%s', (snapshot_id,))
@@ -344,6 +385,8 @@ class ProductIngestionTests(unittest.TestCase):
         task_id = int(uuid4().int % 1000000000000) + 1000000000000
         item = reporter.record_product_identity(task_id, outcome['incoming'], outcome['candidates'])
         try:
+            with self.assertRaises(InvalidReviewResolutionError):
+                reporter.resolve(item['id'], {'action': 'keep'})
             with self.assertRaises(InvalidReviewResolutionError):
                 reporter.resolve(item['id'], {'action': 'merge', 'productId': product_id})
             product = MySQLProductService(self.database_url, test_crawl_url()).get(product_id)

@@ -31,6 +31,34 @@ class MySQLReviewReporter(MySQLCompanyService):
     def _product_table(self, table):
         return self._product_database() + '.\x60' + table + '\x60'
 
+    def _keep_identity_owner(self, cursor, payload, resolution):
+        incoming = payload['incoming']
+        source_key, termsno = ProductIngestionService._source_key(
+            incoming.get('companyId'), incoming, incoming.get('normalizedName'),
+        )
+        if not termsno:
+            raise InvalidReviewResolutionError('待确认项缺少协会编号')
+
+        source_table = self._product_table('product_index_record')
+        cursor.execute(
+            f'SELECT product_id, company_id FROM {source_table} WHERE source_key=%s FOR UPDATE',
+            (source_key,),
+        )
+        source = cursor.fetchone()
+        if not source or not any(
+            candidate.get('id') == source['product_id'] and candidate.get('companyId') == source['company_id']
+            for candidate in payload['candidates']
+        ):
+            raise InvalidReviewResolutionError('协会编号的当前归属与待确认项不一致')
+        if resolution.get('productId') not in (None, source['product_id']):
+            raise InvalidReviewResolutionError('保留原归属时不能指定其他产品')
+        product_table = self._product_table('product')
+        cursor.execute(f'SELECT * FROM {product_table} WHERE id=%s FOR UPDATE', (source['product_id'],))
+        product = cursor.fetchone()
+        if not product or product['company_id'] != source['company_id']:
+            raise InvalidReviewResolutionError('协会编号的当前归属与待确认项不一致')
+        return public_row(product)
+
     def resolve(self, item_id, resolution, operator='internal-token'):
         with self._connect() as connection:
             try:
@@ -80,6 +108,12 @@ class MySQLReviewReporter(MySQLCompanyService):
                         product_ids = json.loads(snapshot['product_ids']) if isinstance(snapshot['product_ids'], str) else snapshot['product_ids']
                         if resolved_product_id not in product_ids:
                             cursor.execute('UPDATE document_snapshot SET product_ids=%s WHERE id=%s', (json.dumps([*product_ids, resolved_product_id]), source_id))
+                        status = 'resolved'
+                    elif kind == 'product_identity' and payload['incoming'].get('identityConflict') == 'company_conflict':
+                        if action != 'keep':
+                            raise InvalidReviewResolutionError('协会编号的法人冲突只能保留原归属')
+                        product = self._keep_identity_owner(cursor, payload, resolution)
+                        resolved_product_id = product['id']
                         status = 'resolved'
                     elif kind == 'product_identity' and action in ('merge', 'new'):
                         if self.product is None: raise RuntimeError('缺少产品数据库配置')
