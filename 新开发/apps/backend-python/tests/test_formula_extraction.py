@@ -9,6 +9,7 @@ from baoxian_api.agent_runtime import formula_extraction
 
 
 def document(number, kind, layout, *, expected=1):
+    layout = {'source_sha256': 'a' * 64, **layout}
     return {'document_id': number, 'type': kind, 'source_sha256': 'a' * 64,
             'layout_schema': layout['schema'], 'layout_sha256': 'b' * 64, 'layout': layout,
             'coverage': {'status': 'partial' if expected > 1 else 'complete', 'expected_pages': expected,
@@ -89,7 +90,7 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
     async def test_cash_value_fit_checks_held_out_original_cell(self):
         cash = document(6, 'cash_value_table', {
             'schema': 'mapping-input-v1', 'pages': [{'page': 1}],
-            'tables': [{'table_id': 'cash-1', 'page': 1, 'column_count': 2,
+            'contexts': [], 'tables': [{'table_id': 'cash-1', 'page': 1, 'column_count': 2,
                         'grid': [[['1', 1, 1], ['20', 1, 1]], [['2', 1, 1], ['31', 1, 1]],
                                  [['3', 1, 1], ['40', 1, 1]]]}],
         })
