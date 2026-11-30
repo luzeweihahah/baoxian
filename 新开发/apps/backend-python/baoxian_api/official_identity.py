@@ -5,6 +5,28 @@ from collections import Counter, defaultdict
 from .company_adapter import normalize_text
 
 
+def row_terms_proof(candidate):
+    if candidate.get('matchStatus') == 'matched' and candidate.get('rowTerms'):
+        return candidate['matchEvidence']['rowKey'], candidate['rowTerms']['sha256']
+    return None
+
+
+def catalog_gap_proofs(candidates, absent_materials):
+    """Identify gaps whose absence depends on exactly one verified catalog row."""
+    rows = defaultdict(set)
+    for candidate in candidates:
+        if candidate.get('matchStatus') == 'matched':
+            for product_id in candidate['productIds']:
+                rows[product_id].add(row_terms_proof(candidate))
+    return {key: next(iter(rows[key[0]])) for key in absent_materials
+            if len(rows[key[0]]) == 1 and None not in rows[key[0]]}
+
+
+def catalog_gap_marker(proof, run_marker=None):
+    # Stored on the raw not_found check. Public reasons are derived from the association disclosure.
+    return ':'.join(['catalog_row', *proof, *([run_marker] if run_marker else [])])
+
+
 def _association_code(product):
     records = product.get('filingEvidence', [])
     filings = [record.get('filing') or {} for record in records]

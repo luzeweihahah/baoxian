@@ -8,6 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 from threading import Event
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from ..aia_adapter import AiaAdapter, DOCUMENTS, STATUS_QUERIES, _page_failure
 from ..aia_identity import expand_catalog_products, project_catalog_candidate
@@ -19,6 +20,7 @@ from ..company_registry import domain_matches
 from ..company_worker import CompanyDocumentProcessor, CompanyTaskCancelled, unconfirmed_identity_reasons
 from ..documents import DocumentService, NUMERIC_LAYOUT_TYPES
 from ..ingestion import normalize_product_name
+from ..official_identity import catalog_gap_marker, catalog_gap_proofs, row_terms_proof
 from ..products import MATERIAL_LABELS, MySQLProductService, ProductNotFoundError
 from .hermes_host import run_hermes
 
@@ -93,6 +95,9 @@ class _ProductTask:
         self.resolved_catalog = {}
         self.catalog_pages = {}
         self.row_checks = {}
+        self.gap_proofs = {}
+        self.invalidated_row_proofs = set()
+        self.gap_run_marker = uuid4().hex if scope.crawl_task_id is None else None
         self.attachment_failures = {}
         self.out_of_scope_ids = set()
         self.candidates = {}
@@ -165,21 +170,42 @@ class _ProductTask:
     async def _catalog_absences(self, query):
         scope = query['queryScope']
         if query['failure'] or scope['keyword']:
-            return {}
+            return {}, {}
         page_size = scope['pageSize']
         for status in STATUS_QUERIES:
             total = self.catalog_pages.get((status, 0, page_size), {}).get('totalPages')
             if total is None:
-                return {}
+                return {}, {}
             for index in range(max(1, total)):
                 receipt = self.catalog_pages.get((status, index, page_size))
                 if not receipt or receipt['failure'] or receipt['totalPages'] != total:
-                    return {}
+                    return {}, {}
         resolved, _ = await self._resolve_catalog(page_size)
         query['unconfirmedOfficialIdentities'] = [
             item for item in resolved['unconfirmedOfficialIdentities'] if item['productId'] in scope['productIds']
         ]
-        return self._catalog_gap_outcomes(resolved, scope['productIds'])
+        outcomes = self._catalog_gap_outcomes(resolved, scope['productIds'])
+        proofs = catalog_gap_proofs(resolved['candidates'], (
+            key for key, (status, _) in outcomes.items() if status == 'not_found'
+        ))
+        for key, proof in proofs.items():
+            if proof in self.invalidated_row_proofs:
+                del outcomes[key]
+            else:
+                outcomes[key] = ('not_found', catalog_gap_marker(proof, self.gap_run_marker))
+        return outcomes, proofs
+
+    async def _write_catalog_outcomes(self, outcomes, proofs=None):
+        if not outcomes:
+            return
+        await self.services.processor.record_catalog_outcomes(
+            self.scope.company['id'], outcomes, task_id=self.scope.crawl_task_id,
+        )
+        for key, (status, _) in outcomes.items():
+            if status == 'not_found' and proofs and key in proofs:
+                self.gap_proofs[key] = proofs[key]
+            else:
+                self.gap_proofs.pop(key, None)
 
     def _catalog_gap_outcomes(self, result, product_ids, *, pending_only=False):
         present = {
@@ -262,14 +288,11 @@ class _ProductTask:
             result.get('attachmentFailures', []), writable_ids,
         ), 'outOfScopeProductIds': [pid for pid in self.scope.product_ids if pid not in writable_ids]}
         self.catalog_queries.append(result)
-        outcomes = await self._catalog_absences(result)
+        outcomes, proofs = await self._catalog_absences(result)
         outcomes.update(self._catalog_failure_outcomes(
             [result['failure']] if result['failure'] else [], result['attachmentFailures'], writable_ids,
         ))
-        if outcomes:
-            await self.services.processor.record_catalog_outcomes(
-                self.scope.company['id'], outcomes, task_id=self.scope.crawl_task_id,
-            )
+        await self._write_catalog_outcomes(outcomes, proofs)
         return result
 
     def _candidate_receipt(self, candidate_id, candidate=None):
@@ -289,10 +312,7 @@ class _ProductTask:
                 failures = self._record_attachment_failures(result['attachmentFailures'], writable_ids)
                 outcomes = self._catalog_gap_outcomes(result, writable_ids, pending_only=True)
                 outcomes.update(self._catalog_failure_outcomes(result['pageFailures'], failures, writable_ids))
-                if outcomes:
-                    await self.services.processor.record_catalog_outcomes(
-                        self.scope.company['id'], outcomes, task_id=self.scope.crawl_task_id,
-                    )
+                await self._write_catalog_outcomes(outcomes)
             self.resolved_catalog[cache_key] = result, decisions
         return self.resolved_catalog[cache_key]
 
@@ -346,7 +366,10 @@ class _ProductTask:
             return {'status': 'out_of_scope', 'candidate': self._candidate_receipt(candidate_id, candidate)}
         result = await self.services.processor.acquire_candidate(
             self.scope.company['id'], candidate, task_id=self.scope.crawl_task_id, row_checks=self.row_checks,
+            gap_proofs=self.gap_proofs, run_marker=self.gap_run_marker,
         )
+        if result.get('reason') == 'identity_changed':
+            self.invalidated_row_proofs.add(row_terms_proof(candidate))
         if result.get('matchEvidence'):
             candidate = {**candidate, 'matchStatus': 'ambiguous', 'matchEvidence': result['matchEvidence']}
         result = {**result, 'candidate': self._candidate_receipt(candidate_id, candidate)}

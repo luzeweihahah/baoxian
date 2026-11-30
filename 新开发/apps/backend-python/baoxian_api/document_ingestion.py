@@ -187,12 +187,15 @@ class DocumentIngestionService:
             self._link_existing, product_id, document_id, candidate, task_id, source_id=source_id,
         )
 
-    def _mark_status(self, product_id, kind, status, task_id, reason=None):
+    def _mark_status(self, product_id, kind, status, task_id, reason=None, *, preserve_newer=False):
         with self.crawl._connect() as connection, connection.cursor() as cursor:
-            write_official_result(cursor, product_id, kind, status, task_id, reason)
+            write_official_result(cursor, product_id, kind, status, task_id, reason, preserve_newer=preserve_newer)
 
-    async def mark_not_found(self, product_id, kind, task_id=None):
-        await asyncio.to_thread(self._mark_status, product_id, kind, 'not_found', task_id)
+    async def mark_not_found(self, product_id, kind, task_id=None, *, catalog_proof=None):
+        await asyncio.to_thread(
+            self._mark_status, product_id, kind, 'not_found', task_id, catalog_proof,
+            preserve_newer=catalog_proof is not None,
+        )
 
     async def mark_search_failed(self, product_id, kind, task_id=None, reason=None):
         await asyncio.to_thread(self._mark_status, product_id, kind, 'search_failed', task_id, reason)
@@ -203,7 +206,7 @@ class DocumentIngestionService:
     async def mark_attribution_pending(self, product_id, kind, task_id=None, reason=None):
         await asyncio.to_thread(self._mark_status, product_id, kind, 'attribution_pending', task_id, reason)
 
-    async def set_product_integration_status(self, product_id, status, task_id=None, reason=None):
+    async def set_product_integration_status(self, product_id, status, task_id=None, reason=None, *, company_id=None):
         def update():
             nonlocal status, reason
             with self.product._connect() as connection:
@@ -215,7 +218,12 @@ class DocumentIngestionService:
                         status = 'completed' if complete else 'partial_failed'
                         if not complete and not reason:
                             reason = '四类资料尚未齐全'
-                    cursor.execute('UPDATE product SET integration_status=%s,integration_status_reason=%s,integration_last_task_id=%s,integration_status_updated_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s', (status, reason, task_id, product_id))
+                    sql = 'UPDATE product SET integration_status=%s,integration_status_reason=%s,integration_last_task_id=%s,integration_status_updated_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s'
+                    args = (status, reason, task_id, product_id)
+                    if company_id is not None:
+                        sql += " AND company_id=%s AND integration_status='running' AND integration_last_task_id=%s"
+                        args += (company_id, task_id)
+                    cursor.execute(sql, args)
         await asyncio.to_thread(update)
 
     async def begin_product_integration(self, product_id, task_id):

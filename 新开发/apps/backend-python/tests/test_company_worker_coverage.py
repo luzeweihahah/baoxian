@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import tempfile
@@ -233,6 +234,265 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
                 company_service=Mock(list=Mock(return_value=[company])),
                 product_services=ProductServices(products, Mock(), adapter, processor, Mock()),
             )
+
+    def _changed_catalog(self, *, malformed=False):
+        adapter = self._catalog_with_empty_rates()
+        if malformed:
+            fetch = adapter.gateway.fetch_page.side_effect
+
+            async def fetch_with_bad_cash_value(url, request):
+                result = await fetch(url, request)
+                if json.loads(request['body'])['status'] != '在售':
+                    payload = json.loads(result['html'])
+                    payload['product_publish']['records'][0]['cashValueTable'] = {'id': 'bad'}
+                    result['html'] = json.dumps(payload)
+                return result
+
+            adapter.gateway.fetch_page.side_effect = fetch_with_bad_cash_value
+        original = self.ingestion.download
+
+        async def changed_terms(url, **kwargs):
+            result = await original(url, **kwargs)
+            if self.stopped_name in url:
+                result['body'] = b'%PDF-changed-after-verification'
+            return result
+
+        self.ingestion.download = changed_terms
+        processor = CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review)
+        return adapter, processor
+
+    @staticmethod
+    def _official_states(detail):
+        return {item['type']: item['officialResult'] for item in detail['materials']}
+
+    async def test_worker_retracts_only_gaps_dependent_on_changed_row(self):
+        _, processor = self._changed_catalog(malformed=True)
+        previous = {**self._clause(), 'productIds': [self.stopped_id], 'type': 'rate_table'}
+        await self.ingestion.ingest_candidate(self.company_id, previous, product_id=self.stopped_id)
+        await self.ingestion.ingest_candidate(
+            self.company_id, {**previous, 'versionStatus': 'historical', 'downloadUrl': previous['downloadUrl'] + '?old'},
+            product_id=self.stopped_id, downloaded={
+                'ok': True, 'body': b'%PDF-historical', 'contentType': 'application/pdf',
+            },
+        )
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        before = products.get(self.stopped_id)
+        await processor.process(self.task_id)
+
+        after = products.get(self.stopped_id)
+        states = self._official_states(after)
+        self.assertEqual({kind: result['status'] for kind, result in states.items()}, {
+            'clause': 'attribution_pending', 'rate_table': 'attribution_pending',
+            'cash_value_table': 'search_failed', 'prospectus': 'attribution_pending',
+        })
+        self.assertEqual(states['rate_table'], states['clause'])
+        self.assertEqual((len(before['sources']), len(before['history'])), (1, 1))
+        self.assertEqual(before['sources'], after['sources'])
+        self.assertEqual(before['history'], after['history'])
+        self.assertEqual(next(item['status'] for item in after['materials'] if item['type'] == 'rate_table'),
+                         'downloaded')
+        self.assertEqual(self._official_states(products.get(self.on_sale_id))['rate_table']['reason'],
+                         '协会与官网备案号不一致')
+        evidence = self.tasks.get(self.task_id)['scope']['unconfirmedOfficialIdentities']
+        changed, = [item for item in evidence if item['productId'] == self.stopped_id]
+        self.assertEqual(changed['matchEvidence']['reason'], 'identity_changed')
+        self.assertCountEqual(changed['types'], ['rate_table', 'prospectus'])
+
+    async def _run_changed_hermes(self, adapter, processor, model, *, bind=True):
+        from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
+
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        company = {**self.scope['company'], 'name': '友邦人寿保险有限公司'}
+        with tempfile.TemporaryDirectory() as directory, patch(
+            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+        ):
+            output = Path(directory) / 'task'
+            result = await run_upstream(
+                '获取友邦产品资料', scope=ProductScope(company, (self.on_sale_id, self.stopped_id),
+                                                  crawl_task_id=self.task_id if bind else None),
+                task_id='changed-catalog', provider_config={}, output_dir=output,
+                company_service=Mock(list=Mock(return_value=[company])),
+                product_services=ProductServices(products, Mock(), adapter, processor, Mock()),
+            )
+            self.assertEqual(result['delivery'], json.loads((output / 'manifest.json').read_text(
+                encoding='utf-8'))['delivery'])
+            return result['delivery']
+
+    async def test_hermes_retracts_published_gaps_without_acquiring_another_attachment(self):
+        adapter, processor = self._changed_catalog(malformed=True)
+
+        def model(goal, system, config, task_id, tools):
+            handlers = {tool['schema']['name']: tool['handler'] for tool in tools}
+            handlers['query_product_catalog']({'sales_status': '在售'})
+            catalog = handlers['query_product_catalog']({'sales_status': '停售'})
+            lookup = handlers['lookup_product_index']
+            self._assert_empty_rates(lookup({})['products'])
+            candidate, = catalog['candidates']
+            outcome = handlers['acquire_product_document']({'candidate_id': candidate['candidateId']})
+            self.assertEqual(outcome['reason'], 'identity_changed')
+            self.assertEqual(outcome['reviewError']['message'], '复核写入中止')
+            self.assertCountEqual(outcome['invalidatedCatalogGaps'][0]['types'], ['rate_table', 'prospectus'])
+            handlers['query_product_catalog']({'sales_status': '停售'})
+            return {'status': 'completed'}
+
+        with patch.object(self.review, 'record_document_attribution', side_effect=RuntimeError('复核写入中止')):
+            delivery = await self._run_changed_hermes(adapter, processor, model)
+        pending, = delivery['pendingAttribution']
+        self.assertEqual(pending['matchEvidence']['reason'], 'identity_changed')
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        states = self._official_states(products.get(self.stopped_id))
+        self.assertEqual({kind: result['status'] for kind, result in states.items()}, {
+            'clause': 'attribution_pending', 'rate_table': 'attribution_pending',
+            'cash_value_table': 'search_failed', 'prospectus': 'attribution_pending',
+        })
+
+    async def test_worker_hash_failure_does_not_replace_newer_task_results(self):
+        adapter, processor = self._changed_catalog()
+        adapter._read_filing.side_effect = lambda url: {
+            'status': 'homepage_only', 'homepage': {'sha256': hashlib.sha256(b'%PDF-example').hexdigest()},
+            'normalized': ('友邦人寿[2026]年金保险013号' if self.stopped_name in url
+                           else '友邦人寿[2026]年金保险011号'),
+        }
+        self.crawl_cursor.execute(
+            "INSERT INTO crawl_task (type,status,scope,config) VALUES ('company_documents','running',%s,'{}')",
+            (json.dumps(self.scope),),
+        )
+        newer_task_id = self.crawl_cursor.lastrowid
+        downloading, release = asyncio.Event(), asyncio.Event()
+        download = self.ingestion.download
+
+        async def wait_for_newer_task(url, **kwargs):
+            if self.stopped_name in url:
+                downloading.set()
+                await release.wait()
+            return await download(url, **kwargs)
+
+        self.ingestion.download = wait_for_newer_task
+        running = asyncio.create_task(processor.process(self.task_id))
+        try:
+            await asyncio.wait_for(downloading.wait(), timeout=5)
+            await self.ingestion.begin_product_integration(self.stopped_id, newer_task_id)
+            await self.ingestion.mark_not_found(self.stopped_id, 'rate_table', newer_task_id)
+            await self.ingestion.mark_search_failed(self.stopped_id, 'clause', newer_task_id, '新任务读取失败')
+        finally:
+            release.set()
+            try:
+                await running
+            finally:
+                self.crawl_cursor.execute('DELETE FROM crawl_task WHERE id=%s', (newer_task_id,))
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        detail = products.get(self.stopped_id)
+        states = self._official_states(detail)
+        self.assertEqual((detail['integrationStatus'], detail['integrationLastTaskId']), ('running', newer_task_id))
+        self.assertEqual((states['rate_table']['status'], states['rate_table']['taskId']),
+                         ('not_provided', newer_task_id))
+        self.assertEqual(states['clause'], {'status': 'search_failed', 'reason': '新任务读取失败',
+                                            'taskId': newer_task_id})
+        other = self._official_states(products.get(self.on_sale_id))
+        self.assertEqual((other['clause']['status'], other['rate_table']['status']), ('downloaded', 'not_provided'))
+
+    async def test_hermes_retracts_its_own_gap_and_preserves_an_independent_absence(self):
+        adapter, processor = self._changed_catalog()
+        downloading, release = asyncio.Event(), asyncio.Event()
+        download = self.ingestion.download
+
+        async def wait_for_independent_search(url, **kwargs):
+            if self.stopped_name in url:
+                downloading.set()
+                await release.wait()
+            return await download(url, **kwargs)
+
+        self.ingestion.download = wait_for_independent_search
+
+        def model(goal, system, config, task_id, tools):
+            handlers = {tool['schema']['name']: tool['handler'] for tool in tools}
+            handlers['query_product_catalog']({'sales_status': '在售'})
+            catalog = handlers['query_product_catalog']({'sales_status': '停售'})
+            candidate, = catalog['candidates']
+            self.assertEqual(handlers['acquire_product_document'](
+                {'candidate_id': candidate['candidateId']})['reason'], 'identity_changed')
+            return {'status': 'completed'}
+
+        running = asyncio.create_task(self._run_changed_hermes(adapter, processor, model, bind=False))
+        try:
+            await asyncio.wait_for(downloading.wait(), timeout=5)
+            await self.ingestion.mark_not_found(self.stopped_id, 'rate_table')
+            await self.ingestion.mark_search_failed(self.stopped_id, 'cash_value_table', self.task_id, '独立任务失败')
+        finally:
+            release.set()
+            await running
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        states = self._official_states(products.get(self.stopped_id))
+        self.assertEqual(states['rate_table']['status'], 'not_provided')
+        self.assertEqual(states['prospectus']['status'], 'attribution_pending')
+        self.assertEqual(states['cash_value_table'], {'status': 'search_failed', 'reason': '独立任务失败',
+                                                      'taskId': self.task_id})
+
+    async def test_hermes_catalog_and_hash_recheck_preserve_an_existing_newer_result(self):
+        adapter, processor = self._changed_catalog()
+        self.crawl_cursor.execute(
+            "INSERT INTO crawl_task (type,status,scope,config) VALUES ('company_documents','running',%s,'{}')",
+            (json.dumps(self.scope),),
+        )
+        newer_task_id = self.crawl_cursor.lastrowid
+        newer_result = {'status': 'search_failed', 'reason': '新任务读取失败', 'taskId': newer_task_id}
+        await self.ingestion.mark_search_failed(self.stopped_id, 'rate_table', newer_task_id, newer_result['reason'])
+
+        def model(goal, system, config, task_id, tools):
+            handlers = {tool['schema']['name']: tool['handler'] for tool in tools}
+            handlers['query_product_catalog']({'sales_status': '在售'})
+            catalog = handlers['query_product_catalog']({'sales_status': '停售'})
+            candidate, = catalog['candidates']
+
+            def read_rates():
+                detail = next(row for row in handlers['lookup_product_index']({})['products']
+                              if row['id'] == self.stopped_id)
+                return self._official_states(detail)['rate_table']
+
+            self.assertEqual(read_rates(), newer_result)
+            result = handlers['acquire_product_document']({'candidate_id': candidate['candidateId']})
+            self.assertEqual(result['reason'], 'identity_changed')
+            self.assertEqual(read_rates(), newer_result)
+            return {'status': 'completed'}
+
+        try:
+            await self._run_changed_hermes(adapter, processor, model)
+        finally:
+            self.crawl_cursor.execute('DELETE FROM crawl_task WHERE id=%s', (newer_task_id,))
+
+    async def test_worker_keeps_invalidation_when_review_fails_and_a_retry_is_cancelled(self):
+        _, processor = self._changed_catalog()
+        record = self.review.record_document_attribution
+
+        def interrupted_review(task_id, candidate, *args):
+            if candidate['matchEvidence']['reason'] == 'identity_changed':
+                raise RuntimeError('复核写入中止')
+            return record(task_id, candidate, *args)
+
+        with patch.object(self.review, 'record_document_attribution', side_effect=interrupted_review):
+            with self.assertRaisesRegex(RuntimeError, '复核写入中止'):
+                await processor.process(self.task_id)
+        failed = self.tasks.get(self.task_id)
+        self.assertEqual(failed['status'], 'failed')
+        evidence, = failed['scope']['unconfirmedOfficialIdentities']
+        self.assertEqual(evidence['matchEvidence']['reason'], 'identity_changed')
+
+        self.tasks.queue = Mock(enqueue=AsyncMock())
+        await self.tasks.retry(self.task_id)
+        download = self.ingestion.download
+
+        async def cancel_on_recheck(url, **kwargs):
+            if self.stopped_name in url:
+                await asyncio.to_thread(self.tasks.cancel, self.task_id)
+            return await download(url, **kwargs)
+
+        self.ingestion.download = cancel_on_recheck
+        await processor.process(self.task_id)
+        self.assertEqual(self.tasks.get(self.task_id)['status'], 'cancelled')
+        self.assertEqual(self.tasks.get(self.task_id)['scope']['unconfirmedOfficialIdentities'], [evidence])
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        self.assertTrue(all(result['status'] == 'attribution_pending'
+                            for result in self._official_states(products.get(self.stopped_id)).values()))
 
     def _move_product(self):
         self.product_cursor.execute('INSERT INTO company (name) VALUES (%s)', (self.marker + '-new',))

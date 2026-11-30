@@ -57,9 +57,9 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 ingestion._record_failure = Mock(return_value=11)
                 ingestion._snapshot = Mock(return_value=51)
                 ingestion._link_existing = Mock(return_value='current')
-                ingestion.mark_attribution_pending = AsyncMock()
                 review = Mock(record_document_attribution=Mock(return_value={'id': 71, 'payload': {'sourceId': None}}))
                 processor = CompanyDocumentProcessor('mysql://localhost/test', None, ingestion, review)
+                processor._record_changed_row = Mock(return_value=[])
 
                 def model(goal, system, config, task_id, tools):
                     handlers = _tools(tools)
