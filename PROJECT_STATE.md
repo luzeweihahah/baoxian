@@ -11,7 +11,6 @@
 ## 分支集成补充
 
 - 独立本地数值表任务通过 `baoxian_api.agent_runtime.runtime` 的 `run_numeric_table_task` 与 `read_numeric_table_task` 运行和读回。收到同源 PDF、layout、模型配置和任务目录后，按任务注册 `describe_numeric_layout`、`read_numeric_table`、`read_numeric_pdf_region`、`revise_numeric_layout`、`convert_numeric_tables`、`submit_numeric_table_result`。修订和提交写入本地任务目录，并支持 Windows 长路径。 [使用说明](新开发/README.md#hermes-本地数值表任务)
-- 独立传统两全险利益演示服务作为演示入口随分支集成，使用 `python -m baoxian_api.benefit_serve` 单独运行。现行产品详情试算继续使用下文的接口。 [独立演示说明](新开发/docs/更新说明-利益演示表-2026-11-24.md)
 
 ## 项目目标与已确认范围
 
