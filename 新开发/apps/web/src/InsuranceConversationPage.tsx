@@ -3,6 +3,36 @@ import { authHeaders, readError } from './api';
 import { CashValueReference, fields, IllustrationResult } from './IllustrationPanel';
 import type { CashValueSource, Inputs, Result } from './IllustrationPanel';
 
+type ChatResponse = {status: number; body: Turn | {message?: string}};
+
+async function readChat(response: Response, onDelta: (text: string) => void): Promise<ChatResponse> {
+  if (!response.headers.get('content-type')?.includes('text/event-stream') || !response.body) {
+    return {status: response.status, body: await response.json()};
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) throw new Error('对话连接中断，可重试原请求。');
+      buffer += decoder.decode(value, {stream: true});
+      let boundary: number;
+      while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const [event, data] = frame.split('\n');
+        if (!data?.startsWith('data: ')) continue;
+        const payload = JSON.parse(data.slice(6));
+        if (event === 'event: delta') onDelta(payload.text);
+        if (event === 'event: result') return payload as ChatResponse;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 type ChatRequest = {
   request_id: string;
   conversation_id: string | null;
@@ -135,6 +165,8 @@ export default function InsuranceConversationPage({token}: {token: string}) {
   const [selectedProduct, setSelectedProduct] = useState('');
   const [pending, setPending] = useState<ChatRequest | null>(null);
   const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState('');
+  const activeRequest = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
   const idField = useRef<HTMLInputElement>(null);
@@ -184,15 +216,18 @@ export default function InsuranceConversationPage({token}: {token: string}) {
     setBusy(true);
     setError('');
     setPending(request);
+    setDraft('');
+    const controller = new AbortController();
+    activeRequest.current = controller;
     try {
       const response = await fetch('/api/insurance/chat', {
-        method: 'POST', headers: {...authHeaders(token), 'Content-Type': 'application/json'},
-        body: JSON.stringify(request),
+        method: 'POST', headers: {...authHeaders(token), 'Content-Type': 'application/json', Accept: 'text/event-stream'},
+        body: JSON.stringify(request), signal: controller.signal,
       });
-      const body = await response.json() as Turn | {message?: string};
+      const {status, body} = await readChat(response, text => setDraft(previous => previous + text));
       if (!('turn_id' in body)) {
-        if (response.status < 500 || response.status === 503) setPending(null);
-        throw new Error(body.message ?? `HTTP ${response.status}`);
+        if (status < 500 || status === 503) setPending(null);
+        throw new Error(body.message ?? `HTTP ${status}`);
       }
 
       setConversationId(body.conversation_id);
@@ -202,8 +237,15 @@ export default function InsuranceConversationPage({token}: {token: string}) {
         : [...previous, body]);
       if (body.status !== 'running') clearDraft();
     } catch (error) {
-      setError(error instanceof Error ? error.message : '提交问题失败');
+      if (controller.signal.aborted) {
+        setPending(null);
+        setError('已请求停止。可刷新会话查看回合状态。');
+      } else {
+        setError(error instanceof Error ? error.message : '提交问题失败');
+      }
     } finally {
+      activeRequest.current = null;
+      setDraft('');
       setBusy(false);
     }
   }
@@ -264,10 +306,12 @@ export default function InsuranceConversationPage({token}: {token: string}) {
             disabled={busy || !!pending || hasRunningTurn} onChange={event => setSelectedProduct(event.target.value)} />
         </label>
         <button type="submit" disabled={busy || !!pending || hasRunningTurn || !question.trim()}>发送</button>
+        {busy && activeRequest.current && <button type="button" className="secondary"
+          onClick={() => activeRequest.current?.abort()}>停止生成</button>}
         {pending && !busy && <button type="button" className="secondary" onClick={() => void send(pending)}>重试本轮</button>}
       </div>
     </form>
-    {busy && <p role="status">等待服务响应…</p>}
+    {busy && <p role="status" className="insurance-message">{draft || '等待服务响应…'}</p>}
     {error && <p className="error" role="alert">{error}</p>}
   </section>;
 }

@@ -1,12 +1,19 @@
-import tempfile
-import unittest
+import asyncio
+from contextlib import closing
+import json
 from pathlib import Path
+import sqlite3
+import tempfile
 from threading import Event, Thread
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi.testclient import TestClient
 
 from baoxian_api.app import create_app
-from baoxian_api.insurance_conversation import ConversationService
+from baoxian_api.insurance_conversation import ConversationService, TurnStream
 from baoxian_api.products import ProductNotFoundError
 from test_illustration import KEY, RULE, TABLE
 
@@ -36,11 +43,27 @@ async def read(product_id):
 class ControlledRunner:
     def __init__(self):
         self.calls = []
+        self.transcripts = {}
         self.started = Event()
         self.finish = Event()
 
-    def __call__(self, message, instructions, conversation_id, turn_id, checkpoint, tools):
+    def new_id(self):
+        return 'hermes-fixture-' + uuid4().hex
+
+    def list_ids(self):
+        return list(reversed(self.transcripts))
+
+    def history(self, session_id, checkpoint):
+        return {key: value for key, value in self.transcripts[session_id].items() if key <= checkpoint}
+
+    def complete(self, session_id, checkpoint, message, answer):
+        self.transcripts.setdefault(session_id, {})[checkpoint + 1] = dict(message=message, answer=answer)
+        return dict(status='completed', answer=answer, checkpoint=checkpoint + 1)
+
+    def __call__(self, message, instructions, conversation_id, turn_id, checkpoint, tools, *, stream=None):
         self.calls.append(conversation_id)
+        if stream is not None:
+            stream.delta('原生文本片段')
         handlers = {tool['schema']['name']: tool['handler'] for tool in tools}
         if message == 'timeout':
             handlers['select_insurance_product']({'product_id': 383})
@@ -51,7 +74,7 @@ class ControlledRunner:
                 raise TimeoutError
         if message == '找同名产品':
             candidates = handlers['search_insurance_products']({'query': '同名产品'})
-            return dict(status='completed', answer=str([item['product_id'] for item in candidates]), checkpoint=1)
+            return self.complete(conversation_id, checkpoint, message, str([item['product_id'] for item in candidates]))
         if message != '依据':
             conditions = dict(annual_premium='3000')
             if message == '试算':
@@ -64,7 +87,7 @@ class ControlledRunner:
         else:
             evidence = handlers['read_insurance_evidence']({})
             answer = str(evidence['formulas'][0]['document_id'])
-        return dict(status='completed', answer=answer, checkpoint=checkpoint + 1)
+        return self.complete(conversation_id, checkpoint, message, answer)
 
 
 class InsuranceConversationTest(unittest.TestCase):
@@ -78,7 +101,7 @@ class InsuranceConversationTest(unittest.TestCase):
     def reopen(self):
         app = create_app(internal_api_token='test', product_service=Products(),
                          illustration_reader=read, illustration_lookup=lookup,
-                         conversation_service=ConversationService(self.path, self.runner))
+                         conversation_service=ConversationService(self.path, self.runner, self.runner))
         return TestClient(app, headers={'Authorization': 'Bearer test'})
 
     def send(self, request_id, message, conversation_id=None, product_id=None, code=200, client=None):
@@ -87,6 +110,67 @@ class InsuranceConversationTest(unittest.TestCase):
         ))
         self.assertEqual(response.status_code, code, response.text)
         return response.json()
+
+    def test_native_id_and_transcript_are_public_and_legacy_link_is_rejected(self):
+        first = self.send('native', '试算', product_id=382)
+        cid = first['conversation_id']
+        self.assertTrue(cid.startswith('hermes-fixture-'))
+        self.runner.transcripts[cid][1] = dict(message='Hermes 读回问题', answer='Hermes 读回答复')
+        with closing(sqlite3.connect(self.path / 'conversations.sqlite3')) as db, db:
+            request_hash, saved = db.execute('SELECT input, receipt FROM turns').fetchone()
+            self.assertEqual(len(request_hash), 64)
+            self.assertNotIn('answer', json.loads(saved))
+            self.assertNotIn('message', json.loads(saved))
+            legacy = uuid5(NAMESPACE_URL, 'baoxian:local:legacy').hex
+            db.execute('INSERT INTO conversations SELECT ?, owner, updated_at, product_id, conditions, checkpoint '
+                       'FROM conversations WHERE id=?', (legacy, cid))
+            old = dict(first, conversation_id=legacy, request_id='legacy', answer='旧项目回执')
+            db.execute('INSERT INTO turns VALUES(?,?,?,?,?)', (legacy, 'legacy', json.dumps(
+                dict(message='试算', request_id='legacy', product_id=382), ensure_ascii=False,
+                separators=(', ', ': ')), json.dumps(old), 'completed'))
+        self.runner.transcripts['insurance-' + legacy] = self.runner.transcripts[cid].copy()
+        self.assertEqual(self.client.get('/api/insurance/conversations/' + legacy).status_code, 404)
+        self.send('legacy-next', '依据', legacy, code=404)
+        found = self.client.get('/api/insurance/conversations/insurance-' + legacy).json()
+        self.assertEqual(found['conversation_id'], 'insurance-' + legacy)
+        self.assertEqual(found['turns'][0]['answer'], 'Hermes 读回答复')
+        self.assertEqual(self.send('native', '试算', product_id=382)['message'], 'Hermes 读回问题')
+        self.assertEqual(self.send('legacy', '试算', 'insurance-' + legacy, product_id=382)['answer'], 'Hermes 读回答复')
+
+    def test_disconnect_interrupts_the_current_native_agent(self):
+        async def scenario():
+            stream = TurnStream(asyncio.get_running_loop())
+            agent = Mock()
+            finished = Event()
+
+            def invoke(*, stream):
+                agent.interrupt.side_effect = lambda **_: finished.set()
+                self.assertTrue(stream.attach(agent))
+                stream.delta('partial')
+                if not finished.wait(3):
+                    raise TimeoutError('disconnect did not stop the agent')
+                stream.detach()
+                return SimpleNamespace(body=b'{}', status_code=200)
+
+            frames = stream.frames(invoke)
+            self.assertIn('partial', await anext(frames))
+            await frames.aclose()
+            agent.interrupt.assert_called_once_with(hard_cancel=True)
+
+        asyncio.run(scenario())
+
+    def test_stream_returns_native_delta_and_durable_reply(self):
+        response = self.client.post('/api/insurance/chat', headers={'Accept': 'text/event-stream'},
+                                    json=dict(request_id='stream', message='试算', product_id=382))
+        self.assertIn('text/event-stream', response.headers['content-type'])
+        chunks = response.text.strip().split('\n\n')
+        self.assertIn('原生文本片段', chunks[0])
+        status = json.loads(chunks[-1].split('data: ', 1)[1])
+        self.assertEqual(status['status'], 200)
+        reply = status['body']
+        self.assertEqual(reply['result']['exit']['amount'], '1225.52')
+        listed = self.client.get('/api/insurance/conversations').json()['items']
+        self.assertEqual([item['conversation_id'] for item in listed], [reply['conversation_id']])
 
     def test_search_select_two_turns_reopen_and_switch_sources(self):
         found = self.send('a', '找同名产品')

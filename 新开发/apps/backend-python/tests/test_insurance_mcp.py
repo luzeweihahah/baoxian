@@ -33,7 +33,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         self.runner = ControlledRunner()
         app = create_app(internal_api_token='mcp-test-token', product_service=Products(),
                          illustration_reader=read, illustration_lookup=lookup,
-                         conversation_service=ConversationService(directory, self.runner))
+                         conversation_service=ConversationService(directory, self.runner, self.runner))
         listener = self.enterContext(socket.socket())
         listener.bind(('127.0.0.1', 0))
         listener.listen()

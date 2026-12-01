@@ -34,7 +34,7 @@ def build_from_env(env):
     from .illustration import prepare_reader
     from .illustration_chat import chat_from_env, provider_config_from_env
     from .insurance_conversation import ConversationService
-    from .agent_runtime.conversation_host import conversation_runner, prepare_conversation_home
+    from .agent_runtime.conversation_host import HermesSessions, conversation_runner, prepare_conversation_home
     documents = DocumentService(database_url, crawl_database_url, storage)
     directory = env.get('INSURANCE_CONVERSATION_DIR', '').strip()
     load_config = provider_config_from_env(env)
@@ -43,7 +43,7 @@ def build_from_env(env):
         state_dir = Path(directory).expanduser().resolve()
         home = state_dir / 'hermes-home'
         prepare_conversation_home(home)
-        conversations = ConversationService(state_dir, conversation_runner(load_config, home))
+        conversations = ConversationService(state_dir, conversation_runner(load_config, home), HermesSessions(home))
     return create_app(internal_api_token=token, illustration_reader=prepare_reader(documents, database_url), illustration_chat=chat_from_env(env), conversation_service=conversations, refresh_scheduler=IndexRefreshScheduler(crawl_database_url, settings, tasks), review_service=MySQLReviewReporter(crawl_database_url, database_url), document_service=documents, company_service=MySQLCompanyService(database_url), product_service=MySQLProductService(database_url, crawl_database_url), settings_service=settings, schedule_service=MySQLScheduleService(crawl_database_url, queue), task_service=tasks)
 
 

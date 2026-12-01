@@ -66,6 +66,7 @@ def run_hermes(
     *,
     session=None,
     conversation_history=None,
+    stream=None,
 ) -> dict[str, Any]:
     """Run one Hermes turn in the caller's isolated Python process and Hermes home.
 
@@ -124,6 +125,11 @@ def run_hermes(
             )
             stage = 'turn'
             turn_options = {}
+            if stream is not None:
+                if not stream.attach(agent):
+                    result['status'] = 'interrupted'
+                    return result
+                turn_options['stream_callback'] = stream.delta
             if session is not None:
                 # Keep a stable active transcript for the application's durable per-turn checkpoint.
                 agent.compression_enabled = False
@@ -154,6 +160,8 @@ def run_hermes(
             result['status'] = 'failed'
             result['error'] = _error(stage, exc)
         finally:
+            if stream is not None:
+                stream.detach()
             if agent is not None:
                 try:
                     agent.close()

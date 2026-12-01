@@ -12,7 +12,7 @@ from threading import Event
 
 from fastapi.testclient import TestClient
 
-from baoxian_api.agent_runtime.conversation_host import conversation_runner
+from baoxian_api.agent_runtime.conversation_host import HermesSessions, conversation_runner
 from baoxian_api.app import create_app
 from baoxian_api.illustration_chat import provider_config_from_env
 from baoxian_api.insurance_conversation import ConversationService
@@ -50,10 +50,11 @@ class InsuranceHermesTest(unittest.TestCase):
             provider.write_text(json.dumps(dict(provider='custom', api_mode='chat_completions',
                 base_url=f'http://127.0.0.1:{port}/v1', model='baoxian-loopback',
                 api_key='loopback-fake-key', max_iterations=4, run_budget_seconds=20)))
-            first = self.request(directory, 'POST', '/api/insurance/chat',
+            first = self.request(directory, 'STREAM', '/api/insurance/chat',
                                  dict(request_id='one', message='试算并说明依据', product_id=382))
             self.assertEqual(first['code'], 200, first)
             self.assertEqual(first['body']['result']['exit']['amount'], '1225.52')
+            self.assertIn('1225.52', first['deltas'])
             session = first['body']['conversation_id']
             failed = self.request(directory, 'POST', '/api/insurance/chat',
                                   dict(request_id='bad', message='失败回合，不应进入历史上下文', conversation_id=session))
@@ -69,6 +70,9 @@ class InsuranceHermesTest(unittest.TestCase):
             history = self.request(directory, 'GET', f'/api/insurance/conversations/{session}')
             self.assertEqual([row['status'] for row in history['body']['turns']], ['completed', 'failed', 'completed'])
             self.assertEqual(len({first['pid'], failed['pid'], second['pid'], history['pid']}), 4)
+            listed = self.request(directory, 'GET', '/api/insurance/conversations')
+            self.assertEqual(listed['code'], 200, listed)
+            self.assertIn(session, [row['conversation_id'] for row in listed['body']['items']])
         self.assertEqual(len(requests), 7)
         model_history = requests[4][2]['messages']
         index = next(i for i, row in enumerate(model_history) if row.get('tool_call_id') == 'calculate-first')
@@ -130,9 +134,17 @@ if __name__ == '__main__':
         raise TimeoutError('test process was not stopped')
 
     runner = wait_for_exit if os.getenv('BAOXIAN_TEST_WAIT_FOR_EXIT') == '1' else conversation_runner(config, root / 'hermes-home')
-    service = ConversationService(root, runner)
+    service = ConversationService(root, runner, HermesSessions(root / 'hermes-home'))
     app = create_app(internal_api_token='test', product_service=Products(),
                      illustration_reader=read, illustration_lookup=lookup, conversation_service=service)
     client = TestClient(app, headers={'Authorization': 'Bearer test'})
-    response = client.request(method, route, json=json.loads(data))
-    print(json.dumps(dict(pid=os.getpid(), code=response.status_code, body=response.json())))
+    if method == 'STREAM':
+        response = client.post(route, headers={'Accept': 'text/event-stream'}, json=json.loads(data))
+        frames = [frame.splitlines() for frame in response.text.split('\n\n') if frame.startswith('event:')]
+        result = json.loads(frames[-1][1].removeprefix('data: '))
+        deltas = ''.join(json.loads(frame[1].removeprefix('data: '))['text']
+                         for frame in frames if frame[0] == 'event: delta')
+        print(json.dumps(dict(pid=os.getpid(), code=result['status'], body=result['body'], deltas=deltas)))
+    else:
+        response = client.request(method, route, json=json.loads(data))
+        print(json.dumps(dict(pid=os.getpid(), code=response.status_code, body=response.json())))

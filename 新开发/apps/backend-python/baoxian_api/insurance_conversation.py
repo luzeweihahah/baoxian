@@ -2,19 +2,20 @@
 
 import asyncio
 import errno
+from hashlib import sha256
 import json
 import logging
 import os
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Annotated
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import uuid4
 
-from fastapi import APIRouter, Query
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from .illustration import Conditions, illustration, supported
@@ -77,17 +78,22 @@ def _execution_lock(path):
 
 
 class ConversationService:
-    def __init__(self, directory, run_turn):
+    def __init__(self, directory, run_turn, sessions):
         directory = Path(directory)
         self.lock_dir = directory / 'locks'
         self.lock_dir.mkdir(parents=True, exist_ok=True)
         self.path = directory / 'conversations.sqlite3'
         self.run_turn = run_turn
+        self.sessions = sessions
         with closing(self._connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS conversations (
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, updated_at TEXT NOT NULL,
                     product_id INTEGER, conditions TEXT NOT NULL, checkpoint INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS initial_requests (
+                    request_id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(id)
                 );
                 CREATE TABLE IF NOT EXISTS turns (
                     conversation_id TEXT NOT NULL REFERENCES conversations(id),
@@ -121,90 +127,152 @@ class ConversationService:
                            (receipt['product_id'], _json(receipt['conditions']), checkpoint, conversation_id))
 
     def list(self, limit, offset):
+        try:
+            session_ids = self.sessions.list_ids()
+        except Exception:
+            _LOG.exception('Hermes 会话列表读取失败')
+            return _response('history_unavailable', 'Hermes 会话列表暂不可读', 503)
         with closing(self._connect()) as db:
-            rows = db.execute('SELECT * FROM conversations WHERE owner=? ORDER BY updated_at DESC, id LIMIT ? OFFSET ?',
-                              (_OWNER, limit, offset)).fetchall()
-        return {'items': [self._public(row) for row in rows]}
+            owned = {self._native_id(row['id']): row for row in
+                     db.execute('SELECT * FROM conversations WHERE owner=?', (_OWNER,))}
+        ids = [session_id for session_id in session_ids if session_id in owned]
+        return {'items': [self._public(owned[session_id]) for session_id in ids[offset:offset + limit]]}
 
     @staticmethod
     def _public(row):
-        return dict(conversation_id=row['id'], updated_at=row['updated_at'],
+        return dict(conversation_id=ConversationService._native_id(row['id']), updated_at=row['updated_at'],
                     product_id=row['product_id'], conditions=json.loads(row['conditions']))
 
+    @staticmethod
+    def _native_id(conversation_id):
+        # Previous releases used a 32-character UUID5 as the project key.
+        if len(conversation_id) == 32 and all(c in '0123456789abcdef' for c in conversation_id):
+            return f'insurance-{conversation_id}'
+        return conversation_id
+
     def _conversation(self, db, conversation_id):
+        legacy = conversation_id.removeprefix('insurance-')
+        key = legacy if conversation_id == self._native_id(legacy) else conversation_id
         return db.execute('SELECT * FROM conversations WHERE id=? AND owner=?',
-                          (conversation_id, _OWNER)).fetchone()
+                          (key, _OWNER)).fetchone()
+
+    def _public_conversation(self, db, session_id):
+        row = self._conversation(db, session_id)
+        return row if row is not None and self._native_id(row['id']) == session_id else None
+
+    def _receipts(self, db, row):
+        saved = db.execute('SELECT request_id, receipt FROM turns WHERE conversation_id=? ORDER BY rowid',
+                           (row['id'],)).fetchall()
+        receipts = [dict(json.loads(turn['receipt']), request_id=turn['request_id']) for turn in saved]
+        session_id = self._native_id(row['id'])
+        try:
+            native = self.sessions.history(session_id, row['checkpoint']) if row['checkpoint'] else {}
+            legacy = iter(native.values())
+            for receipt in receipts:
+                receipt['conversation_id'] = session_id
+                checkpoint = receipt.pop('checkpoint', None)
+                if receipt['status'] == 'completed':
+                    text = native.get(checkpoint) if checkpoint is not None else next(legacy, None)
+                    if text is None:
+                        raise ValueError('Missing completed Hermes turn')
+                    receipt.update(text)
+                else:
+                    receipt.update(message='', answer=None)
+        except Exception:
+            _LOG.exception('Hermes 会话历史读取失败 %s', session_id)
+            return None
+        return receipts
 
     def history(self, conversation_id):
         with closing(self._connect()) as db:
-            row = self._conversation(db, conversation_id)
+            row = self._public_conversation(db, conversation_id)
             if row is None:
                 return _response('conversation_not_found', '会话不存在', 404)
+            key = row['id']
             running = db.execute("SELECT 1 FROM turns WHERE conversation_id=? AND status='running'",
-                                 (conversation_id,)).fetchone()
+                                 (key,)).fetchone()
             if running:
-                with _execution_lock(self.lock_dir / conversation_id) as acquired:
+                with _execution_lock(self.lock_dir / key) as acquired:
                     if acquired:
-                        self._recover(db, conversation_id)
-            # Read the session state and turn receipts in the same snapshot.
+                        self._recover(db, key)
             db.execute('BEGIN')
-            row = self._conversation(db, conversation_id)
-            turns = db.execute('SELECT receipt FROM turns WHERE conversation_id=? ORDER BY rowid',
-                               (conversation_id,)).fetchall()
-            return dict(self._public(row), turns=[json.loads(turn['receipt']) for turn in turns])
+            row = self._conversation(db, key)
+            turns = self._receipts(db, row)
+            if turns is None:
+                return _response('history_unavailable', 'Hermes 会话历史暂不可读', 503)
+            return dict(self._public(row), turns=turns)
 
-    def submit(self, data, products, read, lookup):
-        # The first request must remain replayable when the client never received its conversation ID.
-        conversation_id = data.conversation_id or uuid5(NAMESPACE_URL, f'baoxian:{_OWNER}:{data.request_id}').hex
+    def _request_receipt(self, db, key, request_id):
+        db.execute('BEGIN')
+        row = self._conversation(db, key)
+        receipts = self._receipts(db, row)
+        if receipts is None:
+            return _response('history_unavailable', 'Hermes 会话历史暂不可读', 503)
+        return _turn_response(next(turn for turn in receipts if turn['request_id'] == request_id))
+
+    def submit(self, data, products, read, lookup, *, stream=None):
         payload = _json(data.model_dump(exclude={'conversation_id'}))
-        with closing(self._connect()) as db:
-            row = self._conversation(db, conversation_id)
-            if row is None and data.conversation_id:
-                return _response('conversation_not_found', '会话不存在', 404)
-            with _execution_lock(self.lock_dir / conversation_id) as acquired:
-                if acquired:
-                    self._recover(db, conversation_id)
-                previous = db.execute('SELECT input, receipt FROM turns WHERE conversation_id=? AND request_id=?',
-                                      (conversation_id, data.request_id)).fetchone()
-                if previous:
-                    if previous['input'] != payload:
-                        return _response('request_conflict', '此请求号已用于不同的输入', 409)
-                    return _turn_response(json.loads(previous['receipt']))
-                if not acquired:
-                    return _response('conversation_busy', '当前会话正在处理另一回合', 409)
-                row = self._conversation(db, conversation_id)
-                product_id = row['product_id'] if row else None
-                conditions = json.loads(row['conditions']) if row else Conditions().model_dump(mode='json')
-                checkpoint = row['checkpoint'] if row else 0
-                tools = ConversationTools(products, read, lookup, product_id, conditions)
-                if data.product_id is not None:
-                    tools.select(data.product_id)
-                receipt = dict(conversation_id=conversation_id, turn_id=uuid4().hex, request_id=data.request_id,
-                               message=data.message, status='running', answer=None, product_id=product_id,
-                               conditions=conditions, candidates=[], result=None, evidence=[], missing=[], gaps=[], error=None,
-                               started_at=_now(), finished_at=None)
-                with db:
-                    if row is None:
-                        db.execute('INSERT INTO conversations VALUES(?, ?, ?, ?, ?, ?)',
-                                   (conversation_id, _OWNER, receipt['started_at'], product_id, _json(conditions), 0))
-                    db.execute('INSERT INTO turns VALUES(?, ?, ?, ?, ?)',
-                               (conversation_id, data.request_id, payload, _json(receipt), 'running'))
-                result = self._run(data.message, tools, receipt, checkpoint)
-                if result['status'] == 'completed':
-                    self._finish(db, dict(receipt, **tools.receipt(), status='completed', answer=result['answer'],
-                                          finished_at=_now()), result['checkpoint'])
-                else:
-                    status = 'interrupted' if result['status'] == 'interrupted' else 'failed'
-                    self._finish(db, dict(receipt, status=status, finished_at=_now(),
-                                          error={'code': f'turn_{status}', 'message': '保险 Agent 未完成当前回合'}))
-                saved = db.execute('SELECT receipt FROM turns WHERE conversation_id=? AND request_id=?',
-                                   (conversation_id, data.request_id)).fetchone()
-                return _turn_response(json.loads(saved['receipt']))
+        fingerprint = sha256(payload.encode('utf8')).hexdigest()
+        with closing(self._connect()) as db, ExitStack() as locks:
+            if data.conversation_id:
+                row = self._public_conversation(db, data.conversation_id)
+                if row is None:
+                    return _response('conversation_not_found', '会话不存在', 404)
+            else:
+                request_key = sha256(data.request_id.encode('utf8')).hexdigest()
+                admitted = locks.enter_context(_execution_lock(self.lock_dir / f'request-{request_key}'))
+                initial = db.execute('SELECT conversation_id FROM initial_requests WHERE request_id=?',
+                                     (data.request_id,)).fetchone()
+                row = self._conversation(db, initial['conversation_id']) if initial else None
+                if row is None and not admitted:
+                    return _response('conversation_busy', '当前请求正在处理', 409)
+            key = row['id'] if row is not None else self.sessions.new_id()
+            acquired = locks.enter_context(_execution_lock(self.lock_dir / key))
+            if row is None and (not acquired or self._conversation(db, key) is not None):
+                return _response('conversation_busy', '无法分配会话，请重试', 409)
+            if acquired:
+                self._recover(db, key)
+            previous = db.execute('SELECT input FROM turns WHERE conversation_id=? AND request_id=?',
+                                  (key, data.request_id)).fetchone()
+            if previous:
+                if previous['input'] not in (fingerprint, payload):
+                    return _response('request_conflict', '此请求号已用于不同的输入', 409)
+                return self._request_receipt(db, key, data.request_id)
+            if not acquired:
+                return _response('conversation_busy', '当前会话正在处理另一回合', 409)
+            row = self._conversation(db, key)
+            product_id = row['product_id'] if row else None
+            conditions = json.loads(row['conditions']) if row else Conditions().model_dump(mode='json')
+            checkpoint = row['checkpoint'] if row else 0
+            tools = ConversationTools(products, read, lookup, product_id, conditions)
+            if data.product_id is not None:
+                tools.select(data.product_id)
+            receipt = dict(conversation_id=key, turn_id=uuid4().hex, request_id=data.request_id,
+                           status='running', product_id=product_id, conditions=conditions,
+                           candidates=[], result=None, evidence=[], missing=[], gaps=[], error=None,
+                           started_at=_now(), finished_at=None)
+            with db:
+                if row is None:
+                    db.execute('INSERT INTO conversations VALUES(?, ?, ?, ?, ?, ?)',
+                               (key, _OWNER, receipt['started_at'], product_id, _json(conditions), 0))
+                    db.execute('INSERT INTO initial_requests VALUES(?, ?)', (data.request_id, key))
+                db.execute('INSERT INTO turns VALUES(?, ?, ?, ?, ?)',
+                           (key, data.request_id, fingerprint, _json(receipt), 'running'))
+            result = self._run(data.message, tools, receipt, checkpoint, stream)
+            if result['status'] == 'completed':
+                self._finish(db, dict(receipt, **tools.receipt(), status='completed',
+                                      checkpoint=result['checkpoint'], finished_at=_now()), result['checkpoint'])
+            else:
+                status = 'interrupted' if result['status'] == 'interrupted' else 'failed'
+                self._finish(db, dict(receipt, status=status, finished_at=_now(),
+                                      error={'code': f'turn_{status}', 'message': '保险 Agent 未完成当前回合'}))
+            return self._request_receipt(db, key, data.request_id)
 
-    def _run(self, message, tools, receipt, checkpoint):
+    def _run(self, message, tools, receipt, checkpoint, stream):
         try:
-            return self.run_turn(message, tools.instructions(), receipt['conversation_id'],
-                                 receipt['turn_id'], checkpoint, tools.definitions())
+            return self.run_turn(message, tools.instructions(), self._native_id(receipt['conversation_id']),
+                                 receipt['turn_id'], checkpoint, tools.definitions(),
+                                 **({'stream': stream} if stream is not None else {}))
         except Exception:
             _LOG.exception('保险对话回合失败 %s', receipt['turn_id'])
             return {'status': 'failed'}
@@ -330,6 +398,64 @@ class ConversationTools:
                     missing=result.get('missing', []), gaps=result.get('gaps', []))
 
 
+class TurnStream:
+    """Carry native text deltas and bind a disconnect to the current Hermes Agent."""
+
+    def __init__(self, loop):
+        self.loop = loop
+        self.events = asyncio.Queue()
+        self.lock = Lock()
+        self.agent = None
+        self.cancelled = False
+
+    def attach(self, agent):
+        with self.lock:
+            if self.cancelled:
+                return False
+            self.agent = agent
+            return True
+
+    def detach(self):
+        with self.lock:
+            self.agent = None
+
+    def delta(self, text):
+        if isinstance(text, str) and text:
+            self.loop.call_soon_threadsafe(self.events.put_nowait, ('delta', {'text': text}))
+
+    def cancel(self):
+        with self.lock:
+            self.cancelled = True
+            if self.agent is not None:
+                self.agent.interrupt(hard_cancel=True)
+
+    async def frames(self, invoke):
+        async def execute():
+            try:
+                response = await asyncio.to_thread(invoke, stream=self)
+                body = json.loads(response.body)
+                result = {'status': response.status_code, 'body': body}
+            except Exception:
+                _LOG.exception('保险流式对话失败')
+                result = {'status': 503, 'body': {'code': 'turn_failed', 'message': '保险对话未完成'}}
+            self.events.put_nowait(('result', result))
+
+        task = asyncio.create_task(execute())
+        try:
+            while True:
+                try:
+                    event, data = await asyncio.wait_for(self.events.get(), timeout=15)
+                except TimeoutError:
+                    yield ': keepalive\n\n'
+                    continue
+                yield f'event: {event}\ndata: {_json(data)}\n\n'
+                if event == 'result':
+                    break
+        finally:
+            if not task.done():
+                self.cancel()
+
+
 def conversation_router(service, products, reader, lookup):
     router = APIRouter(prefix='/api/insurance')
 
@@ -346,13 +472,20 @@ def conversation_router(service, products, reader, lookup):
         return service.history(conversation_id)
 
     @router.post('/chat')
-    async def submit_turn(data: TurnInput):
+    async def submit_turn(data: TurnInput, request: Request):
         if service is None:
             return _response('conversation_unavailable', '保险对话服务未配置', 503)
         loop = asyncio.get_running_loop()
 
         def read(product_id):
             return asyncio.run_coroutine_threadsafe(reader(product_id), loop).result()
+
+        if 'text/event-stream' in request.headers.get('accept', ''):
+            stream = TurnStream(loop)
+            def invoke(**options):
+                return service.submit(data, products, read, lookup, **options)
+            return StreamingResponse(stream.frames(invoke), media_type='text/event-stream',
+                                     headers={'Cache-Control': 'no-cache'})
 
         return await asyncio.to_thread(service.submit, data, products, read, lookup)
 

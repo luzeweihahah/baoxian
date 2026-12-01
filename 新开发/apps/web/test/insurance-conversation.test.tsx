@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../src/App';
 
@@ -144,4 +144,31 @@ it('AC-03 复制业务会话 ID，恢复后读取旧回合，再用同一 ID 追
   expect(await screen.findByText('请先给出产品')).toBeTruthy();
   expect(send.mock.calls.map(([input]) => input.conversation_id)).toEqual([sessionId, null]);
   expect(send.mock.calls[0][0].request_id).not.toBe(send.mock.calls[1][0].request_id);
+});
+
+it('先显示 Hermes 流式内容，再使用完成回执替换临时文本', async () => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  let input!: Request;
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    expect(init?.headers).toMatchObject({Accept: 'text/event-stream'});
+    input = JSON.parse(String(init?.body));
+    return new Response(new ReadableStream<Uint8Array>({start(controller) { stream = controller; }}), {
+      headers: {'Content-Type': 'text/event-stream'},
+    });
+  }));
+  openConversation();
+  ask('试算');
+  await act(async () => {
+    stream.enqueue(encoder.encode('event: delta\ndata: {"text":"部'));
+    stream.enqueue(encoder.encode('分答复"}\n\n'));
+  });
+  expect(await screen.findByText('部分答复')).toBeTruthy();
+  await act(async () => {
+    const final = JSON.stringify({status: 200, body: receipt(input, {answer: '最终答复'})});
+    stream.enqueue(encoder.encode('event: result\ndata: ' + final + '\n\n'));
+    stream.close();
+  });
+  expect(await screen.findByText('最终答复')).toBeTruthy();
+  expect(screen.queryByText('部分答复')).toBeNull();
 });
