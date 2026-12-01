@@ -42,6 +42,7 @@ function readStoredToken(): string {
 
 export default function App() {
   const isInsuranceConversation = /^\/insurance\/?$/.test(window.location.pathname);
+  const pageTitle = isInsuranceConversation ? '保险 Agent 对话' : '保险产品数据中台';
   const [view, setView] = useState<View>('overview');
   const [token, setToken] = useState(readStoredToken);
   const [health, setHealth] = useState<Health | null>(null);
@@ -58,6 +59,7 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    document.title = pageTitle;
     if (isInsuranceConversation) return;
     let active = true;
 
@@ -82,7 +84,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [isInsuranceConversation]);
+  }, [isInsuranceConversation, pageTitle]);
 
   async function checkAuth() {
     setSystem(null);
@@ -112,7 +114,7 @@ export default function App() {
     <main>
       <header className="app-header">
         <div>
-          <h1>{isInsuranceConversation ? '保险 Agent' : '保险产品数据中台'}</h1>
+          <h1>{pageTitle}</h1>
           {!isInsuranceConversation && <p className="subtitle">P1/P2 信息接入与资料获取 · 首轮内部环境</p>}
         </div>
         <label className="token-field">
@@ -120,7 +122,9 @@ export default function App() {
           <input
             value={token}
             onChange={(event) => setToken(event.target.value)}
-            placeholder="dev-internal-token"
+            type="password"
+            autoComplete="off"
+            placeholder="输入本机访问令牌"
             aria-label="内部访问令牌"
           />
         </label>

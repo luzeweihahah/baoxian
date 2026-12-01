@@ -55,6 +55,14 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+it('独立对话页使用自己的标签标题并遮住本机访问令牌', () => {
+  openConversation();
+  expect(document.title).toBe('保险 Agent 对话');
+  const token = screen.getByLabelText<HTMLInputElement>('内部访问令牌');
+  expect(token.type).toBe('password');
+  expect(token.value).toBe('test');
+});
+
 it('AC-01 从独立入口搜索候选并明确选择同名版本，切换后显示新来源', async () => {
   const send = vi.fn((input: Request) => {
     if (!input.product_id) return receipt(input, {answer: '请选择一个版本', candidates});
