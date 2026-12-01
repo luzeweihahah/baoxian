@@ -34,6 +34,7 @@ description: Extract evidence-backed insurance product formulas in a verified ta
 - 调用 `normalize_formula_table`。例如 `segments: [{"id":"segment-1","conditions":{"sex":"女","entry_age":35},"measure":{"quantity":"cash_value","denominator":"sum_assured","basis":"1000","unit":"元"},"regions":[{"table_id":"实际表ID","mode":"enumerated","rows":[1,11],"columns":[1,2],"row_axes":{"policy_year":{"column":0,"integer":true}}}]}]`。交叉表用 `mode: cross`，用 `column_axes` 绑定表头行；合并或续表依据可在 region 通过 `header` 指明已读的表头 `table_id` 和 `column_start`。无法确定解释时在 `unresolved` 给出表格区域、原因和证据。
 - 先选保留点，再拟合。尽量覆盖首尾段、交费结束、给付切换和曲线突变附近；段端点单独核对原表，插值的保留点需有两侧训练点。一种候选是按固定条件的一维分段线性插值。调用 `validate_cash_value_fit`，提供 `normalization_id`、`segment`、`axis`、其余全部固定 `conditions`、`holdout` 和按原表舍入或验证目标确定的 `absolute_tolerance`。同一文档内的同一分段若分多批，可附上 `additional_normalization_ids`，保证行列块互不重复。其回执含 `fit_id`、拟合点、保留点原值、夹点、预测、残差、相对误差、坐标和拟合范围。提交该项时可在公式对象放入 `cash_value_fit_ids`，并在 `evidence` 引用该表的已读位置，runtime 会把完整核验回执复制进 `definition.cash_value_checks`。
 - 其他拟合方式也可提交。给出可复算表示并核对同版原表的独立保留点。将拟合参数、适用边界、单位和基准、误差、表格位置及未决点纳入定义；超误差、未验证的条件或证据不足时保留查表并标记待核实。已测试范围内的近似关系也须标明是观测近似。用实际核对的原表起止行限定查表区间，按原值记录零值连续段。给付起始与保费入账等解释需有对应条文或表注。
+- 写回 fit 结论时按各 `fit_id` 引用工具回执中的 `absolute_tolerance`、`max_absolute_error` 和 `status`。说明容差来自原表精度、任务目标或探索设定。有限留点复验只说明已测样本误差，整数保单年度按其原始格求值。
 
 提交前按条件、文档、页及区域记录已覆盖范围和待补读范围。对尚未核实的条件保留回到原表的查表方式，避免将邻列、相邻年龄或续页的部分结果外推为整表结论。长任务应预留提交时间，在回合结束前提交已闭合的公式与未决覆盖。
 
