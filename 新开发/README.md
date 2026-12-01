@@ -20,11 +20,25 @@
 - Worker 会消费配置队列并注册周期任务；启动前核对 `.env`、在途任务和计划。`ASSOCIATION_SOURCE=fixture` 使用本地样本，默认 `real` 访问协会来源。
 - [接口与副作用映射](docs/0.项目整体/后端Python接口与测试行为映射.md)记录 API 契约；友邦和国寿真实来源覆盖及浏览器验收仍待完成。
 
+正在实施[协会索引与官网原件衔接](docs/1.信息接入与资料获取/协会索引与官网原件衔接规格.md)。协会详情用于补齐备案号和四类披露清单，保司官网负责原件获取。下文的协会 OCR 试点记录可用于条款身份取证及解析能力参考。
+
+## 保险 Agent 对话
+
+在中台点击「保险 Agent 对话」，或直接打开 `/insurance`。填写内部访问令牌后即可提问；候选重名时可明确选择产品 ID。第一条消息创建业务会话，复制页面上的「业务会话 ID」后，可在「要恢复的业务会话 ID」中读回历史并继续提问。当前历史可通过「刷新会话」重新读取。
+
+启动配置及会话接口见[保险 Agent 对话 HTTP 契约](docs/0.项目整体/保险Agent对话HTTP契约.md)。
+
+## 保险 Agent 的本机 MCP 入口
+
+[保险对话 HTTP 契约](docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)包含可选依赖安装、WorkBuddy stdio 配置，以及通过会话 ID 续接网页追问的用法。
+
 ## 数值表 PDF 解析
 
 经项目 API 鉴权后，请求 `GET /api/documents/{document_id}/layout`，按需将已存的费率表或现金价值表 PDF 转成 `mapping-input-v1`。数据库的 `rate_table` 和 `cash_value_table` 在此 layout 中分别为 `premium_rate` 和 `cash_value`。输入文件通过数据库记录的 SHA-256 校验。
 
-表格内容为 `tables[].grid` 二维数组。位置上的 `[原文, 跨行数, 跨列数]` 记录合并锚点及普通格，`-1` 表示被合并覆盖，`null` 表示未记录的位置。空字符串和文本形式的零继续区分。页面、坐标轴、上下文和续表关系沿用旧版 layout。结构为 `partial` 或 `fragment` 的表仍需复核，片段可保留原始文字和位置。此入口的范围是原生 PDF；需 OCR 的原件返回解析失败原因。结果按请求返回 JSON。
+表格内容为 `tables[].grid` 二维数组。位置上的 `[原文, 跨行数, 跨列数]` 记录合并锚点及普通格，`-1` 表示被合并覆盖，`null` 表示未记录的位置。空字符串和文本形式的零继续区分。页面、坐标轴、上下文和续表关系沿用旧版 layout。结构为 `partial` 或 `fragment` 的表仍需复核，片段可保留原始文字和位置。配置本地 OCR 后，扫描及混合页可尝试识别格网，结果保留该页识别证据与复核状态。无可用格网的文档有失败诊断。
+
+本地归一器用 Agent 提交的业务绑定把选定 layout 转成可按条件查询的观测，同时保留分段、行列范围和原件坐标。参见 [本地数值表统一模型](docs/0.项目整体/本地数值表统一模型.md)。
 
 ## Hermes 本地数值表任务
 
@@ -66,6 +80,19 @@ if report["submitted_this_run"]:
 ## 产品资料一键解析
 
 「产品 → 详情 → 资料解析」支持一键处理该产品当前已下载的四类 PDF。发起后逐份解析并将 layout JSON 保存到 MinIO 原有桶的 `layouts/v1/{documentId}/{type}/{sourceSha256}.json`。单份失败后继续处理其余资料，重复执行复用已保存结果，单份重解析可更新结果。关闭并重新打开详情后可直接查看已保存的 layout。接口见[后端接口契约](docs/0.项目整体/后端Python接口与测试行为映射.md)。
+
+协会 OCR 试点接收已留存的有序页图和来源清单。绑定已授权文档 ID 和原件哈希后，可用结果沿用上述正式键与读回入口，发布前先保存来源和证据清单。缺页或解析失败保留独立回执，部分或失败的强制重跑保护已有可读 layout。金标、覆盖与真实现金价值表待验收项见[协会资料 OCR 实施计划](docs/1.信息接入与资料获取/协会资料OCR实施计划.md)。
+
+## 产品公式提取
+
+从后端目录运行下列命令，使用已入索引的协会记录号和已归属的文档。设置产品库、运行库与 MinIO 连接。已有产品库需先应用增量迁移。Hermes 的模型连接参数由本地 provider JSON 提供。
+
+```powershell
+python -m baoxian_api.formula_workflow extract TERMSNO --hermes-source HERMES_SOURCE --provider-config PROVIDER.json --output-dir RUNS --compare-brochure
+python -m baoxian_api.formula_workflow read PRODUCT_ID
+```
+
+提取命令在任务目录留存回执和实际复核的原页。查询返回 MySQL 的公式记录和已校验的 layout 引用。指定 `--document-id` 可限定提取范围，也可查询指定文档的历史记录。 [接入规格](docs/0.项目整体/Hermes公式提取接入方案.md) · [产品库增量迁移](apps/backend-python/sql/002_product_formula.sql)
 
 ## 工作区目录
 
