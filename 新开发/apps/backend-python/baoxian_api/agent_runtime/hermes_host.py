@@ -63,6 +63,9 @@ def run_hermes(
     provider_config: Mapping[str, Any],
     task_id: str,
     tools: Sequence[ToolDefinition],
+    *,
+    session=None,
+    conversation_history=None,
 ) -> dict[str, Any]:
     """Run one Hermes turn in the caller's isolated Python process and Hermes home.
 
@@ -111,21 +114,35 @@ def run_hermes(
             enabled_toolsets = agent_options.get('enabled_toolsets')
             if registered and enabled_toolsets is not None and _TOOLSET not in enabled_toolsets:
                 agent_options['enabled_toolsets'] = [*enabled_toolsets, _TOOLSET]
+            if session is not None:
+                persistence, session_id = session
+                agent_options.update(persistence=persistence, session_id=session_id)
             agent = factory(
                 **agent_options,
                 tool_start_callback=tool_started,
                 tool_complete_callback=tool_completed,
             )
             stage = 'turn'
-            turn = agent.run_conversation(task_message, system_message=system_message, task_id=task_id)
+            turn_options = {}
+            if session is not None:
+                # Keep a stable active transcript for the application's durable per-turn checkpoint.
+                agent.compression_enabled = False
+                agent._micro_compact_enabled = False
+                turn_options['conversation_history'] = conversation_history
+            turn = agent.run_conversation(task_message, system_message=system_message, task_id=task_id,
+                                          **turn_options)
             result['turn'] = {key: turn[key] for key in _TURN_FIELDS if key in turn}
             result['status'] = _turn_status(turn)
 
             # The transcript adds refusals and original arguments. Completion
             # callbacks retain results that context compression can replace.
+            historical_ids = {call['id'] for message in conversation_history or []
+                              for call in message.get('tool_calls') or []}
             for message in turn.get('messages', []):
                 if message.get('role') == 'assistant':
                     for call in message.get('tool_calls') or []:
+                        if call['id'] in historical_ids and call['id'] not in calls:
+                            continue
                         function = call['function']
                         record = calls.setdefault(call['id'], {'id': call['id'], 'name': function['name']})
                         record['arguments'] = _decode_json(function.get('arguments'))

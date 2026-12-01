@@ -8,6 +8,8 @@
 
 ## 公共契约
 
+独立网页与 WorkBuddy 共用的对话、历史、回合错误及持久化见[保险 Agent 对话 HTTP 契约](保险Agent对话HTTP契约.md)。
+
 - 除 `GET /health` 外，所有路由（包括未登记路径）要求 `Authorization: Bearer <INTERNAL_API_TOKEN>`。缺失或错误返回 `401 {code: "unauthorized", message}`；认证在路由分发前执行。
 - FastAPI/Pydantic 参数错误统一为 `400 {code: "validation_error", message: "请求参数无效", details: [{path, message}]}`。业务错误的专用状态码见路由表。未捕获的数据库、Redis、MinIO 异常保持 HTTP 500，不伪装成业务错误码。
 - `not_found` 为统一 404 code；以下使用 `400 code` 等简写表示 HTTP 状态及 JSON `code`。所有数据库时间序列化为 UTC ISO 字符串（毫秒、`Z`）。
@@ -39,6 +41,9 @@
 | `GET /api/products` | Query：`companyId>0`；`status∈{on_sale,off_sale,disabled,unknown}`；`q≤255`；`integrationStatus∈{not_started,running,completed,partial_failed,failed,not_found}`；`limit 1..200`；`offset≥0`；`materialType∈{clause,rate_table,cash_value_table,prospectus}`；`materialStatus∈{not_run,not_found,downloaded,search_failed,download_failed,attribution_pending}` | `200 {items:[产品行完整字段]}`；不返回 total | 无效参数 `400 validation_error` | 读取产品库公司/产品/当前资料，并按需读取运行库资料状态；无写入、无入队 | `test_product_api.py::test_filters_use_confirmed_values_and_pagination`, `test_material_status_filter_reads_crawl_database` |
 | `POST /api/products/:id/illustration` | 年龄、性别、交费年数、预算或保额、可选现价表及退出条件 | `200` 返回补问、可算年度行、证据、容差与缺口 | 无效条件 400，产品不存在 404 | 读 MySQL、MinIO | `test_illustration.py`、`test_illustration_live.py` |
 | `POST /api/products/:id/illustration/chat` | 问题及当前条件 | `200` 返回 Hermes 答复及此次试算 | 未配置提供方 503 | 读取同一资料快照，调用配置的模型服务 | `test_illustration_hermes.py` |
+| `POST /api/insurance/chat` | 消息、请求键、可选会话及产品 ID | `200` 完成回执，`202` 执行中回执 | 400、404、409、503，见对话 HTTP 契约 | 保存本地 Hermes 历史和应用回执，按需读取目录、公式、费率与证据 | `test_insurance_conversation.py`、`test_insurance_conversation_hermes.py` |
+| `GET /api/insurance/conversations` | `limit`、`offset` | `200` 会话列表 | 400、503 | 读取本地已归属会话 | `test_insurance_conversation.py` |
+| `GET /api/insurance/conversations/:id` | 会话 ID | `200` 会话与回合历史 | 404、503 | 读取本地回执，确认孤立执行态后标为中断 | `test_insurance_conversation.py`、`test_insurance_conversation_hermes.py` |
 | `GET /api/products/:id` | 路径 `id>0` | `200`：产品完整字段及四类 `materials`、当前 `sources`、历史 `history` | `400 validation_error`; `404 not_found` | 读取产品库产品/文档和运行库资料状态/快照；无写入 | `test_product_api.py::test_product_detail_combines_materials_and_missing_returns_404`, `test_detail_exposes_current_and_historical_sources_with_snapshot` |
 | `PATCH /api/products/:id` | 路径 `id>0`；body 至少一个非 null：`name`（trim 后 1–255）、`salesStatus`（同列表枚举）、`correctionNote`（trim 后≤2000） | `200`：更新后的产品详情 | `400 validation_error`; `404 not_found` | 仅写产品库确认字段 `confirmed_name/confirmed_sales_status/correction_note/confirmed_*`；不改采集来源值，不入队 | `test_product_api.py::test_correction_preserves_collected_values_and_filters_confirmed_values`, `test_correction_rejects_invalid_or_empty_input` |
 | `GET /api/index-overview` | 无 | `200 {items}`；5 类的 `code,name,status,productCount,cycle,nextPage,completedPages,completedAt,updatedAt,latestCompletedAt,reportedTotal,latestTask` | 产品服务未装配时 `503`（生产工厂会装配） | 读运行库进度/任务和产品库分类计数；无写入 | `test_api.py::test_index_overview_combines_progress_tasks_and_counts`, `test_product_api.py::test_index_overview_reads_actual_product_and_progress_tables` |

@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from .app import create_app
 from .companies import MySQLCompanyService
@@ -31,10 +32,24 @@ def build_from_env(env):
     storage = MinioStorage(env.get('MINIO_ENDPOINT', '127.0.0.1'), int(env.get('MINIO_PORT', '9000')), env.get('MINIO_USE_SSL', 'false') == 'true', env.get('MINIO_ACCESS_KEY', 'baoxian'), env.get('MINIO_SECRET_KEY', 'baoxian_minio_dev'), env.get('MINIO_BUCKET', 'baoxian-documents'))
     tasks = MySQLTaskService(crawl_database_url, settings=settings, queue=queue, product_database_url=database_url)
     from .illustration import prepare_reader
-    from .illustration_chat import chat_from_env
+    from .illustration_chat import chat_from_env, provider_config_from_env
+    from .insurance_conversation import ConversationService
+    from .agent_runtime.conversation_host import conversation_runner, prepare_conversation_home
     documents = DocumentService(database_url, crawl_database_url, storage)
-    return create_app(internal_api_token=token, illustration_reader=prepare_reader(documents, database_url), illustration_chat=chat_from_env(env), refresh_scheduler=IndexRefreshScheduler(crawl_database_url, settings, tasks), review_service=MySQLReviewReporter(crawl_database_url, database_url), document_service=documents, company_service=MySQLCompanyService(database_url), product_service=MySQLProductService(database_url, crawl_database_url), settings_service=settings, schedule_service=MySQLScheduleService(crawl_database_url, queue), task_service=tasks)
+    directory = env.get('INSURANCE_CONVERSATION_DIR', '').strip()
+    load_config = provider_config_from_env(env)
+    conversations = None
+    if directory and load_config:
+        state_dir = Path(directory).expanduser().resolve()
+        home = state_dir / 'hermes-home'
+        prepare_conversation_home(home)
+        conversations = ConversationService(state_dir, conversation_runner(load_config, home))
+    return create_app(internal_api_token=token, illustration_reader=prepare_reader(documents, database_url), illustration_chat=chat_from_env(env), conversation_service=conversations, refresh_scheduler=IndexRefreshScheduler(crawl_database_url, settings, tasks), review_service=MySQLReviewReporter(crawl_database_url, database_url), document_service=documents, company_service=MySQLCompanyService(database_url), product_service=MySQLProductService(database_url, crawl_database_url), settings_service=settings, schedule_service=MySQLScheduleService(crawl_database_url, queue), task_service=tasks)
 
 
 def create_application():
+    directory = os.environ.get('INSURANCE_CONVERSATION_DIR', '').strip()
+    if directory and os.environ.get('ILLUSTRATION_PROVIDER_CONFIG'):
+        # Hermes auxiliary configuration and state follows the same isolated profile as its transcript.
+        os.environ['HERMES_HOME'] = str(Path(directory).expanduser().resolve() / 'hermes-home')
     return build_from_env(os.environ)

@@ -22,6 +22,7 @@ from .documents import (
 from .companies import CompanyNotFoundError, DuplicateCompanyError
 from .products import ProductNotFoundError
 from .illustration_chat import ChatInput
+from .insurance_conversation import conversation_router
 from .illustration import Conditions, illustration, read_external
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
 from .tasks import AssociationDisabledError, QueueUnavailableError, TaskNotControllableError, TaskNotFoundError
@@ -194,7 +195,8 @@ class ScheduleUpdate(BaseModel):
         return value
 
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
-               illustration_reader=None, illustration_lookup=read_external, illustration_chat=None) -> FastAPI:
+               illustration_reader=None, illustration_lookup=read_external, illustration_chat=None,
+               conversation_service=None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         sync = getattr(schedule_service, 'sync_schedulers', None)
@@ -206,6 +208,8 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         yield
 
     app = FastAPI(lifespan=lifespan)
+    app.include_router(conversation_router(conversation_service, product_service, illustration_reader,
+                                           illustration_lookup))
     started_at = time.monotonic()
 
     @app.exception_handler(RequestValidationError)
