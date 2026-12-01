@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import CompaniesPage from './CompaniesPage';
+import InsuranceConversationPage from './InsuranceConversationPage';
 import ProductsPage from './ProductsPage';
 import ReportsPage from './ReportsPage';
 import ReviewPage from './ReviewPage';
@@ -40,6 +41,7 @@ function readStoredToken(): string {
 }
 
 export default function App() {
+  const isInsuranceConversation = /^\/insurance\/?$/.test(window.location.pathname);
   const [view, setView] = useState<View>('overview');
   const [token, setToken] = useState(readStoredToken);
   const [health, setHealth] = useState<Health | null>(null);
@@ -56,6 +58,7 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    if (isInsuranceConversation) return;
     let active = true;
 
     void fetch('/health')
@@ -79,7 +82,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isInsuranceConversation]);
 
   async function checkAuth() {
     setSystem(null);
@@ -109,8 +112,8 @@ export default function App() {
     <main>
       <header className="app-header">
         <div>
-          <h1>保险产品数据中台</h1>
-          <p className="subtitle">P1/P2 信息接入与资料获取 · 首轮内部环境</p>
+          <h1>{isInsuranceConversation ? '保险 Agent' : '保险产品数据中台'}</h1>
+          {!isInsuranceConversation && <p className="subtitle">P1/P2 信息接入与资料获取 · 首轮内部环境</p>}
         </div>
         <label className="token-field">
           <span className="muted">内部访问令牌</span>
@@ -123,7 +126,12 @@ export default function App() {
         </label>
       </header>
 
+      {isInsuranceConversation ? <>
+        <nav className="tabs"><a href="/">返回数据中台</a></nav>
+        <InsuranceConversationPage token={token} key={token} />
+      </> : <>
       <nav className="tabs">
+        <a href="/insurance">保险 Agent 对话</a>
         <button
           type="button"
           className={view === 'overview' ? 'active' : ''}
@@ -217,6 +225,7 @@ export default function App() {
       ) : (
         <SchedulesPage token={token} />
       )}
+      </>}
     </main>
   );
 }

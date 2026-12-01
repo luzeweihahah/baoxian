@@ -1,23 +1,35 @@
 import { useState } from 'react';
 import { authHeaders, readError } from './api';
 
-type Inputs = { scenario?: string; exit_year?: number; sex?: string; payment_years?: number; table_key?: string; age?: number; annual_premium?: string; basic_amount?: string };
+export type Inputs = { scenario?: string | null; exit_year?: number | null; sex?: string | null; payment_years?: number | null; table_key?: string | null; age?: number | null; annual_premium?: string | null; basic_amount?: string | null };
 type Year = {
   source_year: number | null; policy_year?: number; attained_age: number; cash_value: string | null; benefit: string | null;
   events?: { formula_id: number; document_id: number; title?: string; month?: number; gap?: string; pages: number[]; amount: string | null }[];
   quality?: string; source_value?: string; absolute_tolerance?: string; relative_tolerance?: string;
   premium?: string; cumulative_premium?: string; cumulative_benefit?: string; death_benefit?: string;
 };
-type Result = {
+export type Result = {
   conditions: Inputs; table_keys: string[]; missing: string[]; gaps: string[]; rows: Year[];
-  source?: { document_id: number; page: number; unit: string; table_id: string };
+  source?: CashValueSource;
   exit?: {year: number; time: string; amount: string | null; quality?: string};
   assumptions?: string[];
   basic_amount?: string;
   rate_source?: { artifact_id: number; document_id: number; rate: string; measure: { quantity: string; denominator: string; basis: number }; cell: {page: number; row: number; column: number} };
 };
 
-const fields = {exit_year:"退出年序", scenario:"情景", sex:'被保险人性别', payment_years:'交费年数', table_key: '现金价值表条件', age: '被保险人投保年龄', annual_premium: '年交保费', basic_amount: '基本保险金额'};
+export const fields = {exit_year:"退出年序", scenario:"情景", sex:'被保险人性别', payment_years:'交费年数', table_key: '现金价值表条件', age: '被保险人投保年龄', annual_premium: '年交保费', basic_amount: '基本保险金额'};
+
+export type CashValueSource = {
+  document_id: number; page: number; table_id: string; unit: string;
+  cash_value_basis?: {input: keyof Inputs; amount: string | null; table_unit_amount: string};
+};
+
+export function CashValueReference({ source }: { source: CashValueSource }) {
+  return <>
+    <p>文档 {source.document_id}，第 {source.page} 页，表 {source.table_id}，{source.unit}</p>
+    {source.cash_value_basis && <p>计价基数：{fields[source.cash_value_basis.input]} {source.cash_value_basis.amount ?? '待补充'} 元，表单位基数 {source.cash_value_basis.table_unit_amount} 元</p>}
+  </>;
+}
 
 export default function IllustrationPanel({ productId, token }: { productId: number; token: string }) {
   const [inputs, setInputs] = useState<Inputs>({});
@@ -73,21 +85,26 @@ export default function IllustrationPanel({ productId, token }: { productId: num
       <button type="button" disabled={!question.trim()} onClick={() => void run(true)}>提交问题</button>
     </fieldset>
     {message && <p role="status">{message}</p>}
-    {result && <>
+    {result && <IllustrationResult result={result} />}
+  </section>;
+}
+
+export function IllustrationResult({ result, collapseRows = false }: {result: Result; collapseRows?: boolean}) {
+  const rows = <table><caption>逐年演示（金额单位为元）</caption>
+        <thead><tr>{['源表年序 / 保单年度','到达年龄','当年保费','累计保费','当年保证领取','累计领取','身故情景','退保现价','计算依据'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{result.rows.map(r => <tr key={r.source_year ?? r.policy_year}><td>{r.source_year ?? `第 ${r.policy_year} 年`}</td><td>{r.attained_age}</td>
+          {[r.premium,r.cumulative_premium,r.benefit,r.cumulative_benefit,r.death_benefit,r.cash_value].map((v,i) => <td key={i}>{v ?? '待核'}</td>)}
+          <td>{r.events?.map((e,i) => <details key={`${e.formula_id}-${i}`}><summary>{e.title || '保证领取'}</summary>{e.month ? `生效后第 ${e.month} 个月` : "周年日"}生存给付 {e.gap} {e.amount ?? '待核'} 元，文档 {e.document_id} 第 {e.pages.join('、')} 页</details>)}{r.quality === 'external_fit' && <details><summary>外部拟合近似</summary>模型格值 {r.source_value}；金额按表头基数换算。绝对容差 {r.absolute_tolerance ?? '待核'} 元，相对容差 {r.relative_tolerance == null ? "待核" : `${Number(r.relative_tolerance) * 100}%`}（取较大值）。</details>}</td>
+        </tr>)}</tbody></table>;
+  return <>
       {result.missing.length > 0 && <p>请补充 {result.missing.map(k => fields[k as keyof Inputs] || k).join('、')}</p>}
       {result.basic_amount && <p>基本保险金额（试算）{result.basic_amount} 元</p>}
-      {result.rate_source && <details><summary>费率换算依据</summary>文档 {result.rate_source.document_id}，第 {result.rate_source.cell.page} 页，产物 {result.rate_source.artifact_id}。
+      {result.rate_source && <details><summary>费率换算依据</summary>文档 {result.rate_source.document_id}，第 {result.rate_source.cell.page} 页，行 {result.rate_source.cell.row}，列 {result.rate_source.cell.column}，产物 {result.rate_source.artifact_id}。
         每 {result.rate_source.measure.basis} 元{result.rate_source.measure.denominator === 'annual_premium' ? '年交保费' : '基本保额'}对应 {result.rate_source.rate} 元{result.rate_source.measure.quantity === 'annual_premium' ? '年交保费' : '基本保额'}。</details>}
       {result.exit && <p>第 {result.exit.year} 年退出（{result.exit.time}），终止给付 {result.exit.amount ?? '待核'}{result.exit.amount && ' 元'} {result.exit.quality === 'external_fit' && '（外部拟合近似）'}</p>}
       {result.assumptions && <p>演示假设：{result.assumptions.join("；")}</p>}
       {result.gaps.map((gap, i) => <p key={i}>{gap}</p>)}
-      {result.source && <p>文档 {result.source.document_id}，第 {result.source.page} 页，表 {result.source.table_id}，{result.source.unit}</p>}
-      {result.rows.length > 0 && <table><caption>逐年演示（金额单位为元）</caption>
-        <thead><tr>{['源表年序 / 保单年度','到达年龄','当年保费','累计保费','当年保证领取','累计领取','身故情景','退保现价','计算依据'].map(h => <th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{result.rows.map(r => <tr key={r.source_year ?? r.policy_year}><td>{r.source_year ?? `第 ${r.policy_year} 年`}</td><td>{r.attained_age}</td>
-          {[r.premium,r.cumulative_premium,r.benefit,r.cumulative_benefit,r.death_benefit,r.cash_value].map((v,i) => <td key={i}>{v ?? '待核'}</td>)}
-          <td>{r.events?.map((e,i) => <details key={`${e.formula_id}-${i}`}><summary>{e.title || '保证领取'}</summary>{e.month ? `生效后第 ${e.month} 个月` : "周年日"}生存给付 {e.gap} {e.amount ?? '待核'} 元，文档 {e.document_id} 第 {e.pages.join('、')} 页</details>)}{r.quality === 'external_fit' && <details><summary>外部拟合近似</summary>模型格值 {r.source_value}；金额按表头基数换算。绝对容差 {r.absolute_tolerance ?? '待核'} 元，相对容差 {Number(r.relative_tolerance)*100}%（取较大值）。</details>}</td>
-        </tr>)}</tbody></table>}
-    </>}
-  </section>;
+      {result.source && <CashValueReference source={result.source} />}
+      {result.rows.length > 0 && (collapseRows ? <details><summary>查看逐年演示</summary><div className="parse-grid-scroll">{rows}</div></details> : rows)}
+  </>;
 }

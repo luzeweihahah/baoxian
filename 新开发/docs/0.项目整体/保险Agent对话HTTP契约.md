@@ -54,3 +54,49 @@
 - `GET /api/insurance/conversations?limit=50&offset=0` 返回 `{items: [...]}`。每项含 `conversation_id`、`updated_at`、`product_id`、`conditions`。按最后完成或创建的时间倒序，`limit` 范围 1–200。
 - `GET /api/insurance/conversations/{conversation_id}` 返回同一会话对象及按提交顺序排列的 `turns` 回执数组。中断或失败的回合仍可见。服务进程退出时留下的执行态，在读取该会话或提交下一轮时转为 `interrupted`。
 - 直接试算继续使用 `POST /api/products/{product_id}/illustration`。产品详情单轮对话继续使用 `POST /api/products/{product_id}/illustration/chat`，输入仍为 `{question, conditions}`。
+
+## 本机 MCP 与 WorkBuddy
+
+先按上面的配置启动本机 API。从 `新开发/` 用将供 WorkBuddy 启动的 Python 安装官方 SDK 可选依赖。
+
+```powershell
+& .\.venv-python\Scripts\python.exe -m pip install './apps/backend-python[mcp]'
+```
+
+在 WorkBuddy 的自定义连接器添加本机 stdio 配置。替换 `command` 为安装了可选依赖的 Python 绝对路径。通过 WorkBuddy 的凭据配置为子进程注入 `INTERNAL_API_TOKEN`，值与本机 API 相同。使用连接器包的 token 模式时，在 `token-schema.json` 中声明同名字段。模型凭据保留在 HTTP 服务的 provider 配置中。 [WorkBuddy 连接器规范](https://open.workbuddy.cn/docs/connector)
+
+```json
+{
+  "mcpServers": {
+    "insurance-agent": {
+      "type": "stdio",
+      "command": "C:/path/to/新开发/.venv-python/Scripts/python.exe",
+      "args": ["-m", "baoxian_api.insurance_mcp"],
+      "env": {
+        "INSURANCE_MCP_BASE_URL": "http://127.0.0.1:3001",
+        "INTERNAL_API_TOKEN": "${INTERNAL_API_TOKEN}"
+      },
+      "timeout": 300000
+    }
+  }
+}
+```
+
+`INSURANCE_MCP_BASE_URL` 默认是 `http://127.0.0.1:3001`。自定义地址使用回环 IP 与端口。网关使用固定 API 路径，禁用代理和重定向。标准输出用于 MCP 消息。
+
+| MCP 工具 | 输入与用途 |
+| --- | --- |
+| `insurance_chat` | `request_id`、`message`，可选 `conversation_id`、`product_id`。提交新回合或按原输入重试 |
+| `list_insurance_conversations` | 可选 `limit`、`offset`。列出最近会话及当前产品和条件 |
+| `read_insurance_conversation` | `conversation_id`。读回会话回合与证据 |
+| `insurance_illustration` | `product_id`、`conditions`。直接试算并返回结构化结果 |
+
+工具在 `structuredContent` 返回 HTTP JSON 对象，并同时提供 JSON 文本。HTTP 202 以正常工具结果携带 `running` 回执。HTTP 错误标记为 MCP `isError` 并保留服务的错误对象或失败回合回执。连接失败或超时使用网关错误码 `service_unreachable` 或 `service_timeout`。
+
+从网页复制会话 ID，在 `insurance_chat` 输入该 ID、新请求 ID 和追问。原请求响应丢失时，用同一请求 ID 和原输入重试。断开 MCP 连接或重新启动子进程后，仍可使用同一会话 ID 续接，并在网页读回追加回合。
+
+从 `新开发/apps/backend-python/` 运行官方 SDK 客户端测试。测试启动独立的本机 HTTP 服务，使用隔离会话目录和受控模型回执。
+
+```powershell
+& ..\..\.venv-python\Scripts\python.exe -m unittest discover -s tests -p test_insurance_mcp.py -v
+```
