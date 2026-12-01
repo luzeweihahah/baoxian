@@ -22,7 +22,7 @@ description: Extract evidence-backed insurance product formulas in a verified ta
 
 ## 提交
 
-`submit_formula_draft` 接受 `formulas`、`coverage` 和可选的 `complete_document_ids`。重复提交用完整草稿替换前次草稿。只有确实穷尽文档内公式范围且每页已读时才报告文档完整。仅为补证而读取的文档和存在缺页、未核对表格或未知范围的文档保留局部状态。无可提交公式时仍提交覆盖回执。
+`submit_formula_draft` 接受 `formulas`、`coverage` 和可选的 `complete_document_ids`。重复提交用完整草稿替换前次草稿。只有确实穷尽公式范围、读取该文档每页的 layout 并核对表格时才报告文档完整。仅浏览目录、只读原件或按需补读时省略该文档的 ID。无可提交公式时仍提交覆盖回执。
 
 每项公式使用以下字段：
 
@@ -30,8 +30,15 @@ description: Extract evidence-backed insurance product formulas in a verified ta
 - `definition` 是含正整数 `version` 的对象。按原文填 `result`、`unit`、可读 `expression`、`variables`、`branches`、`lookups`、`exceptions`、`unresolved` 等。可选结构取决于证据。待补读的费率/现价留明确查表变量。
 - `review_status` 为 `supported` 或 `needs_review`。
 - `source_position` 含 1 基 `page`、对象 `location` 和对象 `result_location`。用主规则原件位置及结果量的原文定位（原页坐标或稳定的原件文字区间）。避免用主题、layout 块 ID 或表 ID 当作稳定位置。定位应区分同一段中的多个结果量。
-- `evidence` 每项含 `document_id`、`page`、`reference`、`quote`、`role`。主引用用 `primary`，与主文档和锚点同页；其他引用按定义、查表、限制、演示等作用填写。引用使用已读的 `{block_id}`、`{context_id}`、`{table_id,row,column}` 或 `{table_id,rows,columns}`。runtime 补入可信版本与哈希。
-- `coverage` 按规则写 `topic`、`status`、原因、需要补读的材料以及 `references`（用相同位置结构，无需 `quote` 或 `role`）。
+- `evidence` 每项含 `document_id`、`page`、`reference`、`quote`、`role`。主引用用 `primary`，与主文档和锚点同页。用正文、上下文或表格位置说明变量定义、查表、限制和演示。runtime 补入可信版本与哈希。
+- `coverage` 按规则写 `topic`、`status`、原因、需要补读的材料以及 `references`。每处位置含 `document_id`、`page`、`reference`。
+
+在提交前用 `read_formula_layout` 读到每个引用所在的页。引用表格时再调用该工具读取所需行列。原件复核可补充解释，引用使用 layout 返回的实际 ID。`reference` 是 JSON 对象。按实际工具结果替换下列示例中的 ID 和坐标。
+
+- 正文 `{"block_id": "block-123"}`，上下文 `{"context_id": "c4"}`。
+- 单元格 `{"table_id": "table-123", "row": 2, "column": 4}`，表格区间 `{"table_id": "table-123", "rows": [2, 5], "columns": [4, 6]}`。
+
+提交失败时按回执的 `next_read` 补读并改正第一处引用，再提交。证据缺失的规则可保留在覆盖回执中，说明缺口。
 
 ## 已核对的参考模板
 

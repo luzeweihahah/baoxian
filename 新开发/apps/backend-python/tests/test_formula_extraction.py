@@ -130,8 +130,6 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
 
         def script(message, invoke):
             read = {'document_id': 6, 'page': 1}
-            invoke['read_formula_layout'](read)
-            invoke['read_formula_layout']({**read, 'table_id': 'cash', 'rows': [0, 1]})
             submit = invoke['submit_formula_draft']
 
             def cite(reference):
@@ -139,9 +137,22 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
                     {'topic': '现金价值', 'references': [{**read, 'reference': {'table_id': 'cash', **reference}}]},
                 ]})
 
+            unread = cite({'row': 0, 'column': 1})
+            self.assertEqual(unread['reason'], 'complete_document_not_read')
+            self.assertEqual(unread['document_ids'], [6])
+            invoke['read_formula_layout'](read)
+            invoke['read_formula_layout']({**read, 'table_id': 'cash', 'rows': [0, 1]})
+
+            malformed = submit({'formulas': [], 'coverage': [
+                {'references': [{**read, 'reference': '{table_id,row,column}'}]},
+            ]})
+            self.assertEqual(malformed['reason'], 'evidence_reference_not_read')
+            self.assertIn('JSON object', malformed['hint'])
             self.assertEqual(cite({})['status'], 'failed')
             self.assertEqual(cite({'rows': [0, 1, 2]})['status'], 'failed')
-            self.assertEqual(cite({'row': 1, 'column': 1})['status'], 'failed')
+            unread = cite({'row': 1, 'column': 1})
+            self.assertEqual(unread['reason'], 'evidence_reference_not_read')
+            self.assertEqual(unread['next_read'], {**read, 'table_id': 'cash', 'rows': [1, 2], 'columns': [1, 2]})
             result = cite({'row': 0, 'column': 1})
             self.assertEqual(result['status'], 'accepted')
             self.assertFalse(result['reading_scope'][6]['complete'])

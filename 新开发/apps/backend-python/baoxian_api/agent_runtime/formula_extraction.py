@@ -31,11 +31,19 @@ def _array(items):
     return {'type': 'array', 'items': items}
 
 
+class _ReadingScopeError(ValueError):
+    def __init__(self, reason, **details):
+        super().__init__(reason)
+        self.details = details
+
+
 def _tool(handler, description, properties, *, required=()):
     def call(arguments):
         with handler.__self__.lock:
             try:
                 return handler(**arguments)
+            except _ReadingScopeError as error:
+                return {'status': 'failed', 'reason': str(error), **error.details}
             except (ValueError, KeyError, TypeError, IndexError) as error:
                 return {'status': 'failed', 'reason': str(error)}
 
@@ -287,8 +295,24 @@ class _FormulaTask:
     def _reference(self, item):
         document_id, page, ref = (item[key] for key in ('document_id', 'page', 'reference'))
         document = self._document(document_id)
-        if not _id(page) or page not in self.read_pages[document_id] or not isinstance(ref, dict) or not ref:
-            raise ValueError('evidence_reference_not_read')
+        if not isinstance(ref, dict) or not ref:
+            raise _ReadingScopeError(
+                'evidence_reference_not_read', document_id=document_id, page=page, reference=ref,
+                hint='Use a JSON object with a locator returned by read_formula_layout.',
+            )
+        read_arguments = {'document_id': document_id, 'page': page}
+        if 'table_id' in ref:
+            read_arguments['table_id'] = ref['table_id']
+            if 'row' in ref and 'column' in ref and type(ref['row']) is int and type(ref['column']) is int:
+                read_arguments.update(rows=[ref['row'], ref['row'] + 1], columns=[ref['column'], ref['column'] + 1])
+            else:
+                read_arguments.update({key: ref[key] for key in ('rows', 'columns') if key in ref})
+        if not _id(page) or page not in self.read_pages[document_id]:
+            raise _ReadingScopeError(
+                'evidence_reference_not_read', reference=ref,
+                next_read=read_arguments,
+                hint='Read this layout location and cite its returned locator.',
+            )
         layout = document['layout']
         if 'table_id' in ref:
             table = next((table for table in layout.get('tables', [])
@@ -300,15 +324,23 @@ class _FormulaTask:
                                    for entry in layout.get(collection, []))
                 for key, collection in (('block_id', 'blocks'), ('context_id', 'contexts')))
         if not found:
-            raise ValueError('evidence_reference_not_read')
+            raise _ReadingScopeError(
+                'evidence_reference_not_read', reference=ref, next_read=read_arguments,
+                hint='Read this layout location and cite its returned locator.',
+            )
         return {'source_sha256': document['source_sha256'], 'layout_version': document['layout_schema'],
                 'layout_sha256': document['layout_sha256']}
 
     def submit_formula_draft(self, formulas, coverage, complete_document_ids=()):
         if not isinstance(formulas, list) or not isinstance(coverage, list) or not isinstance(complete_document_ids, (list, tuple)):
             raise ValueError('invalid_formula_submission')
-        if any(not _id(document_id) or not self.read_pages.get(document_id) for document_id in complete_document_ids):
-            raise ValueError('complete_document_not_read')
+        unread = [document_id for document_id in complete_document_ids
+                  if not _id(document_id) or not self.read_pages.get(document_id)]
+        if unread:
+            raise _ReadingScopeError(
+                'complete_document_not_read', document_ids=unread,
+                hint='Omit these IDs from complete_document_ids for a partial draft, or read their layout first.',
+            )
         source_scope = {}
         for document_id, pages in self.read_pages.items():
             if not pages or not _id(document_id):
