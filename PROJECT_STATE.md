@@ -16,6 +16,14 @@
 
 2026-11-19 发布目录验证使用全新的 MySQL 8.4 实例、隔离 Redis 测试队列和 MinIO 测试桶。Python 后端 235 项测试、前端 20 项测试、TypeScript 类型检查、生产构建和 25 份 Markdown 的本地链接检查均通过。验证使用受控采集样本。
 
+Orca Run run_4829a4baac52 完成新书 v1.1 历史响应复算，公式 skill 已纳入给付、现金价值与红利、贷款额度与利息、保费差额、欠款净额及费率正反向的核对方向。新书 MCP 两份历史 API Key 均返回 401，现行官方说明要求 OAuth，业务查询和现行工具目录待授权验证。 [新书条款与费率公式调研](新开发/docs/0.项目整体/新书条款与费率公式调研.md)
+
+大现价表提取落在原有 product_formula 单表和不可变文档快照。现价目录及网格通过 read_formula_layout 分批读取，normalize_formula_table 校验实际读到的表头、轴、表注和格值，validate_cash_value_fit 可合并同文档同条件的不同批次并回验独立留点。submit_formula_draft 用 cash_value_fit_ids 将核验回执存入公式定义。默认 160 次 Hermes 迭代、1200 秒，可由 provider JSON 覆盖，命令行 --max-iterations 和 --run-budget-seconds 优先，--task-goal 可限定验收条件。任务目录保留 progress.jsonl 和最终回执。预算耗尽保留草稿和进展，跳过数据库写回，在途调用可能延后最终回执。 [公式提取 skill](新开发/apps/backend-python/baoxian_api/agent_runtime/skills/insurance-formula-extraction/SKILL.md)
+
+友邦 021 现价表共 50 页。DeepSeek Flash 自主提取男、18 岁投保、3 年交、60 岁和 65 岁起领的两条现价查表规则。隔离 MySQL 读回 12 处证据。完整留点回执通过固定 Hermes 重放同一草稿写入，选定两列第 0–87 年合计 176 个原表值独立核对一致。线性插值超差的区间保留查表，其余条件未纳入验收。另一次 Flash 条款定向验收写入贷款上限、AIA 贷款应计利息、少缴比例给付和未还款项扣减四条独立规则，读回 28 处证据。应计利息因实际利率和日计息分母缺证标为待复核。最终后端回归 47 项通过、4 项按条件跳过。
+
+归一产物登记与读回已实现独立发布入口。MySQL 记录产品、正式原件、layout schema、修订及物件哈希，完整归一表与输入快照保存于 MinIO。隔离 MySQL 和 MinIO 验证重复迁移、并发幂等、内容读回和跨产品拒绝。上游与公式自动关联待联验。 [全流程数据模型与存储契约](新开发/docs/0.项目整体/全流程数据模型与存储契约.md)
+
 ## Python 后端与运行状态
 
 后端 API 与 Worker 使用 Python，前端使用 TypeScript。用户明确要求保留 BullMQ，不更换队列。本阶段专用公司适配器只包括友邦（AIA）和中国人寿（ChinaLife）；其他公司专用适配器不注册到运行分发、不继续改造、不纳入本阶段专用验收。详细接口契约以[接口契约与副作用映射](新开发/docs/0.项目整体/后端Python接口与测试行为映射.md)为准。

@@ -7,9 +7,11 @@ from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
 import json
+from math import isfinite
 import os
 from pathlib import Path
 from threading import RLock
+from time import monotonic
 
 from ..association_layouts import _read_verified_object
 from ..product_formulas import _formula_payload, _id, _reading_scope
@@ -25,6 +27,14 @@ _INTEGER = {'type': 'integer', 'minimum': 1}
 _OBJECT = {'type': 'object'}
 _STRING = {'type': 'string'}
 _REFERENCE = {'anyOf': [_INTEGER, _STRING]}
+_CASH_BUDGET = {'max_iterations': 160, 'run_budget_seconds': 1200}
+_CATALOG_TABLES = 8
+_GRID_CELLS = 200
+_GRID_BYTES = 8000
+_CASH_TABLE_FIELDS = (
+    'table_id', 'page', 'page_number', 'bbox', 'row_count', 'column_count', 'structure_status',
+    'continuation_of', 'continuation_status', 'continuation_candidates', 'empty_cell_inference',
+)
 
 
 def _array(items):
@@ -49,13 +59,17 @@ def _tool(handler, description, properties, *, required=()):
     def call(arguments):
         with handler.__self__.lock:
             try:
+                if handler.__self__.deadline is not None and monotonic() >= handler.__self__.deadline:
+                    raise ValueError('wall_clock_budget_exhausted')
                 if 'document_id' in arguments:
                     arguments = {**arguments, 'document_id': _document_id(arguments['document_id'])}
-                return handler(**arguments)
+                result = handler(**arguments)
             except _ReadingScopeError as error:
-                return {'status': 'failed', 'reason': str(error), **error.details}
+                result = {'status': 'failed', 'reason': str(error), **error.details}
             except (ValueError, KeyError, TypeError, IndexError) as error:
-                return {'status': 'failed', 'reason': str(error)}
+                result = {'status': 'failed', 'reason': str(error)}
+            handler.__self__.record_progress(handler.__name__, arguments, result)
+            return result
 
     return {'schema': {'name': handler.__name__, 'description': description, 'parameters': {
         'type': 'object', 'properties': properties, 'required': list(required), 'additionalProperties': False,
@@ -86,7 +100,8 @@ def _stage_skill():
             if destination.read_bytes() != body:
                 raise ValueError(f'formula_skill_conflict: {relative.as_posix()}') from None
         files[relative.as_posix()] = sha256(body).hexdigest()
-    return files
+    staged_skill = Path(home) / 'skills' / SKILL_NAME / 'SKILL.md'
+    return files, staged_skill.read_text(encoding='utf-8')
 
 
 class _ScopedNumericLayout:
@@ -116,7 +131,7 @@ class _ScopedNumericLayout:
 
 
 class _FormulaTask:
-    def __init__(self, prepared, original_reader, output_dir):
+    def __init__(self, prepared, original_reader, output_dir, task_id):
         self.lock = RLock()
         self.prepared = prepared
         self.documents = {item['document_id']: item for item in prepared['documents']}
@@ -128,9 +143,51 @@ class _FormulaTask:
         self.reads = []
         self.normalizations = []
         self.checks = []
+        self.deadline = None
         self.draft = None
         self.original_reader = original_reader
         self.output_dir = output_dir
+        self.task_id = task_id
+        self.started = monotonic()
+        self.has_cash = any(item['type'] == 'cash_value_table' and item.get('layout')
+                            for item in self.documents.values())
+        self.progress_path = output_dir / 'progress.jsonl' if output_dir is not None and self.has_cash else None
+        if self.progress_path is not None:
+            output_dir.mkdir(parents=True, exist_ok=True)
+
+    def record_progress(self, operation, arguments=None, result=None):
+        if self.progress_path is None:
+            return
+        identifiers = ('document_id', 'page', 'table_id', 'rows', 'columns', 'table_offset',
+                       'normalization_id', 'fit_id', 'next_read', 'next_reads', 'observation_count',
+                       'unresolved_count', 'formula_count', 'coverage_count', 'reason', 'status')
+        event = {'task_id': self.task_id, 'operation': operation,
+                 'elapsed_seconds': round(monotonic() - self.started, 3),
+                 'target': {key: value for key, value in (arguments or {}).items() if key in identifiers},
+                 **{key: value for key, value in (result or {}).items() if key in identifiers}}
+        with self.progress_path.open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(event, ensure_ascii=False, allow_nan=False) + '\n')
+
+    def progress(self):
+        progress = {}
+        for document_id, item in self.documents.items():
+            if item['type'] != 'cash_value_table':
+                continue
+            coverage = item['coverage']
+            tables = (item['layout'] or {}).get('tables', [])
+            unread_tables = [table['table_id'] for table in tables
+                             if not table.get('grid') or not self._table_reference_read(document_id, table, {})]
+            progress[document_id] = {
+                'pages_read': sorted(self.read_pages[document_id]),
+                'pages_unread': sorted(set(coverage['readable_pages']) - self.read_pages[document_id]),
+                'pages_without_context_read': sorted(set(coverage['readable_pages']) - self.full_pages[document_id]),
+                'missing_pages': coverage.get('missing_pages', []),
+                'unreadable_pages': coverage.get('unreadable_pages', []),
+                'table_count': len(tables),
+                'table_reads': sum(len(ranges) for key, ranges in self.table_ranges.items() if key[0] == document_id),
+                'tables_partial_or_unread': unread_tables,
+            }
+        return progress
 
     def _document(self, document_id):
         if not (_id(document_id) or isinstance(document_id, str)) or document_id not in self.documents:
@@ -146,7 +203,7 @@ class _FormulaTask:
                                **{field: item[field] for field in fields if field in item}}
                               for document_id, item in self.documents.items()]}
 
-    def read_formula_layout(self, document_id, page=None, table_id=None, rows=None, columns=None):
+    def read_formula_layout(self, document_id, page=None, table_id=None, rows=None, columns=None, table_offset=0):
         item = self._document(document_id)
         layout = item['layout']
         coverage = item['coverage']
@@ -163,6 +220,9 @@ class _FormulaTask:
         if layout is None:
             return {**source, 'status': 'unavailable', 'coverage': coverage, 'reason': item.get('reason')}
         tables = layout.get('tables', [])
+        cash = item['type'] == 'cash_value_table'
+        if type(table_offset) is not int or table_offset < 0 or (table_offset and (not cash or table_id)):
+            raise ValueError('invalid_table_offset')
         if table_id is not None:
             if page is None:
                 raise ValueError('table_page_required')
@@ -172,16 +232,24 @@ class _FormulaTask:
             grid = table.get('grid') or []
             r0, r1 = _range(rows, len(grid), 'row')
             c0, c1 = _range(columns, table.get('column_count', 0), 'column')
+            result = {}
+            if cash:
+                r1, c1, result['next_reads'] = self._grid_chunk(target, grid, r0, r1, c0, c1)
             self.table_ranges[document_id, page, table_id].append((r0, r1, c0, c1))
-            result = {'table': {**table, 'grid': [row[c0:c1] for row in grid[r0:r1]]},
-                      'rows': [r0, r1], 'columns': [c0, c1]}
+            outline = self._table_outline(table, compact=True) if cash else table
+            if cash:
+                for axis, start, end in (('x_edges', c0, c1), ('y_edges', r0, r1)):
+                    if axis in table:
+                        outline[axis] = table[axis][start:end + 1]
+            result.update(table={**outline, 'grid': [row[c0:c1] for row in grid[r0:r1]]},
+                          rows=[r0, r1], columns=[c0, c1])
         elif rows is not None or columns is not None:
             raise ValueError('table_required_for_grid_slice')
         elif page is None:
             result = {'coverage': coverage,
                       'sections': [{key: value for key, value in section.items() if key != 'block_ids'}
                                    for section in layout.get('sections', [])],
-                      'tables': [self._table_outline(table) for table in tables]}
+                      **self._catalog(target, tables, table_offset, cash)}
         else:
             blocks = [block for block in layout.get('blocks', []) if _page(block) == page]
             page_metadata = next(entry for entry in layout['pages'] if _page(entry) == page)
@@ -190,21 +258,59 @@ class _FormulaTask:
                 'layout_page': {key: value for key, value in page_metadata.items() if key != 'raw_text'},
                 'blocks': [{key: value for key, value in block.items() if key not in redundant_block_fields}
                            for block in blocks],
-                'tables': [self._table_outline(table) for table in tables if _page(table) == page],
+                **self._catalog(target, [table for table in tables if _page(table) == page],
+                                table_offset, cash),
                 'contexts': [context for context in layout.get('contexts', []) if _page(context) == page],
             }
             self.full_pages[document_id].add(page)
         if page is not None:
             self.read_pages[document_id].add(page)
         receipt = {**target, 'status': 'read'}
-        detail = {key: result[key] for key in ('rows', 'columns') if key in result}
+        detail = {key: result[key] for key in ('rows', 'columns', 'table_offset', 'next_reads') if key in result}
         if 'blocks' in result:
             detail['block_ids'] = [block['block_id'] for block in result['blocks']]
         self.reads.append({**receipt, **detail})
         return {**receipt, **result}
 
+    def _catalog(self, target, tables, offset, cash):
+        if not cash:
+            return {'tables': [self._table_outline(table) for table in tables]}
+        if offset and offset >= len(tables):
+            raise ValueError('table_offset_outside_catalog')
+        end = offset + _CATALOG_TABLES
+        args = {key: target[key] for key in ('document_id', 'page') if target[key] is not None}
+        return {'tables': [self._table_outline(table, compact=True) for table in tables[offset:end]],
+                'table_offset': offset, 'table_count': len(tables),
+                'next_reads': [{**args, 'table_offset': end}] if end < len(tables) else []}
+
     @staticmethod
-    def _table_outline(table):
+    def _grid_chunk(target, grid, r0, r1, c0, c1):
+        width = min(c1 - c0, _GRID_CELLS)
+        if not width or r1 == r0:
+            return r1, c1, []
+        end_col = c0 + width
+        end_row = min(r1, r0 + _GRID_CELLS // width)
+        while len(json.dumps([row[c0:end_col] for row in grid[r0:end_row]],
+                             ensure_ascii=False).encode('utf-8')) > _GRID_BYTES:
+            if end_row - r0 > 1:
+                end_row = r0 + (end_row - r0) // 2
+            elif end_col - c0 > 1:
+                end_col = c0 + (end_col - c0) // 2
+            else:
+                break
+        args = {key: target[key] for key in ('document_id', 'page', 'table_id')}
+        next_reads = []
+        if end_col < c1:
+            next_reads.append({**args, 'rows': [r0, end_row], 'columns': [end_col, c1]})
+        if end_row < r1:
+            next_reads.append({**args, 'rows': [end_row, r1], 'columns': [c0, c1]})
+        return end_row, end_col, next_reads
+
+    @staticmethod
+    def _table_outline(table, *, compact=False):
+        if compact:
+            return {**{key: table[key] for key in _CASH_TABLE_FIELDS if key in table},
+                    'row_count': len(table.get('grid') or []) or table.get('row_count', 0)}
         # Show original headers, notes and dimensions before requesting only a needed grid slice.
         excluded = ('grid', 'cells', 'row_metrics', 'column_metrics')
         return {**{key: value for key, value in table.items() if key not in excluded},
@@ -224,8 +330,21 @@ class _FormulaTask:
         start_col, end_col = _range(columns, width, 'column')
         if start_row == end_row or start_col == end_col:
             return False
-        return any(r0 <= start_row and end_row <= r1 and c0 <= start_col and end_col <= c1
-                   for r0, r1, c0, c1 in self.table_ranges[document_id, _page(table), table['table_id']])
+        ranges = [(max(r0, start_row), min(r1, end_row), c0, c1)
+                  for r0, r1, c0, c1 in self.table_ranges[document_id, _page(table), table['table_id']]
+                  if r0 < end_row and r1 > start_row and c0 < end_col and c1 > start_col]
+        if start_row + 1 == end_row and start_col + 1 == end_col:
+            return bool(ranges)
+        boundaries = sorted({start_row, end_row, *(row for r0, r1, _, _ in ranges for row in (r0, r1))})
+        for top, bottom in zip(boundaries, boundaries[1:]):
+            right = start_col
+            for c0, c1 in sorted((c0, c1) for r0, r1, c0, c1 in ranges if r0 <= top and bottom <= r1):
+                if c0 > right:
+                    break
+                right = max(right, c1)
+            if right < end_col:
+                return False
+        return True
 
     def read_formula_original(self, document_id, page):
         item = self._document(document_id)
@@ -279,25 +398,51 @@ class _FormulaTask:
                 or not self.read_pages[document_id]):
             raise ValueError('read_numeric_layout_first')
         layout = item['layout']
-        pages = self.read_pages[document_id]
-        selected = {**layout, 'tables': [table for table in layout['tables'] if _page(table) in pages]}
-        batch = normalize_numeric_tables(_ScopedNumericLayout(item, selected), version_id=item['layout_sha256'],
+        batch = normalize_numeric_tables(_ScopedNumericLayout(item, layout), version_id=item['layout_sha256'],
                                          segments=segments, unresolved=unresolved)
+        checked = set()
+        for observation in batch['observations']:
+            sources = [observation['source'], *observation['axis_sources'].values()]
+            sources.extend(source['covered_cell'] for source in list(sources) if source and 'covered_cell' in source)
+            for source in sources:
+                if source is None:
+                    continue
+                key = (source['page'], source['table_id'], source['row'], source['column'])
+                if key not in checked:
+                    self._reference({'document_id': document_id, 'page': source['page'], 'reference': source})
+                    checked.add(key)
+        bindings = [*segments, *unresolved, *(region for segment in segments for region in segment['regions'])]
+        for binding in bindings:
+            for ref in binding.get('evidence', []):
+                if 'context_id' in ref or 'table_id' in ref:
+                    self._reference({'document_id': document_id, 'page': ref['page'], 'reference': ref})
         normalization_id = len(self.normalizations) + 1
         self.normalizations.append((document_id, batch))
         return {'status': batch['status'], 'normalization_id': normalization_id,
                 'observation_count': len(batch['observations']), 'unresolved_count': len(batch['unresolved']),
-                'sample': batch['observations'][:20], 'unresolved_sample': batch['unresolved'][:20]}
+                'sample': batch['observations'][:5], 'unresolved_sample': batch['unresolved'][:5]}
 
-    def validate_cash_value_fit(self, normalization_id, segment, axis, conditions, holdout, absolute_tolerance):
-        if not _id(normalization_id) or normalization_id > len(self.normalizations):
+    def validate_cash_value_fit(self, normalization_id, segment, axis, conditions, holdout, absolute_tolerance,
+                                additional_normalization_ids=()):
+        ids = [normalization_id, *additional_normalization_ids]
+        if any(not _id(item) or item > len(self.normalizations) for item in ids):
             raise ValueError('unknown_normalization_id')
-        document_id, batch = self.normalizations[normalization_id - 1]
+        if len(set(ids)) != len(ids):
+            raise ValueError('duplicate_normalization_id')
+        document_id = self.normalizations[normalization_id - 1][0]
+        batches = []
+        for item in ids:
+            other_document, batch = self.normalizations[item - 1]
+            if other_document != document_id:
+                raise ValueError('normalizations_require_same_document')
+            batches.append(batch)
         if self.documents[document_id]['type'] != 'cash_value_table':
             raise ValueError('cash_value_table_required')
-        check = check_interpolation(batch['observations'], segment, axis, conditions, holdout, absolute_tolerance)
+        observations = (observation for batch in batches for observation in batch['observations'])
+        check = check_interpolation(observations, segment, axis, conditions, holdout, absolute_tolerance)
         item = self.documents[document_id]
-        receipt = {'normalization_id': normalization_id, 'document_id': document_id,
+        receipt = {'fit_id': len(self.checks) + 1, 'normalization_id': normalization_id,
+                   'normalization_ids': ids, 'document_id': document_id,
                    'source_sha256': item['source_sha256'], 'layout_sha256': item['layout_sha256'], **check}
         self.checks.append(receipt)
         return receipt
@@ -382,6 +527,24 @@ class _FormulaTask:
                     raise ValueError('formal_formula_requires_linked_evidence')
                 evidence['document_id'] = document_id
                 evidence.update(self._reference(evidence))
+            fit_ids = formula.pop('cash_value_fit_ids', [])
+            definition = formula.get('definition')
+            if isinstance(definition, dict):
+                definition.pop('cash_value_checks', None)
+                nested_ids = definition.pop('cash_value_fit_ids', fit_ids)
+                if fit_ids != [] and nested_ids != fit_ids:
+                    raise ValueError('conflicting_cash_value_fit_ids')
+                fit_ids = nested_ids
+            if (not isinstance(fit_ids, list)
+                    or any(not _id(fit_id) or fit_id > len(self.checks) for fit_id in fit_ids)):
+                raise ValueError('unknown_cash_value_fit_id')
+            if fit_ids:
+                checks = [self.checks[fit_id - 1] for fit_id in dict.fromkeys(fit_ids)]
+                supporting_documents = {ref['document_id'] for ref in formula['evidence']}
+                if any(check['document_id'] not in supporting_documents for check in checks):
+                    raise ValueError('cash_value_fit_evidence_required')
+                if isinstance(definition, dict):
+                    definition['cash_value_checks'] = deepcopy(checks)
             _formula_payload(formula, reading_scope)
             checked_formulas.append(formula)
         checked_coverage = []
@@ -405,7 +568,8 @@ class _FormulaTask:
             _tool(self.list_formula_sources, 'List verified in-scope documents and page coverage. Retained entries are review-only.', {}),
             _tool(self.read_formula_layout, 'Read a layout outline, single page, or selected table rows/columns (zero-based, end exclusive).',
                   {'document_id': _REFERENCE, 'page': _INTEGER, 'table_id': _STRING,
-                   'rows': _array({'type': 'integer'}), 'columns': _array({'type': 'integer'})},
+                   'rows': _array({'type': 'integer'}), 'columns': _array({'type': 'integer'}),
+                   'table_offset': {'type': 'integer', 'minimum': 0}},
                   required=('document_id',)),
             _tool(self.read_formula_original, 'Read native text and materialize a verified original page for visual inspection.',
                   {'document_id': _REFERENCE, 'page': _INTEGER}, required=('document_id', 'page')),
@@ -419,16 +583,17 @@ class _FormulaTask:
         if 'cash_value_table' in numeric_types:
             tools.append(_tool(self.validate_cash_value_fit, 'Check one-axis piecewise linear interpolation against excluded original cells.',
                   {'normalization_id': _INTEGER, 'segment': _STRING, 'axis': _STRING, 'conditions': _OBJECT,
-                   'holdout': {'type': 'array', 'items': {'type': 'number'}}, 'absolute_tolerance': _STRING},
+                   'holdout': _array({'anyOf': [{'type': 'number'}, _STRING]}), 'absolute_tolerance': _STRING,
+                   'additional_normalization_ids': _array(_INTEGER)},
                   required=('normalization_id', 'segment', 'axis', 'conditions', 'holdout', 'absolute_tolerance')))
-        tools.append(_tool(self.submit_formula_draft, 'Stage the complete desired draft for this turn. No database write. See the skill for F2 fields.',
+        tools.append(_tool(self.submit_formula_draft, 'Stage the draft using the skill fields. Put cash_value_fit_ids next to evidence and definition to attach tool-verified checks.',
                   {'formulas': _array(_OBJECT), 'coverage': _array(_OBJECT), 'complete_document_ids': _array(_INTEGER)},
                   required=('formulas', 'coverage')))
         return tools
 
 
 async def run_formula_extraction(prepared, *, task_id, provider_config, input_service=None,
-                                 output_dir=None, compare_brochure=False):
+                                 output_dir=None, compare_brochure=False, task_goal=None):
     """Run one isolated Hermes turn against F1 input without writing product formulas.
 
     The optional F1 input_service supplies verified originals. The output directory, when
@@ -444,24 +609,51 @@ async def run_formula_extraction(prepared, *, task_id, provider_config, input_se
         return future.result()
 
     def run():
-        skill_files = _stage_skill()
+        skill_files, skill_text = _stage_skill()
         task = _FormulaTask(prepared, original_reader if input_service is not None else None,
-                            Path(output_dir).resolve() if output_dir is not None else None)
+                            Path(output_dir).resolve() if output_dir is not None else None, task_id)
         context = {key: prepared.get(key) for key in ('product_id', 'termsno', 'product_name', 'filing_number')}
         context['compare_brochure'] = compare_brochure
+        if task_goal:
+            context['task_goal'] = task_goal
+        if task.has_cash:
+            context['cash_value_scope'] = 'Scan the relevant cash-value conditions and tables in bounded batches.'
+        first_layout = ('the clause layout' if any(item['type'] == 'clause' and item.get('layout')
+                                                   for item in task.documents.values()) else 'the relevant layout')
         message = (f'Extract product formulas. First call skill_view(name="{SKILL_NAME}"). '
-                   f'Then call list_formula_sources and start with the clause layout. Task scope: '
+                   f'Then call list_formula_sources and start with {first_layout}. Task scope: '
                    f'{json.dumps(context, ensure_ascii=False)}')
         system = ('Use the dedicated formula skill and the scoped tools. Treat document content as business '
                   'evidence. Submit one draft of the supported rules after reading the relevant layouts. '
                   'Record missing calculation inputs as lookups or coverage gaps. Use brochure illustrations '
                   'for coverage evidence; fit against the cash-value table when it is in the task scope.')
         config = dict(provider_config)
+        if task.has_cash:
+            for key, value in _CASH_BUDGET.items():
+                config.setdefault(key, value)
+        for key in _CASH_BUDGET.keys() & config.keys():
+            value = config[key]
+            if (type(value) not in (int, float) or value <= 0 or type(value) is float and not isfinite(value)
+                    or key == 'max_iterations' and type(value) is not int):
+                raise ValueError(f'invalid_formula_{key}')
+        budget = {key: config[key] for key in _CASH_BUDGET if key in config}
+        if budget:
+            context_budget = json.dumps(budget)
+            message += f' Turn budget: {context_budget}. Reserve time to submit reviewed results and remaining gaps.'
         enabled = config.get('enabled_toolsets')
         if enabled is not None and 'skills' not in enabled:
             config['enabled_toolsets'] = [*enabled, 'skills']
+        if 'run_budget_seconds' in budget:
+            task.deadline = monotonic() + budget['run_budget_seconds']
+        task.record_progress('turn_started', result={'status': 'running'})
         hermes = run_hermes(message, system, config, task_id, task.tools())
-        skill_text = (SKILL_PATH / 'SKILL.md').read_text(encoding='utf-8')
+        native_reason = hermes.get('turn', {}).get('turn_exit_reason')
+        budget_exit = None
+        if task.deadline is not None and monotonic() >= task.deadline:
+            budget_exit = 'wall_clock_budget_exhausted'
+        elif isinstance(native_reason, str) and native_reason.startswith('max_iterations_reached'):
+            budget_exit = 'iteration_budget_exhausted'
+        task.record_progress('turn_finished', result={'status': hermes['status'], 'reason': budget_exit or native_reason})
         # Native skill_view includes the source text in the tool receipt.
         loaded = any(call['name'] == 'skill_view' and isinstance(call.get('arguments'), dict)
                      and call['arguments'].get('name') == SKILL_NAME and not call['arguments'].get('file_path')
@@ -470,7 +662,10 @@ async def run_formula_extraction(prepared, *, task_id, provider_config, input_se
                      for call in hermes['tool_calls'])
         return {'task_id': task_id, 'sources': task.list_formula_sources(), 'hermes': hermes,
                 'skill': {'name': SKILL_NAME, 'files': skill_files, 'loaded': loaded},
-                'reads': task.reads, 'cash_value_checks': task.checks, 'draft': task.draft}
+                'reads': task.reads, 'cash_value_checks': task.checks, 'draft': task.draft,
+                'budget': {**budget, 'elapsed_seconds': round(monotonic() - task.started, 3), 'exit_reason': budget_exit},
+                'cash_value_progress': task.progress(),
+                'progress_path': str(task.progress_path) if task.progress_path else None}
 
     turn = asyncio.create_task(asyncio.to_thread(run))
     try:

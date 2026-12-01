@@ -26,10 +26,15 @@ def check_interpolation(observations, segment, axis, conditions, holdout, absolu
     points = {}
     measure = None
     for item in observations:
-        if item['segment'] != segment or axis not in item['conditions']:
+        if item['segment'] != segment:
             continue
+        unknown = set(item.get('unknown_conditions', ()))
         fixed = {key: value for key, value in item['conditions'].items() if key != axis}
-        if fixed != conditions:
+        if (conditions.keys() - fixed.keys() - unknown or fixed.keys() - conditions.keys()
+                or any(value != conditions[key] or isinstance(value, bool) != isinstance(conditions[key], bool)
+                       for key, value in fixed.items())):
+            continue
+        if axis not in item['conditions'] and axis not in unknown:
             continue
         if item['status'] != 'value':
             raise ValueError('unresolved_source_point')
@@ -59,9 +64,10 @@ def check_interpolation(observations, segment, axis, conditions, holdout, absolu
             residual = prediction - actual
             checks.append({'axis_value': str(x), 'predicted': str(prediction), 'actual': str(actual),
                            'raw': points[x]['raw'], 'residual': str(residual),
+                           'bracket': [str(left), str(right)],
                            'relative_error': str(abs(residual / actual)) if actual else None,
                            'source': points[x]['source']})
-    error = max(abs(Decimal(item['residual'])) for item in checks)
+    error = max(Decimal(item['residual']).copy_abs() for item in checks)
     return {'status': 'within_tolerance' if error <= tolerance else 'outside_tolerance',
             'method': 'piecewise_linear_interpolation', 'segment': segment, 'axis': axis, 'conditions': conditions,
             'measure': measure, 'fit_range': [str(train[0]), str(train[-1])], 'knots': knots, 'checks': checks,

@@ -6,6 +6,7 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import sys
@@ -113,7 +114,7 @@ async def read_product_formulas(inputs, repository, product_id, *, document_id=N
 
 
 async def extract_and_save(inputs, repository, termsno, *, task_id, provider_config, output_dir=None,
-                           document_ids=None, retained_manifest=None, compare_brochure=False):
+                           document_ids=None, retained_manifest=None, compare_brochure=False, task_goal=None):
     """Prepare the official inputs, run one Hermes turn, then save and verify its accepted draft."""
     receipt = {'task_id': task_id, 'termsno': termsno, 'saved_formula_ids': []}
     try:
@@ -125,11 +126,14 @@ async def extract_and_save(inputs, repository, termsno, *, task_id, provider_con
     try:
         extraction = await run_formula_extraction(
             prepared, task_id=task_id, provider_config=provider_config, input_service=inputs,
-            output_dir=output_dir, compare_brochure=compare_brochure,
+            output_dir=output_dir, compare_brochure=compare_brochure, task_goal=task_goal,
         )
     except (ValueError, OSError) as error:
         return _failure(receipt, 'extract', 'hermes_setup_failed', error)
     receipt['extraction'] = extraction
+    budget_exit = extraction['budget']['exit_reason']
+    if budget_exit is not None:
+        return _failure(receipt, 'extract', budget_exit, extraction['hermes'].get('turn', {}).get('turn_exit_reason'))
     if extraction['hermes']['status'] != 'completed':
         return _failure(receipt, 'extract', 'hermes_not_completed')
     if not extraction['skill']['loaded']:
@@ -180,6 +184,13 @@ def _positive_id(value):
     return number
 
 
+def _positive_seconds(value):
+    seconds = float(value)
+    if not isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError('expected positive finite seconds')
+    return seconds
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -189,6 +200,9 @@ def main(argv=None):
                          help='Restrict to a current formal document (repeatable; partial writeback)')
     extract.add_argument('--retained-manifest', type=Path, help='Retained association pages for review')
     extract.add_argument('--compare-brochure', action='store_true', help='Request same-version brochure comparison')
+    extract.add_argument('--task-goal', help='Calculation goal and relevant conditions for the selected product')
+    extract.add_argument('--max-iterations', type=_positive_id, help='Override the Hermes iteration budget')
+    extract.add_argument('--run-budget-seconds', type=_positive_seconds, help='Override the turn wall-clock budget')
     extract.add_argument('--provider-config', type=Path, required=True, help='JSON object of Hermes provider options')
     extract.add_argument('--hermes-source', type=Path, help='Pinned Hermes source directory, if outside PYTHONPATH')
     extract.add_argument('--hermes-home', type=Path, help='Explicit isolated Hermes home (default: inside run directory)')
@@ -224,6 +238,10 @@ def main(argv=None):
             raise ValueError('expected a JSON object')
     except (ValueError, OSError) as error:
         parser.error(f'invalid provider config: {error}')
+    for option in ('max_iterations', 'run_budget_seconds'):
+        override = getattr(args, option)
+        if override is not None:
+            config[option] = override
     if args.hermes_source is not None:
         source = args.hermes_source.resolve()
         if not (source / 'run_agent.py').is_file():
@@ -236,6 +254,7 @@ def main(argv=None):
     receipt = asyncio.run(extract_and_save(
         inputs, repository, args.termsno, task_id=task_id, provider_config=config, output_dir=run_dir,
         document_ids=args.document_id, retained_manifest=args.retained_manifest, compare_brochure=args.compare_brochure,
+        task_goal=args.task_goal,
     ))
     path = run_dir / 'receipt.json'
     path.write_text(_json_output(receipt), encoding='utf-8')

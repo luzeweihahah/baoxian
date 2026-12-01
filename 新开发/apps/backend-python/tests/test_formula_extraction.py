@@ -29,7 +29,7 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
         home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict('os.environ', {'HERMES_HOME': home}))
 
-    async def run_task(self, documents, script, **options):
+    async def run_task(self, documents, script, *, provider_config=None, **options):
         with patch.object(formula_extraction, 'run_hermes') as host:
             def turn(message, system, config, task_id, tools):
                 result = script(message, {tool['schema']['name']: tool['handler'] for tool in tools})
@@ -37,8 +37,22 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
             host.side_effect = turn
             return await formula_extraction.run_formula_extraction(
                 {'product_id': 20, 'termsno': 'test-termsno', 'documents': documents},
-                task_id='f3-test', provider_config={}, **options,
+                task_id='f3-test', provider_config=provider_config or {}, **options,
             )
+
+    async def test_receipt_uses_the_skill_text_staged_before_the_turn(self):
+        source = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        skill = source / 'SKILL.md'
+        skill.write_text('Original instructions', encoding='utf-8')
+
+        def script(message, invoke):
+            skill.write_text('Updated instructions', encoding='utf-8')
+            return [{'name': 'skill_view', 'arguments': {'name': formula_extraction.SKILL_NAME},
+                     'result': {'success': True, 'content': 'Original instructions'}}]
+
+        with patch.object(formula_extraction, 'SKILL_PATH', source):
+            result = await self.run_task([], script)
+        self.assertTrue(result['skill']['loaded'])
 
     async def test_scoped_layout_evidence_and_template_external_expression(self):
         clause = '额外给付等于阶梯函数乘累计追加保险费。'
@@ -103,7 +117,7 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
         })
         def script(message, invoke):
             invoke['read_formula_layout']({'document_id': 6, 'page': 1})
-            normalized = invoke['normalize_formula_table']({
+            request = {
                 'document_id': 6, 'segments': [{
                     'id': 'cash', 'conditions': {'sex': 'F'},
                     'measure': {'quantity': 'cash_value', 'denominator': 'sum_assured',
@@ -111,7 +125,14 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
                     'regions': [{'table_id': 'cash-1', 'mode': 'enumerated', 'columns': [1, 2],
                                  'row_axes': {'year': {'column': 0, 'integer': True}}}],
                 }],
-            })
+            }
+            self.assertEqual(invoke['normalize_formula_table'](request)['reason'], 'evidence_reference_not_read')
+            read = {'document_id': 6, 'page': 1, 'table_id': 'cash-1'}
+            invoke['read_formula_layout']({**read, 'columns': [1, 2]})
+            self.assertEqual(invoke['normalize_formula_table'](request)['next_read'],
+                             {**read, 'rows': [0, 1], 'columns': [0, 1]})
+            invoke['read_formula_layout']({**read, 'columns': [0, 1]})
+            normalized = invoke['normalize_formula_table'](request)
             self.assertEqual(normalized['status'], 'complete', normalized)
             validate = invoke['validate_cash_value_fit']
             fit_args = {
@@ -125,6 +146,110 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fit['checks'][0]['source']['row'], 1)
             self.assertEqual(fit['measure']['basis'], '1000')
             self.assertEqual(validate({**fit_args, 'absolute_tolerance': '1'})['status'], 'within_tolerance')
+            formula = {'document_id': 6, 'topic': '现金价值', 'title': '现金价值查表',
+                       'source_text': '现金价值 31', 'review_status': 'supported',
+                       'source_position': {'page': 1, 'location': {'bbox': [0, 1, 3, 4]},
+                                           'result_location': {'text': '现金价值'}},
+                       'definition': {'version': 1, 'cash_value_fit_ids': [fit['fit_id']],
+                                      'cash_value_checks': [{'status': 'untrusted'}]},
+                       'evidence': [{**read, 'reference': {'table_id': 'cash-1', 'row': 1, 'column': 1},
+                                     'quote': '31', 'role': 'primary'}]}
+            submit = invoke['submit_formula_draft']
+            self.assertEqual(submit({'formulas': [{**formula, 'cash_value_fit_ids': [2]}],
+                                     'coverage': []})['reason'], 'conflicting_cash_value_fit_ids')
+            self.assertEqual(submit({'formulas': [formula], 'coverage': []})['status'], 'accepted')
+
+        result = await self.run_task([cash], script)
+        definition = result['draft']['formulas'][0]['definition']
+        self.assertEqual(definition['cash_value_checks'], [result['cash_value_checks'][0]])
+        self.assertNotIn('cash_value_fit_ids', definition)
+
+    async def test_cash_directory_and_grid_resume_with_complete_read_scope(self):
+        grid = [[['1', 1, 1]] * 30 for _ in range(30)]
+        cash = document(6, 'cash_value_table', {
+            'schema': 'mapping-input-v1', 'pages': [{'page': page} for page in range(1, 51)],
+            'tables': [{'table_id': f'cash-{page}', 'page': page, 'column_count': 30, 'grid': grid}
+                       for page in range(1, 51)],
+        })
+        cash['coverage'].update(status='complete', expected_pages=50, readable_pages=list(range(1, 51)))
+
+        def script(message, invoke):
+            read = invoke['read_formula_layout']
+            catalog = read({'document_id': 6})
+            self.assertLess(len(catalog['tables']), 50)
+            pages = []
+            while True:
+                pages.extend(table['page'] for table in catalog['tables'])
+                if not catalog['next_reads']:
+                    break
+                catalog = read(catalog['next_reads'][0])
+            self.assertEqual(pages, list(range(1, 51)))
+            for page in pages:
+                args = {'document_id': 6, 'page': page}
+                read(args)
+                pending = [{**args, 'table_id': f'cash-{page}'}]
+                while pending:
+                    chunk = read(pending.pop())
+                    self.assertLess(len(chunk['table']['grid']) * len(chunk['table']['grid'][0]), 900)
+                    pending.extend(chunk['next_reads'])
+            receipt = invoke['submit_formula_draft']({
+                'formulas': [], 'coverage': [], 'complete_document_ids': [6],
+            })
+            self.assertTrue(receipt['reading_scope'][6]['complete'])
+
+        await self.run_task([cash], script)
+
+    async def test_two_batches_keep_conditions_and_merged_headers_separate(self):
+        cash = document(6, 'cash_value_table', {
+            'schema': 'mapping-input-v1', 'pages': [{'page': 1}],
+            'contexts': [], 'tables': [{'table_id': 'cash', 'page': 1, 'column_count': 5,
+                'grid': [
+                    [['year', 2, 1], ['F', 1, 2], -1, ['M', 1, 2], -1],
+                    [-1, ['20', 1, 1], ['21', 1, 1], ['20', 1, 1], ['21', 1, 1]],
+                    [['1', 1, 1], ['0', 1, 1], ['11', 1, 1], ['100', 1, 1], ['110', 1, 1]],
+                    [['2', 1, 1], ['22', 1, 1], ['23', 1, 1], ['130', 1, 1], ['—', 1, 1]],
+                    [['3', 1, 1], ['40', 1, 1], ['41', 1, 1], ['160', 1, 1], ['170', 1, 1]],
+                ]}],
+        })
+
+        def script(message, invoke):
+            target = {'document_id': 6, 'page': 1, 'table_id': 'cash'}
+            read = invoke['read_formula_layout']
+            read({**target, 'rows': [0, 2], 'columns': [2, 5]})
+            read({**target, 'rows': [2, 5]})
+            normalize = invoke['normalize_formula_table']
+
+            def bind(rows, columns):
+                return normalize({'document_id': 6, 'segments': [{
+                    'id': 'cash', 'conditions': {'pay_term': 3},
+                    'measure': {'quantity': 'cash_value', 'denominator': 'annual_premium',
+                                'unit': 'CNY', 'basis': 100},
+                    'not_applicable': ['—'],
+                    'regions': [{'table_id': 'cash', 'mode': 'cross', 'rows': rows, 'columns': columns,
+                                 'row_axes': {'year': {'column': 0, 'integer': True}},
+                                 'column_axes': {'sex': {'row': 0}, 'age': {'row': 1, 'integer': True}}}],
+                }]})
+
+            self.assertEqual(bind([2, 4], [2, 3])['next_read'],
+                             {**target, 'rows': [0, 1], 'columns': [1, 2]})
+            read({**target, 'rows': [0, 2], 'columns': [0, 2]})
+            before = bind([2, 4], [1, 5])
+            after = bind([4, 5], [1, 5])
+            validate = invoke['validate_cash_value_fit']
+            common = {'normalization_id': before['normalization_id'],
+                      'additional_normalization_ids': [after['normalization_id']],
+                      'axis': 'year', 'segment': 'cash', 'holdout': [2], 'absolute_tolerance': '1'}
+            women = validate({**common, 'conditions': {'pay_term': 3, 'age': 20, 'sex': 'F'}})
+            men = validate({**common, 'conditions': {'pay_term': 3, 'age': 20, 'sex': 'M'}})
+            self.assertEqual(women['status'], 'outside_tolerance')
+            self.assertEqual(women['checks'][0]['bracket'], ['1', '3'])
+            self.assertEqual(women['checks'][0]['residual'], '-2')
+            self.assertEqual(women['knots'][0]['value'], '0')
+            self.assertEqual(men['status'], 'within_tolerance')
+            self.assertEqual(men['checks'][0]['actual'], '130')
+            self.assertEqual(men['measure']['denominator'], 'annual_premium')
+            self.assertEqual(validate({**common, 'conditions': {'pay_term': 3, 'age': 21, 'sex': 'M'}})['reason'],
+                             'unresolved_source_point')
 
         await self.run_task([cash], script)
 

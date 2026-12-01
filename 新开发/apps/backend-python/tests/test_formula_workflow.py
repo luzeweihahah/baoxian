@@ -6,7 +6,8 @@ from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from pypdf import PdfReader, PdfWriter
@@ -87,6 +88,54 @@ class FormulaWorkflowFixture(unittest.IsolatedAsyncioTestCase):
                           'quote': RULE, 'role': 'primary', 'layout_key': 'untrusted-model-key'}],
         }], 'coverage': [{'topic': 'Death', 'status': 'terms_covered'}],
             'complete_document_ids': [self.document]}
+
+
+class FormulaBudgetTests(unittest.IsolatedAsyncioTestCase):
+    async def test_exhausted_budgets_preserve_progress_and_do_not_save_staged_draft(self):
+        source = {'document_id': 6, 'type': 'cash_value_table', 'source_sha256': 'a' * 64,
+                  'layout_schema': 'mapping-input-v1', 'layout_sha256': 'b' * 64,
+                  'coverage': {'expected_pages': 2, 'readable_pages': [1, 2], 'status': 'complete'},
+                  'layout': {'schema': 'mapping-input-v1', 'pages': [{'page': 1}, {'page': 2}]}}
+        prepared = dict.fromkeys(formula_workflow._PRODUCT_FIELDS)
+        prepared.update(product_id=42, documents=[source])
+        inputs = SimpleNamespace(prepare=AsyncMock(return_value=prepared))
+        repository = Mock()
+        for reason in ('iteration_budget_exhausted', 'wall_clock_budget_exhausted'):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                now = [10.0]
+
+                def turn(message, system, config, task_id, tools):
+                    self.assertEqual(config['max_iterations'], 7)
+                    self.assertEqual(config['run_budget_seconds'], 15)
+                    self.assertEqual(config['model'], 'deepseek-flash')
+                    self.assertIn('female age 20', message)
+                    invoke = {tool['schema']['name']: tool['handler'] for tool in tools}
+                    invoke['read_formula_layout']({'document_id': 6, 'page': 1})
+                    self.assertEqual(invoke['submit_formula_draft']({'formulas': [], 'coverage': []})['status'],
+                                     'accepted')
+                    if reason == 'wall_clock_budget_exhausted':
+                        now[0] += 16
+                        self.assertEqual(invoke['read_formula_layout']({'document_id': 6, 'page': 2})['reason'],
+                                         reason)
+                    return {'status': 'completed', 'tool_calls': [],
+                            'turn': {'turn_exit_reason': 'max_iterations_reached(7)'}}
+
+                with (patch.dict(os.environ, {'HERMES_HOME': directory}),
+                      patch.object(formula_extraction, 'monotonic', side_effect=lambda: now[0]),
+                      patch.object(formula_extraction, 'run_hermes', side_effect=turn)):
+                    receipt = await formula_workflow.extract_and_save(
+                        inputs, repository, 'fixture', task_id='budget', output_dir=directory,
+                        provider_config={'model': 'deepseek-flash', 'max_iterations': 7, 'run_budget_seconds': 15},
+                        task_goal='female age 20',
+                    )
+                self.assertEqual(receipt['failure']['reason'], reason)
+                self.assertEqual(receipt['saved_formula_ids'], [])
+                self.assertEqual(receipt['extraction']['cash_value_progress'][6]['pages_unread'], [2])
+                path = Path(receipt['extraction']['progress_path'])
+                events = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+                self.assertEqual(events[1]['operation'], 'read_formula_layout')
+                self.assertEqual(events[-1]['reason'], reason)
+        repository.save.assert_not_called()
 
 
 class FormulaWorkflowTests(FormulaWorkflowFixture):
