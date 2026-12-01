@@ -8,6 +8,11 @@
 
 产品详情页和已鉴权的 `POST /api/products/{product_id}/illustration` 使用相同的只读计算入口。Hermes 工具 `illustrate_product` 在选定产品与本次读回的公式和费率快照内更新条件、补问并返回逐年明细。对话入口为同一路径下的 `/chat`，API 进程通过 `ILLUSTRATION_PROVIDER_CONFIG` 读取现有 Hermes provider JSON，运行环境需可导入固定版本的 Hermes。正式费率依赖已发布的归一产物，外部现价依赖 `external_cash_value.lookup`。费率换算保留十进制试算值，金额步长和合同取整须有另行依据。已核验的给付事件按公式定义与不可变证据双摘要匹配。定义或引文变化后对应责任待复核；生存、退保及身故情景分列，现价标注外部拟合与原表口径容差。
 
+## 分支集成补充
+
+- 独立本地数值表任务通过 `baoxian_api.agent_runtime.runtime` 的 `run_numeric_table_task` 与 `read_numeric_table_task` 运行和读回。收到同源 PDF、layout、模型配置和任务目录后，按任务注册 `describe_numeric_layout`、`read_numeric_table`、`read_numeric_pdf_region`、`revise_numeric_layout`、`convert_numeric_tables`、`submit_numeric_table_result`。修订和提交写入本地任务目录，并支持 Windows 长路径。 [使用说明](新开发/README.md#hermes-本地数值表任务)
+- 独立传统两全险利益演示服务作为演示入口随分支集成，使用 `python -m baoxian_api.benefit_serve` 单独运行。现行产品详情试算继续使用下文的接口。 [独立演示说明](新开发/docs/更新说明-利益演示表-2026-11-24.md)
+
 ## 项目目标与已确认范围
 
 项目围绕 Data → Knowledge → Tool → Agent 建设保险产品数据与智能体平台；前端使用 TypeScript，后端现行为 Python，关系型主库为 MySQL。课程安排和数量不自动构成交付承诺。P1/P2 现行规格及已批准 ticket 的首轮开发与有限样例验收已完成，真实业务覆盖仍须以覆盖报告和受控验收证据判断。

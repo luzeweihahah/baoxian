@@ -1,8 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import chdir
 import hashlib
 from io import BytesIO
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
 from threading import Barrier, BrokenBarrierError
 import unittest
@@ -175,6 +178,29 @@ class TaskArtifactsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             task.write_result(payload, evidence=[{**evidence, "source_sha256": "0" * 64}])
         self.assertEqual(reopened.read_result(), written)
+
+    def test_writes_and_reopens_revision_beyond_windows_max_path(self):
+        if os.name == "nt":
+            self.addCleanup(shutil.rmtree, "\\\\?\\" + str(self.folder))
+        revision_suffix = Path("revisions") / ("0" * 64 + ".json")
+        padding = max(1, 264 - len(str(self.folder / "task-" / revision_suffix)))
+        relative = Path("task-" + "x" * padding)
+        absolute = self.folder / relative
+        self.assertGreaterEqual(len(str(absolute / revision_suffix)), 264)
+
+        task = TaskArtifacts(self.pdf, self.layout, absolute)
+        evidence = [{"page": 1, "table_id": self.table_id}]
+        version = task.write_revision(
+            [{"table_id": self.table_id, "cell": [1, 1], "value": ["12.50", 1, 1]}],
+            evidence=evidence,
+        )
+        stored = task.write_result({"status": "complete"}, version_id=version, evidence=evidence)
+        with chdir(self.folder):
+            reopened = TaskArtifacts(self.pdf, self.layout, relative)
+            self.assertEqual(reopened.current_version_id, version)
+            self.assertEqual(reopened.read_version(version)["evidence"], evidence)
+            self.assertEqual(reopened.read_table(self.table_id)["grid"][1][1], ["12.50", 1, 1])
+            self.assertEqual(reopened.read_result(), stored)
 
     def test_concurrent_implicit_revisions_build_on_the_latest_version(self):
         shared_base_reads = Barrier(2)

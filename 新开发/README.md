@@ -26,6 +26,37 @@
 
 表格内容为 `tables[].grid` 二维数组。位置上的 `[原文, 跨行数, 跨列数]` 记录合并锚点及普通格，`-1` 表示被合并覆盖，`null` 表示未记录的位置。空字符串和文本形式的零继续区分。页面、坐标轴、上下文和续表关系沿用旧版 layout。结构为 `partial` 或 `fragment` 的表仍需复核，片段可保留原始文字和位置。此入口的范围是原生 PDF；需 OCR 的原件返回解析失败原因。结果按请求返回 JSON。
 
+## Hermes 本地数值表任务
+
+在配置了独立 `HERMES_HOME` 的 Python 进程中，使项目后端及其依赖、[固定 Hermes 源码](docs/0.项目整体/Hermes-Agent接入规格.md)及上游锁定依赖可导入。由调用方传入已获授权的模型配置，字段沿用 Hermes `AIAgent` 参数。一个任务目录绑定同一任务 ID 和同一份 PDF/layout，按顺序运行该目录的后续任务可使用已保存的修订。
+
+Windows 下可直接传入普通绝对或相对路径，任务产物使用系统的扩展路径读写。
+
+Hermes 默认发现原生工具与项目工具。项目工具按引用读取布局和原页，在任务目录写入修订及提交结果。受控冒烟只启用项目工具。
+
+```python
+from baoxian_api.agent_runtime.runtime import read_numeric_table_task, run_numeric_table_task
+
+inputs = {"pdf": "table.pdf", "layout": "table.layout.json", "task_dir": ".runtime/numeric-task-1"}
+report = run_numeric_table_task(
+    task_id="numeric-task-1",
+    goal="核对原页，将可确认的数值表归一化，记录未决区域。",
+    provider_config=provider_config,  # 调用方配置的 model、provider 等参数
+    **inputs,
+)
+if report["submitted_this_run"]:
+    saved = read_numeric_table_task(**inputs)
+```
+
+`run.json` 保存任务状态和 Hermes 工具回执。`result.json` 保存已提交表、所用 layout 版本及证据，修订位于 `revisions/`。回读结果包含 `submission`、对应的 `versions` 及当前版本。Hermes 正常结束时，有完整或部分提交分别返回 `completed` 或 `partial`，无提交返回 `incomplete`。失败或中断后可查看 `hermes` 诊断与已有产物，`submitted_this_run` 标记本轮是否保存提交。
+
+在仓库根目录运行以下 PowerShell 命令，可通过固定版本的 Hermes 和本地假模型重放受控样本。提供 `--real-samples` 可同时验证指定样本的原页回查及修订。
+
+```powershell
+& $hermesPython -I -X utf8 '新开发/scripts/hermes-smoke.py' --runtime --source $hermesSource `
+  --backend-deps $backendSitePackages --run-dir $newRunDirectory
+```
+
 ## 条款与说明书 PDF 解析
 
 经同一 API 鉴权后，请求 `GET /api/documents/{document_id}/parsed-content`。接口按原件哈希校验后返回 `document-content-v1`，包括页面状态、章节、正文段落、分块和表格。分块保留原页、坐标和原文字符区间。说明书利益演示表走表格识别，按上述二维网格格式返回，分块中的 `table_reference` 通过 `table_id` 指向表格。原页文字仍可用于溯源。结果通过接口返回，不新增写库路径。

@@ -4,6 +4,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from math import isfinite
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -14,6 +15,18 @@ from pdfplumber.utils import extract_text, extract_words
 from ..numeric_pdf.models import require_hash
 from ..numeric_pdf.tables import GlyphIndex
 from ..numeric_pdf.text_geometry import text_tolerances
+
+
+def _local_path(path):
+    path = Path(path)
+    if os.name != "nt" or str(path).startswith(("\\\\?\\", "\\\\.\\")):
+        return path
+    # Win32 rename and file access accept extended paths without global
+    # long-path settings. Normalize the absolute path before adding the prefix.
+    absolute = os.path.abspath(path)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
 
 
 def _json_bytes(value):
@@ -104,8 +117,8 @@ class TaskArtifacts:
     """
 
     def __init__(self, pdf, layout, task_dir):
-        self._pdf = pdf if isinstance(pdf, bytes) else Path(pdf).read_bytes()
-        base = layout if isinstance(layout, dict) else _read_json(Path(layout))
+        self._pdf = pdf if isinstance(pdf, bytes) else _local_path(pdf).read_bytes()
+        base = layout if isinstance(layout, dict) else _read_json(_local_path(layout))
         if not isinstance(base, dict) or base.get("schema") != "mapping-input-v1":
             raise ValueError("mapping_input_v1_required")
         if not isinstance(base.get("tables"), list) or not isinstance(base.get("contexts"), list):
@@ -120,7 +133,7 @@ class TaskArtifacts:
 
         data = _json_bytes(base)
         self.base_version_id = sha256(data).hexdigest()
-        self._task_dir = Path(task_dir)
+        self._task_dir = _local_path(task_dir)
         self._base_path = self._task_dir / "base-layout.json"
         self._current_path = self._task_dir / "current-version.json"
         self._result_path = self._task_dir / "result.json"
