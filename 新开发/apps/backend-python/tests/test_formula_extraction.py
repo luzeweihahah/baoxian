@@ -54,6 +54,86 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
             result = await self.run_task([], script)
         self.assertTrue(result['skill']['loaded'])
 
+    def test_named_reviewed_result_requires_a_dependency_inventory_for_missing_inputs(self):
+        task = formula_extraction._FormulaTask(
+            {'product_id': 20, 'documents': [text_document(3, 'clause', '见同日金额')]}, None, None, 'missing',
+        )
+        task.read_formula_layout(3, page=1)
+        formula = {'document_id': 3, 'topic': '给付', 'title': '给付', 'source_text': '见同日金额',
+                   'review_status': 'needs_review',
+                   'evidence': [{'document_id': 3, 'page': 1, 'reference': {'block_id': 'block-3'},
+                                 'quote': '见同日金额', 'role': 'primary'}],
+                   'source_position': {'page': 1, 'location': {'text': '见'}, 'result_location': {'text': '金额'}},
+                   'definition': {'version': 1, 'result_key': 'benefit', 'dependencies': [],
+                                  'unresolved': ['待取得当日金额']}}
+        with self.assertRaisesRegex(ValueError, 'missing_inputs_inventory_required'):
+            task.submit_formula_draft([formula], [])
+        formula['definition']['missing_inputs'] = [{'name': '当日金额'}]
+        with self.assertRaisesRegex(ValueError, 'missing_input_requires_name_and_branch'):
+            task.submit_formula_draft([formula], [])
+        formula['definition']['dependencies'] = [{'name': '当日金额', 'kind': 'missing'}]
+        formula['definition']['missing_inputs'] = [{'name': '当日金额', 'branch': '年度内'}]
+        task.submit_formula_draft([formula], [])
+        self.assertEqual(task.draft['formulas'][0]['definition']['dependencies'],
+                         [{'kind': 'missing', 'name': '当日金额', 'branch': '年度内'}])
+
+    def test_rate_table_is_read_only_and_requires_a_published_artifact(self):
+        clause = text_document(3, 'clause', '年龄误报时按实付和应付保费的比例给付。')
+        rate = document(6, 'rate_table', {'schema': 'mapping-input-v1', 'pages': [{'page': 1}],
+                                         'tables': [{'table_id': 'rate-grid', 'page': 1, 'column_count': 2,
+                                                     'grid': [[['9.76', 1, 1], ['10.50', 1, 1]]]}]})
+        prepared = {'product_id': 20, 'documents': [clause, rate]}
+        task = formula_extraction._FormulaTask(prepared, None, None, 'rate-table')
+        with self.assertRaisesRegex(ValueError, 'published_rate_table_required'):
+            task.read_formula_layout(6, page=1)
+        self.assertNotIn('normalize_formula_table', {tool['schema']['name'] for tool in task.tools()})
+
+        source = {'document_id': 6, 'source_sha256': 'a' * 64, 'layout_version': 'mapping-input-v1',
+                  'layout_sha256': 'b' * 64, 'layout_revision_id': 'c' * 64, 'payload_sha256': 'd' * 64}
+        cell = {'page': 1, 'table_id': 'rate-grid', 'row': 0, 'column': 0}
+        prepared['published_numeric'] = {
+            21: {'source': source, 'result': {'segments': [{'id': 'rate'}, {'id': 'other-rate'}],
+                                              'observations': [{'segment': 'rate', 'value': '9.76',
+                                                                'source': cell},
+                                                               {'segment': 'other-rate', 'value': '10.50',
+                                                                'source': {**cell, 'column': 1}}]}},
+        }
+        task = formula_extraction._FormulaTask(prepared, None, None, 'published-rate-table')
+        published = task.read_published_numeric_table(21, 'rate')
+        self.assertEqual(published['observations'][0]['value'], '9.76')
+        with self.assertRaisesRegex(ValueError, 'rate_table_requires_published_read'):
+            task.read_formula_layout(6, page=1)
+        with self.assertRaisesRegex(ValueError, 'rate_table_requires_published_read'):
+            task.read_formula_original(6, page=1)
+        with self.assertRaisesRegex(ValueError, 'rate_table_is_read_only'):
+            task.normalize_formula_table(6, [])
+        with self.assertRaisesRegex(ValueError, 'rate_table_formula_outside_scope'):
+            task.submit_formula_draft([{'document_id': 6, 'evidence': []}], [])
+        with self.assertRaisesRegex(ValueError, 'evidence_reference_not_read'):
+            task._reference({'document_id': 6, 'page': 1, 'reference': {**cell, 'column': 1}})
+        task.read_formula_layout(3, page=1)
+        evidence = [{'document_id': 3, 'page': 1, 'reference': {'block_id': 'block-3'},
+                     'quote': '按实付和应付保费的比例给付', 'role': 'primary'},
+                    {'document_id': 6, 'page': 1, 'reference': cell, 'quote': '9.76', 'role': 'support'}]
+        formula = {'document_id': 3, 'topic': '给付调整', 'title': '年龄误告给付',
+                   'source_text': evidence[0]['quote'], 'evidence': evidence, 'review_status': 'supported',
+                   'source_position': {'page': 1, 'location': {'bbox': [0, 1, 3, 4]},
+                                       'result_location': {'text': '给付'}},
+                   'definition': {'version': 1, 'expression': '原给付 × 实付保费 ÷ 应付保费'}}
+        with self.assertRaisesRegex(ValueError, 'rate_table_artifact_reference_required'):
+            task.submit_formula_draft([formula], [])
+        wrong_segment = task.read_published_numeric_table(21, 'other-rate')
+        formula['numeric_normalization_ids'] = [wrong_segment['normalization_id']]
+        with self.assertRaisesRegex(ValueError, 'numeric_artifact_evidence_required'):
+            task.submit_formula_draft([formula], [])
+        del formula['numeric_normalization_ids']
+        formula['definition']['lookups'] = [{'numeric_normalization_ids': [published['normalization_id']]}]
+        self.assertEqual(task.submit_formula_draft([formula], [])['status'], 'accepted')
+        saved_definition = task.draft['formulas'][0]['definition']
+        self.assertEqual(saved_definition['numeric_artifacts'][0]['artifact_id'], 21)
+        self.assertNotIn('numeric_normalization_ids', saved_definition['lookups'][0])
+        self.assertEqual(saved_definition['lookups'][0]['numeric_artifacts'], saved_definition['numeric_artifacts'])
+
     async def test_scoped_layout_evidence_and_template_external_expression(self):
         clause = '额外给付等于阶梯函数乘累计追加保险费。'
         def script(message, invoke):

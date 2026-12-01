@@ -231,13 +231,17 @@ def _cash(product_id, rules, conditions, lookup):
         gaps.append('投保年龄超出现价模型已验证范围')
         return result
     unit = re.fullmatch(r'(?:以)?每\s*([1-9]\d*)\s*元\s*(年交保险费|年缴保险费|基本保险金额|基本保额)(?:为单位)?', table['unit'].strip())
-    amount = None
+    scale = None
     if unit:
         field = 'annual_premium' if '保险费' in unit[2] else 'basic_amount'
         amount = getattr(conditions, field)
+        result['source']['cash_value_basis'] = dict(input=field, amount=money(amount),
+                                                   table_unit_amount=unit[1])
         if amount is None:
             result['missing'].append(field)
             result['status'] = 'needs_conditions'
+        else:
+            scale = amount / Decimal(unit[1])
     else:
         gaps.append('现价表计量基数未识别')
     result['cash_value_domain'] = ranges
@@ -256,8 +260,7 @@ def _cash(product_id, rules, conditions, lookup):
         row.update(quality=prediction['quality'], source_value=str(prediction['value']),
                    source_absolute_tolerance=str(prediction['absolute_tolerance']),
                    relative_tolerance=str(prediction['relative_tolerance']))
-        if amount is not None:
-            scale = amount / Decimal(unit[1])
+        if scale is not None:
             row.update(cash_value=money(Decimal(str(prediction['value'])) * scale),
                        absolute_tolerance=money(Decimal(str(prediction['absolute_tolerance'])) * scale))
     return result

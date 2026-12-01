@@ -50,6 +50,7 @@ class NumericTableTests(unittest.TestCase):
         folder = Path(self.enterContext(TemporaryDirectory()))
         layout = {
             "schema": "mapping-input-v1", "source_sha256": hashlib.sha256(pdf).hexdigest(),
+            "document_type": "cash_value", "document_version_id": "local-version",
             "tables": tables, "contexts": list(contexts),
         }
         return TaskArtifacts(pdf, layout, folder / "task")
@@ -121,6 +122,8 @@ class NumericTableTests(unittest.TestCase):
         self.assertEqual(result["status"], "complete")
         self.assertEqual(result["source_sha256"], task.source_sha256)
         self.assertEqual(result["version_id"], task.base_version_id)
+        self.assertEqual(result["document_type"], "cash_value")
+        self.assertEqual(result["document_version_id"], "local-version")
         self.assertEqual([o["value"] for o in result["observations"]], ["0", "0", "3491.50", "3638"])
         observation = result["observations"][2]
         self.assertEqual(observation["status"], "value")
@@ -176,6 +179,12 @@ class NumericTableTests(unittest.TestCase):
         self.assertEqual({o["measure"]["basis"] for o in observations}, {10000})
         self.assertEqual(observations[2]["axis_sources"]["age"]["table_id"], "first")
         self.assertEqual(observations[2]["source"]["row"], 0)
+        self.assertEqual(observations[2]["region_index"], 1)
+        regions = result["segments"][0]["regions"]
+        self.assertEqual([region["table_id"] for region in regions], ["first", "second", "third"])
+        self.assertEqual(regions[1]["header"], {"table_id": "first", "column_start": 1})
+        self.assertEqual(regions[2]["exclude_rows"], [0])
+        self.assertEqual([source["page"] for source in result["physical_tables"]], [1, 2, 3])
         self.assertEqual(observations[4]["value"], "424")
         self.assertIn(repaired, observations[4]["evidence"])
         self.assertIsNone(observations[5]["raw"])
@@ -276,6 +285,38 @@ class NumericTableTests(unittest.TestCase):
         self.assertEqual([o["conditions"]["sex"] for o in (male, female)], ["male", "female"])
         self.assertNotEqual(male["segment"], female["segment"])
         self.assertEqual(female["evidence"], evidence)
+        self.assertEqual(result["contexts"], [{
+            "context_id": "left-and-right", "page": 1, "bbox": [10, 5, 90, 18],
+            "text": "Sex: male / Sex: female",
+        }])
+        self.assertEqual(len(result["physical_tables"]), 1)
+        for observation, scope, column in zip(result["observations"], result["segments"], [1, 3]):
+            region = scope["regions"][observation["region_index"]]
+            self.assertEqual(region["columns"], [column, column + 1])
+            self.assertEqual(scope["measure"], observation["measure"])
+            self.assertEqual(scope["evidence"], evidence)
+
+        task.write_result(result, version_id=task.base_version_id)
+        self.assertEqual(task.read_result()["result"], result)
+
+    def test_absolute_amount_needs_an_explicit_basis_distinct_from_an_unknown_basis(self):
+        task = self.artifacts([table("cash", 1, [["42.00"]])])
+        region = {"table_id": "cash", "mode": "enumerated"}
+        measure = {"quantity": "cash_value", "denominator": None, "basis": None, "unit": "CNY"}
+        result = normalize_numeric_tables(task, version_id=task.base_version_id,
+                                          segments=[segment("cash", [region], measure=measure)])
+        observation, = result["observations"]
+        self.assertEqual(observation["measure"], measure)
+        self.assertEqual(observation["direction"], {"from": None, "to": "cash_value"})
+        self.assertEqual(observation["value"], "42.00")
+        for incomplete in [
+            {"quantity": "cash_value", "unit": "CNY"},
+            measure | {"basis": 1000},
+            measure | {"denominator": "annual_premium"},
+        ]:
+            with self.subTest(measure=incomplete), self.assertRaisesRegex(ValueError, "invalid_measure"):
+                normalize_numeric_tables(task, version_id=task.base_version_id,
+                                         segments=[segment("cash", [region], measure=incomplete)])
 
     def test_unreadable_labels_and_values_remain_unresolved(self):
         task = self.artifacts([table("rate", 1, [
@@ -300,6 +341,8 @@ class NumericTableTests(unittest.TestCase):
                                           segments=[], unresolved=[scope])
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["observations"], [])
+        self.assertEqual(result["segments"], [])
+        self.assertEqual(result["physical_tables"][0]["table_id"], "rate")
         self.assertEqual(result["unresolved"][0]["candidates"], [100, 1000])
 
         region = {"table_id": "rate", "mode": "enumerated", "rows": [1, 2], "columns": [1, 2]}

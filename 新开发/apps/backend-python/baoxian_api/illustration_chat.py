@@ -35,7 +35,17 @@ def chat_from_env(env):
         prompt = json.dumps(dict(question=request.question, current=request.conditions.model_dump(mode='json'),
                                  available=illustration(product_id, rules, Conditions(), lookup)['table_keys']), ensure_ascii=False)
         config.update(enabled_toolsets=[], skip_context_files=True, skip_memory=True, quiet_mode=True)
-        turn = run_hermes(prompt, '仅使用用户给定的被保险人条件。调用 illustrate_product 后按缺项补问。说明外部近似。', config, f'illustration-{uuid4().hex}', [dict(schema=schema, handler=calculate)])
+        instructions = (
+            '仅使用用户给定的被保险人条件。调用 illustrate_product 并按回执补问。'
+            '引用回执的现价金额并说明是外部拟合近似。解释现价换算时，按 source.cash_value_basis '
+            '使用原模型格值 × amount ÷ table_unit_amount，input 指定年交保费或基本保险金额。'
+            '费率换算是另一项计算，rate_source 只用于解释保费和保额的换算。'
+            '引用试算金额的绝对容差时使用对应行的 absolute_tolerance。'
+            '已验证的投保年龄以所选表回执的 ages 为准。尚未确定表时，只询问用户投保年龄。'
+            '将保障结束年龄单独叙述。'
+        )
+        turn = run_hermes(prompt, instructions, config, f'illustration-{uuid4().hex}',
+                          [dict(schema=schema, handler=calculate)])
         return dict(message=turn['turn'].get('final_response') or '对话未完成，可手动选择条件。',
                     result=receipts[-1] if receipts else None)
     return chat

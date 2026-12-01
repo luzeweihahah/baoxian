@@ -26,6 +26,7 @@ from .products import ProductNotFoundError, _company_conflict
 
 
 EVIDENCE_PREFIX = 'formula-layouts/v1/'
+NUMERIC_ARTIFACT_LAYOUT_PREFIX = 'numeric-table-layouts/v1/'
 IDENTIFIER = re.compile(r'[A-Za-z0-9_.-]{1,128}')
 DIGEST = re.compile(r'[a-f0-9]{64}')
 
@@ -172,7 +173,7 @@ class FormulaInputService:
     async def read_layout(self, layout_key, layout_sha256):
         """Read layout JSON after verifying the persisted bytes against the handoff digest."""
         if (not isinstance(layout_sha256, str) or not DIGEST.fullmatch(layout_sha256)
-                or not isinstance(layout_key, str) or not layout_key.startswith((EVIDENCE_PREFIX, ASSOCIATION_PREFIX))
+                or not isinstance(layout_key, str) or not layout_key.startswith((EVIDENCE_PREFIX, ASSOCIATION_PREFIX, NUMERIC_ARTIFACT_LAYOUT_PREFIX))
                 or layout_key.rsplit('/', 1)[-1] != f'{layout_sha256}.json'
                 or any(part in ('', '.', '..') for part in layout_key.split('/'))):
             raise FormulaInputError('invalid_formula_layout_reference')

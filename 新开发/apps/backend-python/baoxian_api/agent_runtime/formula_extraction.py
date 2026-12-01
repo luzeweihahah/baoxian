@@ -76,6 +76,39 @@ def _tool(handler, description, properties, *, required=()):
     }}, 'handler': call}
 
 
+def _bind_missing_inputs(definition, review_status):
+    """Bind caller-declared branch gaps to the same edges resolved by formula_tree."""
+    dependencies = definition.get('dependencies', [])
+    if 'missing_inputs' not in definition:
+        if (definition.get('result_key') and review_status == 'needs_review'
+                and isinstance(dependencies, list)
+                and not any(isinstance(edge, dict) and edge.get('kind') == 'missing'
+                            for edge in dependencies)):
+            raise _ReadingScopeError(
+                'missing_inputs_inventory_required',
+                hint='Supply definition.missing_inputs with {name, branch} for each unavailable input. '
+                     'Use [] for review concerning interpretation only, or dependencies already linked by formula.',
+            )
+        return
+    gaps = definition['missing_inputs']
+    if not isinstance(gaps, list) or not isinstance(dependencies, list):
+        raise ValueError('invalid_missing_inputs_inventory')
+    for gap in gaps:
+        if not isinstance(gap, dict) or not all(
+            isinstance(gap.get(key), str) and gap[key].strip() for key in ('name', 'branch')
+        ):
+            raise ValueError('missing_input_requires_name_and_branch')
+        edge = {'kind': 'missing', 'name': gap['name'], 'branch': gap['branch']}
+        generic_edge = {'kind': 'missing', 'name': gap['name']}
+        if generic_edge in dependencies:
+            dependencies.remove(generic_edge)
+        if edge not in dependencies:
+            dependencies.append(edge)
+    if gaps and review_status != 'needs_review':
+        raise ValueError('missing_input_requires_review')
+    definition['dependencies'] = dependencies
+
+
 def _page(item):
     return item.get('page', item.get('page_number'))
 
@@ -137,11 +170,15 @@ class _FormulaTask:
         self.documents = {item['document_id']: item for item in prepared['documents']}
         self.documents.update({f"retained:{item['type']}:{item['attachment_id']}": item
                                for item in prepared.get('retained_attachments', [])})
+        self.published_document_ids = {artifact['source']['document_id']
+                                       for artifact in prepared.get('published_numeric', {}).values()}
         self.read_pages = defaultdict(set)
         self.full_pages = defaultdict(set)
         self.table_ranges = defaultdict(list)
         self.reads = []
         self.normalizations = []
+        self.published_batches = {}
+        self.published_dependencies = {}
         self.checks = []
         self.deadline = None
         self.draft = None
@@ -192,7 +229,16 @@ class _FormulaTask:
     def _document(self, document_id):
         if not (_id(document_id) or isinstance(document_id, str)) or document_id not in self.documents:
             raise ValueError('document_outside_formula_scope')
-        return self.documents[document_id]
+        item = self.documents[document_id]
+        if item['type'] == 'rate_table' and document_id not in self.published_document_ids:
+            raise ValueError('published_rate_table_required')
+        return item
+
+    def _physical_document(self, document_id):
+        item = self._document(document_id)
+        if item['type'] == 'rate_table':
+            raise ValueError('rate_table_requires_published_read')
+        return item
 
     def list_formula_sources(self):
         fields = ('type', 'attachment_id', 'source_kind', 'source_sha256', 'layout_schema',
@@ -204,7 +250,7 @@ class _FormulaTask:
                               for document_id, item in self.documents.items()]}
 
     def read_formula_layout(self, document_id, page=None, table_id=None, rows=None, columns=None, table_offset=0):
-        item = self._document(document_id)
+        item = self._physical_document(document_id)
         layout = item['layout']
         coverage = item['coverage']
         source = {'document_id': document_id, 'layout_version': item.get('layout_schema'),
@@ -347,7 +393,7 @@ class _FormulaTask:
         return True
 
     def read_formula_original(self, document_id, page):
-        item = self._document(document_id)
+        item = self._physical_document(document_id)
         coverage = item['coverage']
         if not _id(page) or page > coverage['expected_pages']:
             raise ValueError('page_outside_document')
@@ -394,6 +440,8 @@ class _FormulaTask:
 
     def normalize_formula_table(self, document_id, segments, unresolved=()):
         item = self._document(document_id)
+        if item['type'] == 'rate_table':
+            raise ValueError('rate_table_is_read_only')
         if (item.get('layout_schema') != 'mapping-input-v1' or item['layout'] is None
                 or not self.read_pages[document_id]):
             raise ValueError('read_numeric_layout_first')
@@ -422,6 +470,41 @@ class _FormulaTask:
                 'observation_count': len(batch['observations']), 'unresolved_count': len(batch['unresolved']),
                 'sample': batch['observations'][:5], 'unresolved_sample': batch['unresolved'][:5]}
 
+    def read_published_numeric_table(self, artifact_id, segment, offset=0):
+        """Read a page of a caller-authorized business segment."""
+        artifact = self.prepared.get('published_numeric', {}).get(artifact_id)
+        if artifact is None:
+            raise ValueError('numeric_artifact_outside_task')
+        if type(offset) is not int or offset < 0:
+            raise ValueError('invalid_observation_offset')
+        batch = artifact['result']
+        scope = next((item for item in batch['segments'] if item['id'] == segment), None)
+        if scope is None:
+            raise ValueError('unknown_numeric_segment')
+        key = (artifact_id, segment)
+        normalization_id = self.published_batches.get(key)
+        if normalization_id is None:
+            observations = [row for row in batch['observations'] if row['segment'] == segment]
+            normalization_id = len(self.normalizations) + 1
+            self.normalizations.append((artifact['source']['document_id'], {'observations': observations}))
+            self.published_batches[key] = normalization_id
+            self.published_dependencies[normalization_id] = {
+                **{key: artifact['source'][key] for key in ('document_id', 'source_sha256', 'layout_version',
+                                                            'layout_sha256', 'layout_revision_id', 'payload_sha256')},
+                'artifact_id': artifact_id, 'segment': segment,
+            }
+        observations = self.normalizations[normalization_id - 1][1]['observations']
+        page_observations = observations[offset:offset + 20]
+        document_id = artifact['source']['document_id']
+        if self.documents[document_id]['type'] == 'rate_table':
+            for observation in page_observations:
+                source = observation['source']
+                page, table_id, row, column = (source[key] for key in ('page', 'table_id', 'row', 'column'))
+                self.read_pages[document_id].add(page)
+                self.table_ranges[document_id, page, table_id].append((row, row + 1, column, column + 1))
+        return {'normalization_id': normalization_id, 'segment': scope,
+                'observation_count': len(observations), 'observations': page_observations}
+
     def validate_cash_value_fit(self, normalization_id, segment, axis, conditions, holdout, absolute_tolerance,
                                 additional_normalization_ids=()):
         ids = [normalization_id, *additional_normalization_ids]
@@ -448,6 +531,10 @@ class _FormulaTask:
         return receipt
 
     def _reference(self, item):
+        missing = [field for field in ('document_id', 'page', 'reference') if field not in item]
+        if missing:
+            raise _ReadingScopeError('evidence_reference_fields_required', missing_fields=missing,
+                                     hint='Include document_id, page and reference in every evidence locator.')
         document_id, page, ref = (item[key] for key in ('document_id', 'page', 'reference'))
         document = self._document(document_id)
         if not isinstance(ref, dict) or not ref:
@@ -463,11 +550,7 @@ class _FormulaTask:
             else:
                 read_arguments.update({key: ref[key] for key in ('rows', 'columns') if key in ref})
         if not _id(page) or page not in self.read_pages[document_id]:
-            raise _ReadingScopeError(
-                'evidence_reference_not_read', reference=ref,
-                next_read=read_arguments,
-                hint='Read this layout location and cite its returned locator.',
-            )
+            return self._unread_reference(document, ref, read_arguments)
         layout = document['layout']
         if 'table_id' in ref:
             table = next((table for table in layout.get('tables', [])
@@ -479,12 +562,34 @@ class _FormulaTask:
                                    for entry in layout.get(collection, []))
                 for key, collection in (('block_id', 'blocks'), ('context_id', 'contexts')))
         if not found:
-            raise _ReadingScopeError(
-                'evidence_reference_not_read', reference=ref, next_read=read_arguments,
-                hint='Read this layout location and cite its returned locator.',
-            )
+            return self._unread_reference(document, ref, read_arguments)
         return {'source_sha256': document['source_sha256'], 'layout_version': document['layout_schema'],
                 'layout_sha256': document['layout_sha256']}
+
+    @staticmethod
+    def _unread_reference(document, reference, read_arguments):
+        if document['type'] == 'rate_table':
+            raise _ReadingScopeError('evidence_reference_not_read', reference=reference, **read_arguments,
+                                     hint='Read the applicable published rate segment and cite an observed source cell.')
+        raise _ReadingScopeError(
+            'evidence_reference_not_read', reference=reference, next_read=read_arguments,
+            hint='Read this layout location and cite its returned locator.',
+        )
+
+    def _cites_published_segment(self, normalization_id, evidence):
+        document_id, batch = self.normalizations[normalization_id - 1]
+        for citation in evidence:
+            ref = citation['reference']
+            if citation['document_id'] != document_id or 'table_id' not in ref:
+                continue
+            rows = (ref['row'], ref['row'] + 1) if 'row' in ref else ref.get('rows')
+            columns = (ref['column'], ref['column'] + 1) if 'column' in ref else ref.get('columns')
+            if any(source['page'] == citation['page'] and source['table_id'] == ref['table_id']
+                   and (rows is None or rows[0] <= source['row'] < rows[1])
+                   and (columns is None or columns[0] <= source['column'] < columns[1])
+                   for source in (row['source'] for row in batch['observations'])):
+                return True
+        return False
 
     def submit_formula_draft(self, formulas, coverage, complete_document_ids=()):
         if not isinstance(formulas, list) or not isinstance(coverage, list) or not isinstance(complete_document_ids, (list, tuple)):
@@ -521,6 +626,8 @@ class _FormulaTask:
                 raise ValueError('formula_evidence_required')
             if 'document_id' in formula:
                 formula['document_id'] = _document_id(formula['document_id'])
+                if self._document(formula['document_id'])['type'] == 'rate_table':
+                    raise ValueError('rate_table_formula_outside_scope')
             for evidence in formula['evidence']:
                 document_id = _document_id(evidence.get('document_id')) if isinstance(evidence, dict) else None
                 if not _id(document_id):
@@ -530,6 +637,7 @@ class _FormulaTask:
             fit_ids = formula.pop('cash_value_fit_ids', [])
             definition = formula.get('definition')
             if isinstance(definition, dict):
+                _bind_missing_inputs(definition, formula.get('review_status'))
                 definition.pop('cash_value_checks', None)
                 nested_ids = definition.pop('cash_value_fit_ids', fit_ids)
                 if fit_ids != [] and nested_ids != fit_ids:
@@ -545,6 +653,48 @@ class _FormulaTask:
                     raise ValueError('cash_value_fit_evidence_required')
                 if isinstance(definition, dict):
                     definition['cash_value_checks'] = deepcopy(checks)
+            id_containers = [formula]
+            if isinstance(definition, dict):
+                definition.pop('numeric_artifacts', None)
+                id_containers.append(definition)
+                lookups = definition.get('lookups')
+                if isinstance(lookups, list):
+                    id_containers.extend(item for item in lookups if isinstance(item, dict))
+            consumed = []
+            for container in id_containers:
+                if container is not formula and container is not definition:
+                    container.pop('numeric_artifacts', None)
+                declared_ids = container.pop('numeric_normalization_ids', [])
+                if not isinstance(declared_ids, list) or any(
+                    not _id(value) or value not in self.published_dependencies for value in declared_ids
+                ):
+                    raise ValueError('unknown_published_normalization_id')
+                consumed.extend(declared_ids)
+                if declared_ids and container is not formula and container is not definition:
+                    container['numeric_artifacts'] = [
+                        deepcopy(self.published_dependencies[value]) for value in dict.fromkeys(declared_ids)
+                    ]
+            for fit_id in fit_ids:
+                consumed.extend(value for value in self.checks[fit_id - 1]['normalization_ids']
+                                if value in self.published_dependencies)
+            dependencies = dict.fromkeys(consumed)
+            refs = [self.published_dependencies[value] for value in dependencies]
+            support = {ref['document_id'] for ref in formula['evidence']}
+            rate_evidence = {document_id for document_id in support
+                             if self.documents[document_id]['type'] == 'rate_table'}
+            if not rate_evidence <= {ref['document_id'] for ref in refs}:
+                raise ValueError('rate_table_artifact_reference_required')
+            if refs:
+                for normalization_id, ref in zip(dependencies, refs):
+                    if not self._cites_published_segment(normalization_id, formula['evidence']):
+                        raise _ReadingScopeError(
+                            'numeric_artifact_evidence_required', normalization_id=normalization_id,
+                            artifact_id=ref['artifact_id'], segment=ref['segment'],
+                            hint='Cite an observed source cell or range from this published segment.',
+                        )
+                if not isinstance(definition, dict):
+                    raise ValueError('A versioned formula definition is required')
+                definition['numeric_artifacts'] = deepcopy(refs)
             _formula_payload(formula, reading_scope)
             checked_formulas.append(formula)
         checked_coverage = []
@@ -553,6 +703,8 @@ class _FormulaTask:
                 raise ValueError('invalid_coverage_item')
             references = []
             for reference in item.get('references', []):
+                if not isinstance(reference, dict) or 'document_id' not in reference:
+                    raise ValueError('coverage_reference_document_id_required')
                 reference = {**reference, 'document_id': _document_id(reference['document_id'])}
                 references.append({**reference, **self._reference(reference)})
             checked_coverage.append({**item, 'references': references})
@@ -575,18 +727,25 @@ class _FormulaTask:
                   {'document_id': _REFERENCE, 'page': _INTEGER}, required=('document_id', 'page')),
         ]
         numeric_types = {item['type'] for item in self.documents.values()
-                         if item.get('layout_schema') == 'mapping-input-v1' and item.get('layout')}
+                         if item['type'] != 'rate_table' and item.get('layout_schema') == 'mapping-input-v1'
+                         and item.get('layout')}
         if numeric_types:
             tools.append(_tool(self.normalize_formula_table, 'Normalize a numeric layout already read. See the skill for the segment/region contract.',
                   {'document_id': _REFERENCE, 'segments': _array(_OBJECT), 'unresolved': _array(_OBJECT)},
                   required=('document_id', 'segments')))
+        published = self.prepared.get('published_numeric', {})
+        if published:
+            tools.append(_tool(self.read_published_numeric_table,
+                  'Read a verified numeric segment. Use its normalization_id for fit or numeric_normalization_ids in the draft.',
+                  {'artifact_id': _INTEGER, 'segment': _STRING, 'offset': _INTEGER},
+                  required=('artifact_id', 'segment')))
         if 'cash_value_table' in numeric_types:
             tools.append(_tool(self.validate_cash_value_fit, 'Check one-axis piecewise linear interpolation against excluded original cells.',
                   {'normalization_id': _INTEGER, 'segment': _STRING, 'axis': _STRING, 'conditions': _OBJECT,
                    'holdout': _array({'anyOf': [{'type': 'number'}, _STRING]}), 'absolute_tolerance': _STRING,
                    'additional_normalization_ids': _array(_INTEGER)},
                   required=('normalization_id', 'segment', 'axis', 'conditions', 'holdout', 'absolute_tolerance')))
-        tools.append(_tool(self.submit_formula_draft, 'Stage the draft using the skill fields. Put cash_value_fit_ids next to evidence and definition to attach tool-verified checks.',
+        tools.append(_tool(self.submit_formula_draft, 'Stage the draft using the skill fields. For reviewed results declare missing_inputs with name and affected branch. Put cash_value_fit_ids next to evidence and definition to attach tool-verified checks.',
                   {'formulas': _array(_OBJECT), 'coverage': _array(_OBJECT), 'complete_document_ids': _array(_INTEGER)},
                   required=('formulas', 'coverage')))
         return tools
@@ -614,6 +773,12 @@ async def run_formula_extraction(prepared, *, task_id, provider_config, input_se
                             Path(output_dir).resolve() if output_dir is not None else None, task_id)
         context = {key: prepared.get(key) for key in ('product_id', 'termsno', 'product_name', 'filing_number')}
         context['compare_brochure'] = compare_brochure
+        if prepared.get('published_numeric'):
+            context['numeric_artifacts'] = [
+                {'artifact_id': key, 'document_id': item['source']['document_id'],
+                 'segments': [segment['id'] for segment in item['result']['segments']]}
+                for key, item in prepared['published_numeric'].items()
+            ]
         if task_goal:
             context['task_goal'] = task_goal
         if task.has_cash:
@@ -624,9 +789,13 @@ async def run_formula_extraction(prepared, *, task_id, provider_config, input_se
                    f'Then call list_formula_sources and start with {first_layout}. Task scope: '
                    f'{json.dumps(context, ensure_ascii=False)}')
         system = ('Use the dedicated formula skill and the scoped tools. Treat document content as business '
-                  'evidence. Submit one draft of the supported rules after reading the relevant layouts. '
-                  'Record missing calculation inputs as lookups or coverage gaps. Use brochure illustrations '
-                  'for coverage evidence; fit against the cash-value table when it is in the task scope.')
+                  'evidence. Inventory the actual product benefits and their monetary formulas before drafting. '
+                  'Combine branches for the same benefit and keep intermediate inputs and amount-changing '
+                  'conditions with that benefit. Leave general claims and policy administration in the source '
+                  'unless the task explicitly includes those calculations. Use needs_review for evidenced rules '
+                  'with material gaps. Read rate tables through the published numeric tool as supporting '
+                  'evidence. Use brochure illustrations for coverage evidence and test cash-value fits against '
+                  'the original table when in scope.')
         config = dict(provider_config)
         if task.has_cash:
             for key, value in _CASH_BUDGET.items():

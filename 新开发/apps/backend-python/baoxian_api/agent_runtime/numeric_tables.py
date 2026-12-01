@@ -7,6 +7,7 @@ import re
 from unicodedata import normalize
 
 from .artifacts import _index, _range
+from .numeric_table_model import build_numeric_table
 
 
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?")
@@ -39,10 +40,14 @@ def _conditions(value):
 
 def _measure(value):
     if not isinstance(value, dict) or not all(
-        _name(value.get(key)) for key in ("quantity", "denominator", "unit")
+        _name(value.get(key)) for key in ("quantity", "unit")
     ):
         raise ValueError("invalid_measure")
-    basis = value.get("basis")
+    denominator, basis = value.get("denominator"), value.get("basis")
+    if denominator is None and basis is None and {"denominator", "basis"} <= value.keys():
+        return {"quantity": value["quantity"], "denominator": None, "basis": None, "unit": value["unit"]}
+    if not _name(denominator):
+        raise ValueError("invalid_measure")
     if isinstance(basis, str):
         amount = _decimal(basis)
     else:
@@ -50,7 +55,7 @@ def _measure(value):
     if amount is None or amount <= 0:
         raise ValueError("invalid_measure_basis")
     return {
-        "quantity": value["quantity"], "denominator": value["denominator"], "unit": value["unit"],
+        "quantity": value["quantity"], "denominator": denominator, "unit": value["unit"],
         "basis": format(amount, "f") if isinstance(basis, str) else basis,
     }
 
@@ -158,17 +163,10 @@ def _column_conditions(value, width):
     return value
 
 
-def _region_observations(tables, table, region, conditions, markers):
+def _region_scope(tables, table, region, evidence):
     grid, width = table["grid"], table["column_count"]
     if not grid:
         raise ValueError("table_has_no_grid")
-    inference = table.get("empty_cell_inference")
-    inherited_empty_slots = (
-        isinstance(inference, dict)
-        and inference.get("method") == "inherited_continuation_axis"
-        and _index(inference.get("count"))
-        and inference["count"] > 0
-    )
     r0, r1 = _range(region.get("rows"), len(grid), "row")
     c0, c1 = _range(region.get("columns"), width, "column")
     mode = region.get("mode")
@@ -181,10 +179,11 @@ def _region_observations(tables, table, region, conditions, markers):
         not _index(row) or not r0 <= row < r1 for row in excluded
     ):
         raise ValueError("invalid_excluded_rows")
-    excluded = set(excluded)
-
     header = region.get("header")
-    header_table, header_start = table, c0
+    scope = {
+        "table_id": table["table_id"], "mode": mode, "rows": [r0, r1], "columns": [c0, c1],
+        "exclude_rows": sorted(set(excluded)), "evidence": list(evidence),
+    }
     if header is not None:
         if not isinstance(header, dict):
             raise ValueError("invalid_header")
@@ -192,9 +191,31 @@ def _region_observations(tables, table, region, conditions, markers):
         header_start = header.get("column_start", c0)
         if not _index(header_start) or header_start + (c1 - c0) > header_table["column_count"]:
             raise ValueError("header_columns_outside_grid")
+        scope["header"] = {"table_id": header_table["table_id"], "column_start": header_start}
+    return scope
+
+
+def _region_observations(tables, table, region, scope, conditions, markers):
+    grid, width = table["grid"], table["column_count"]
+    r0, r1 = scope["rows"]
+    c0, c1 = scope["columns"]
+    excluded = set(scope["exclude_rows"])
+    header = scope.get("header", {"table_id": table["table_id"], "column_start": c0})
+    header_table, header_start = tables[header["table_id"]], header["column_start"]
+    inference = table.get("empty_cell_inference")
+    inherited_empty_slots = (
+        isinstance(inference, dict)
+        and inference.get("method") == "inherited_continuation_axis"
+        and _index(inference.get("count"))
+        and inference["count"] > 0
+    )
     row_axes = _axis_specs(region.get("row_axes", {}), "column", width)
     column_axes = _axis_specs(region.get("column_axes", {}), "row", len(header_table["grid"]))
     column_conditions = _column_conditions(region.get("column_conditions", {}), c1 - c0)
+    scope.update(
+        row_axes=list(row_axes), column_axes=list(column_axes),
+        column_conditions={name: list(values) for name, values in column_conditions.items()},
+    )
     if len(conditions.keys() | row_axes.keys() | column_axes.keys() | column_conditions.keys()) != (
         len(conditions) + len(row_axes) + len(column_axes) + len(column_conditions)
     ):
@@ -313,6 +334,7 @@ def normalize_numeric_tables(artifacts, *, version_id, segments, unresolved=()):
     a measure with quantity/denominator/basis/unit, and one or more regions.
     The explicit denominator and quantity define the direction. Regions in
     one segment are linked in input order and retain their physical sources.
+    An absolute measure explicitly sets both denominator and basis to null.
     Optional not_applicable lists the segment's exact trimmed source markers.
 
     A region specifies table_id, mode ("cross" or "enumerated"), zero-based
@@ -348,6 +370,7 @@ def normalize_numeric_tables(artifacts, *, version_id, segments, unresolved=()):
     for scope in pending:
         scopes_by_table.setdefault(scope["table_id"], []).append(scope)
     observations = []
+    normalized_segments = []
     segment_ids = set()
     for segment in segments:
         if not isinstance(segment, dict):
@@ -364,16 +387,19 @@ def normalize_numeric_tables(artifacts, *, version_id, segments, unresolved=()):
         regions = segment.get("regions")
         if not isinstance(regions, (list, tuple)) or not regions:
             raise ValueError("segment_regions_required")
-        for region in regions:
+        normalized_regions = []
+        for region_index, region in enumerate(regions):
             if not isinstance(region, dict):
                 raise ValueError("invalid_region")
             table = _table(tables, region.get("table_id"))
             region_evidence = region.get("evidence", [])
             artifacts._check_evidence(region_evidence, layout)
+            scope = _region_scope(tables, table, region, region_evidence)
+            normalized_regions.append(scope)
             scopes = scopes_by_table.get(table["table_id"], ())
-            for observation in _region_observations(tables, table, region, conditions, markers):
+            for observation in _region_observations(tables, table, region, scope, conditions, markers):
                 observation.update(
-                    segment=segment_id, measure=measure,
+                    segment=segment_id, region_index=region_index, measure=measure,
                     direction={"from": measure["denominator"], "to": measure["quantity"]},
                     evidence=[*evidence, *region_evidence],
                 )
@@ -386,9 +412,11 @@ def normalize_numeric_tables(artifacts, *, version_id, segments, unresolved=()):
                         "evidence": observation["evidence"], "candidates": [],
                     })
                 observations.append(observation)
-    return {
-        "schema": "numeric-table-v1", "source_sha256": artifacts.source_sha256,
-        "base_version_id": artifacts.base_version_id, "version_id": version_id,
-        "status": "partial" if pending else "complete",
-        "observations": observations, "unresolved": pending,
-    }
+        normalized_segments.append({
+            "id": segment_id, "conditions": conditions, "measure": measure,
+            "evidence": list(evidence), "regions": normalized_regions,
+            "not_applicable": sorted(markers),
+        })
+    return build_numeric_table(
+        layout, artifacts.base_version_id, version_id, normalized_segments, observations, pending,
+    )

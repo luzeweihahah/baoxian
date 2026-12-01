@@ -15,8 +15,11 @@ from uuid import uuid4
 from pymysql import MySQLError
 
 from .agent_runtime.formula_extraction import run_formula_extraction
+from .association_layouts import AttachmentError
+from .numeric_artifacts import NumericTableArtifactRepository
 from .documents import DocumentService, LayoutStorageError
-from .formula_inputs import FormulaInputService
+from .formula_inputs import FormulaInputService, _coverage
+from .formula_tree import build_formula_tree
 from .product_formulas import FormulaSourceError, MySQLProductFormulaRepository, _reading_scope
 from .products import ProductNotFoundError
 from .storage import MinioStorage
@@ -34,6 +37,14 @@ def _failure(receipt, stage, reason, error=None):
     if error is not None:
         receipt['failure']['detail'] = str(error)
     return receipt
+
+
+def _matches_numeric_reference(artifact, reference):
+    return (artifact is not None and all(
+        reference.get(key) == artifact['source'][key]
+        for key in ('document_id', 'source_sha256', 'layout_version', 'layout_sha256',
+                    'layout_revision_id', 'payload_sha256')
+    ) and any(segment['id'] == reference.get('segment') for segment in artifact['result']['segments']))
 
 
 def _writeback_batch(prepared, extraction, limited):
@@ -62,12 +73,18 @@ def _writeback_batch(prepared, extraction, limited):
 
     formulas = deepcopy(draft['formulas'])
     for formula in formulas:
+        if documents.get(formula.get('document_id'), {}).get('type') == 'rate_table':
+            raise FormulaSourceError('rate_table_formula_outside_scope')
         for citation in formula['evidence']:
             document_id = citation['document_id']
             if document_id not in scope:
                 raise FormulaSourceError('formula_citation_outside_scope')
             # The key comes from the trusted task scope, never the model submission.
             citation['layout_key'] = scope[document_id]['layout_key']
+        for reference in formula['definition'].get('numeric_artifacts', []):
+            artifact = prepared.get('published_numeric', {}).get(reference['artifact_id'])
+            if reference['document_id'] not in scope or not _matches_numeric_reference(artifact, reference):
+                raise FormulaSourceError('numeric_artifact_writeback_mismatch')
     return scope, formulas, complete
 
 
@@ -75,10 +92,11 @@ def _page_number(item):
     return item.get('page', item.get('page_number'))
 
 
-async def read_product_formulas(inputs, repository, product_id, *, document_id=None):
+async def read_product_formulas(inputs, repository, product_id, *, document_id=None, numeric_repository=None):
     """Read MySQL rows and resolve each citation against its immutable layout page."""
     rules = await asyncio.to_thread(repository.list_by_product, product_id, document_id=document_id)
     layouts = {}
+    numeric = {}
     for rule in rules:
         pages = []
         for citation in rule['evidence']:
@@ -110,17 +128,76 @@ async def read_product_formulas(inputs, repository, product_id, *, document_id=N
                 result.update(status='unavailable', reason=str(error))
             pages.append(result)
         rule['evidence_pages'] = pages
+        if numeric_repository is not None:
+            checked = []
+            for reference in rule['definition'].get('numeric_artifacts', []):
+                artifact_id = reference['artifact_id']
+                if artifact_id not in numeric:
+                    try:
+                        numeric[artifact_id] = await numeric_repository.read(product_id, artifact_id)
+                    except (ValueError, LayoutStorageError):
+                        numeric[artifact_id] = None
+                status = 'read' if _matches_numeric_reference(numeric[artifact_id], reference) else 'unavailable'
+                checked.append({**reference, 'status': status})
+            if checked:
+                rule['numeric_artifact_readback'] = checked
     return rules
 
 
+async def _published_numeric(prepared, repository, artifact_ids):
+    if not artifact_ids:
+        return {}
+    if repository is None:
+        raise FormulaSourceError('numeric_artifact_repository_required')
+    documents = {item['document_id']: item for item in prepared['documents']}
+    artifacts = {}
+    selected = {}
+    for artifact_id in dict.fromkeys(artifact_ids):
+        if type(artifact_id) is not int or artifact_id < 1:
+            raise FormulaSourceError('invalid_numeric_artifact_id')
+        artifact = await repository.read(prepared['product_id'], artifact_id, include_layout=True)
+        if artifact is None:
+            raise FormulaSourceError('numeric_artifact_not_found')
+        snapshot = artifact['source']
+        document = documents.get(snapshot['document_id'])
+        if (snapshot['product_id'] != prepared['product_id'] or document is None
+                or not document.get('original_verified')
+                or snapshot['source_sha256'] != document.get('source_sha256')
+                or snapshot['layout_version'] != document.get('layout_schema')
+                or artifact['layout']['document_version_id'] != document.get('document_version_id')):
+            raise FormulaSourceError('numeric_artifact_snapshot_mismatch')
+        key = (snapshot['layout_sha256'], snapshot['layout_revision_id'])
+        if selected.setdefault(snapshot['document_id'], key) != key:
+            raise FormulaSourceError('numeric_artifact_layout_conflict')
+        artifacts[artifact_id] = artifact
+    return artifacts
+
+
 async def extract_and_save(inputs, repository, termsno, *, task_id, provider_config, output_dir=None,
-                           document_ids=None, retained_manifest=None, compare_brochure=False, task_goal=None):
+                           document_ids=None, retained_manifest=None, compare_brochure=False, task_goal=None,
+                           numeric_repository=None, numeric_artifact_ids=()):
     """Prepare the official inputs, run one Hermes turn, then save and verify its accepted draft."""
     receipt = {'task_id': task_id, 'termsno': termsno, 'saved_formula_ids': []}
     try:
         prepared = await inputs.prepare(termsno, document_ids=document_ids, retained_manifest=retained_manifest)
     except (ValueError, ProductNotFoundError, LayoutStorageError, MySQLError) as error:
         return _failure(receipt, 'prepare', 'formula_inputs_unavailable', error)
+    try:
+        if numeric_artifact_ids:
+            artifacts = await _published_numeric(prepared, numeric_repository, numeric_artifact_ids)
+            chosen = {item['source']['document_id']: item for item in artifacts.values()}
+            documents = []
+            for document in prepared['documents']:
+                item = chosen.get(document['document_id'])
+                if item is not None:
+                    document = {**document, 'layout': item['layout'],
+                                'layout_sha256': item['source']['layout_sha256'],
+                                'layout_key': item['source']['layout_key'],
+                                'coverage': _coverage(item['layout'], document['coverage']['expected_pages'])}
+                documents.append(document)
+            prepared = {**prepared, 'documents': documents, 'published_numeric': artifacts}
+    except (ValueError, AttachmentError, LayoutStorageError, MySQLError) as error:
+        return _failure(receipt, 'prepare', 'numeric_artifact_unavailable', error)
     product = receipt['product'] = {key: prepared[key] for key in _PRODUCT_FIELDS}
 
     try:
@@ -157,13 +234,17 @@ async def extract_and_save(inputs, repository, termsno, *, task_id, provider_con
         return _failure(receipt, 'save', 'formula_write_rejected', error)
 
     try:
-        receipt['formulas'] = await read_product_formulas(inputs, repository, product['product_id'])
+        receipt['formulas'] = await read_product_formulas(
+            inputs, repository, product['product_id'], numeric_repository=numeric_repository if numeric_artifact_ids else None,
+        )
     except MySQLError as error:
         return _failure(receipt, 'readback', 'formula_query_failed', error)
     rows = {rule['id']: rule for rule in receipt['formulas']}
     for formula_id in receipt['saved_formula_ids']:
         if formula_id not in rows or any(page['status'] != 'read' for page in rows[formula_id]['evidence_pages']):
             return _failure(receipt, 'readback', 'saved_formula_evidence_unavailable')
+        if any(ref['status'] != 'read' for ref in rows[formula_id].get('numeric_artifact_readback', [])):
+            return _failure(receipt, 'readback', 'saved_formula_numeric_artifact_unavailable')
     receipt['status'] = 'saved' if formulas else 'no_formulas'
     return receipt
 
@@ -196,6 +277,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
     extract = commands.add_parser('extract', help='Resolve an association record, extract, save and read back')
     extract.add_argument('termsno', help='Exact association record identifier already present in the index')
+    extract.add_argument('--numeric-artifact-id', action='append', type=_positive_id, default=[])
     extract.add_argument('--document-id', action='append', type=_positive_id,
                          help='Restrict to a current formal document (repeatable; partial writeback)')
     extract.add_argument('--retained-manifest', type=Path, help='Retained association pages for review')
@@ -210,6 +292,8 @@ def main(argv=None):
     read = commands.add_parser('read', help='Read current formulas and their immutable evidence pages')
     read.add_argument('product_id', type=_positive_id)
     read.add_argument('--document-id', type=_positive_id, help='Read formulas for a specific document, including history')
+    tree = commands.add_parser('tree', help='Resolve current product formulas and published table references')
+    tree.add_argument('product_id', type=_positive_id)
     args = parser.parse_args(argv)
 
     env = os.environ
@@ -222,14 +306,18 @@ def main(argv=None):
                            env.get('MINIO_BUCKET', 'baoxian-documents'))
     inputs = FormulaInputService(DocumentService(database_url, env.get('CRAWL_DATABASE_URL', database_url), storage))
     repository = MySQLProductFormulaRepository(database_url)
-    if args.command == 'read':
+    numeric_repository = NumericTableArtifactRepository(inputs.documents)
+    if args.command in ('read', 'tree'):
         try:
             formulas = asyncio.run(read_product_formulas(inputs, repository, args.product_id,
-                                                         document_id=args.document_id))
+                                                         document_id=getattr(args, 'document_id', None),
+                                                         numeric_repository=numeric_repository))
         except MySQLError as error:
             print(_json_output({'status': 'failed', 'reason': str(error)}), end='')
             return 1
-        print(_json_output({'product_id': args.product_id, 'formulas': formulas}), end='')
+        result = (build_formula_tree(args.product_id, formulas) if args.command == 'tree'
+                  else {'product_id': args.product_id, 'formulas': formulas})
+        print(_json_output(result), end='')
         return 0
 
     try:
@@ -254,7 +342,8 @@ def main(argv=None):
     receipt = asyncio.run(extract_and_save(
         inputs, repository, args.termsno, task_id=task_id, provider_config=config, output_dir=run_dir,
         document_ids=args.document_id, retained_manifest=args.retained_manifest, compare_brochure=args.compare_brochure,
-        task_goal=args.task_goal,
+        task_goal=args.task_goal, numeric_artifact_ids=args.numeric_artifact_id,
+        numeric_repository=numeric_repository,
     ))
     path = run_dir / 'receipt.json'
     path.write_text(_json_output(receipt), encoding='utf-8')

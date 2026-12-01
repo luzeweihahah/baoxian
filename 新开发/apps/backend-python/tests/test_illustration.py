@@ -39,6 +39,8 @@ class IllustrationTest(unittest.TestCase):
         self.assertEqual(row['cash_value'], '1225.50')
         self.assertEqual(row['quality'], 'external_fit')
         self.assertEqual(row['absolute_tolerance'], '4.0')
+        self.assertEqual(result['source']['cash_value_basis'],
+                         {'input': 'annual_premium', 'amount': '2000', 'table_unit_amount': '1000'})
         self.assertIsNone(row['benefit'])
         self.assertTrue(result['gaps'])
 
