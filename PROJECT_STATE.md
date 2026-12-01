@@ -4,6 +4,10 @@
 > 适用日期：2026-11-26
 > 不要据此实施：否
 
+## 产品利益演示工具
+
+产品详情页和已鉴权的 `POST /api/products/{product_id}/illustration` 使用相同的只读计算入口。Hermes 工具 `illustrate_product` 在选定产品与本次读回的公式和费率快照内更新条件、补问并返回逐年明细。对话入口为同一路径下的 `/chat`，API 进程通过 `ILLUSTRATION_PROVIDER_CONFIG` 读取现有 Hermes provider JSON，运行环境需可导入固定版本的 Hermes。正式费率依赖已发布的归一产物，外部现价依赖 `external_cash_value.lookup`。费率换算保留十进制试算值，金额步长和合同取整须有另行依据。已核验的给付事件按公式定义与不可变证据双摘要匹配。定义或引文变化后对应责任待复核；生存、退保及身故情景分列，现价标注外部拟合与原表口径容差。
+
 ## 项目目标与已确认范围
 
 项目围绕 Data → Knowledge → Tool → Agent 建设保险产品数据与智能体平台；前端使用 TypeScript，后端现行为 Python，关系型主库为 MySQL。课程安排和数量不自动构成交付承诺。P1/P2 现行规格及已批准 ticket 的首轮开发与有限样例验收已完成，真实业务覆盖仍须以覆盖报告和受控验收证据判断。

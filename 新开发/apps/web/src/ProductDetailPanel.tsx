@@ -1,3 +1,4 @@
+import IllustrationPanel from './IllustrationPanel';
 import DocumentParsingPanel from './DocumentParsingPanel';
 
 interface ProductMaterial {
@@ -268,6 +269,7 @@ export default function ProductDetailPanel({
         </table>
       )}
 
+      <IllustrationPanel key={detail.id} productId={detail.id} token={token} />
       <h4>历史资料</h4>
       <p className="muted">
         {detail.history.length === 0
