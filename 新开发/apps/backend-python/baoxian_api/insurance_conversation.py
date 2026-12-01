@@ -77,14 +77,12 @@ def _execution_lock(path):
         yield True
 
 
-class ConversationService:
-    def __init__(self, directory, run_turn, sessions):
+class ConversationStore:
+    def __init__(self, directory):
         directory = Path(directory)
         self.lock_dir = directory / 'locks'
         self.lock_dir.mkdir(parents=True, exist_ok=True)
         self.path = directory / 'conversations.sqlite3'
-        self.run_turn = run_turn
-        self.sessions = sessions
         with closing(self._connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS conversations (
@@ -107,6 +105,40 @@ class ConversationService:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
         return db
+
+    def _public(self, row):
+        return dict(conversation_id=self._native_id(row['id']), updated_at=row['updated_at'],
+                    product_id=row['product_id'], conditions=json.loads(row['conditions']))
+
+    @staticmethod
+    def _native_id(conversation_id):
+        # Previous releases used a 32-character UUID5 as the project key.
+        if len(conversation_id) == 32 and all(c in '0123456789abcdef' for c in conversation_id):
+            return f'insurance-{conversation_id}'
+        return conversation_id
+
+    def _conversation(self, db, conversation_id):
+        legacy = conversation_id.removeprefix('insurance-')
+        key = legacy if conversation_id == self._native_id(legacy) else conversation_id
+        return db.execute('SELECT * FROM conversations WHERE id=? AND owner=?',
+                          (key, _OWNER)).fetchone()
+
+    def _public_conversation(self, db, session_id):
+        row = self._conversation(db, session_id)
+        return row if row is not None and self._native_id(row['id']) == session_id else None
+
+    @staticmethod
+    def _gateway_managed(db, key):
+        table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateway_runs'").fetchone()
+        return table is not None and db.execute(
+            'SELECT 1 FROM gateway_runs WHERE conversation_id=? LIMIT 1', (key,)).fetchone() is not None
+
+
+class ConversationService(ConversationStore):
+    def __init__(self, directory, run_turn, sessions):
+        super().__init__(directory)
+        self.run_turn = run_turn
+        self.sessions = sessions
 
     def _recover(self, db, conversation_id):
         row = db.execute("SELECT receipt FROM turns WHERE conversation_id=? AND status='running'",
@@ -138,28 +170,6 @@ class ConversationService:
         ids = [session_id for session_id in session_ids if session_id in owned]
         return {'items': [self._public(owned[session_id]) for session_id in ids[offset:offset + limit]]}
 
-    @staticmethod
-    def _public(row):
-        return dict(conversation_id=ConversationService._native_id(row['id']), updated_at=row['updated_at'],
-                    product_id=row['product_id'], conditions=json.loads(row['conditions']))
-
-    @staticmethod
-    def _native_id(conversation_id):
-        # Previous releases used a 32-character UUID5 as the project key.
-        if len(conversation_id) == 32 and all(c in '0123456789abcdef' for c in conversation_id):
-            return f'insurance-{conversation_id}'
-        return conversation_id
-
-    def _conversation(self, db, conversation_id):
-        legacy = conversation_id.removeprefix('insurance-')
-        key = legacy if conversation_id == self._native_id(legacy) else conversation_id
-        return db.execute('SELECT * FROM conversations WHERE id=? AND owner=?',
-                          (key, _OWNER)).fetchone()
-
-    def _public_conversation(self, db, session_id):
-        row = self._conversation(db, session_id)
-        return row if row is not None and self._native_id(row['id']) == session_id else None
-
     def _receipts(self, db, row):
         saved = db.execute('SELECT request_id, receipt FROM turns WHERE conversation_id=? ORDER BY rowid',
                            (row['id'],)).fetchall()
@@ -189,6 +199,8 @@ class ConversationService:
             if row is None:
                 return _response('conversation_not_found', '会话不存在', 404)
             key = row['id']
+            if self._gateway_managed(db, key):
+                return _response('conversation_unavailable', '此会话通过 Hermes Gateway 执行', 503)
             running = db.execute("SELECT 1 FROM turns WHERE conversation_id=? AND status='running'",
                                  (key,)).fetchone()
             if running:
@@ -227,6 +239,8 @@ class ConversationService:
                 if row is None and not admitted:
                     return _response('conversation_busy', '当前请求正在处理', 409)
             key = row['id'] if row is not None else self.sessions.new_id()
+            if row is not None and self._gateway_managed(db, key):
+                return _response('conversation_unavailable', '此会话通过 Hermes Gateway 执行', 503)
             acquired = locks.enter_context(_execution_lock(self.lock_dir / key))
             if row is None and (not acquired or self._conversation(db, key) is not None):
                 return _response('conversation_busy', '无法分配会话，请重试', 409)

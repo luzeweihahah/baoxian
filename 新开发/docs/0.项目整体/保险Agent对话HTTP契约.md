@@ -4,9 +4,53 @@
 
 ## 启用与身份
 
-配置 `ILLUSTRATION_PROVIDER_CONFIG` 及 `INSURANCE_CONVERSATION_DIR`，再启动本机 API。前者复用产品详情试算对话的 provider JSON，后者为可写的专用目录，建议用绝对路径并保留在重启后的同一位置。后端 Python 需能导入[固定 Hermes 源码及依赖](Hermes-Agent接入规格.md)。服务默认监听 `127.0.0.1:3001`。所有下列请求均携带 `Authorization: Bearer <INTERNAL_API_TOKEN>`，同一服务访问令牌映射到首轮本机用户。客户端保存会话与请求 ID。
+设置可写的 `INSURANCE_CONVERSATION_DIR`，使用绝对路径并在重启后保留同一位置。新部署按下文配置 Gateway。进程内对话和产品详情对话由 `ILLUSTRATION_PROVIDER_CONFIG` 启用，其 Python 环境需能导入[固定 Hermes 源码及依赖](Hermes-Agent接入规格.md)。服务默认监听 `127.0.0.1:3001`。所有下列请求均携带 `Authorization: Bearer <INTERNAL_API_TOKEN>`，同一服务访问令牌映射到首轮本机用户。客户端保存会话与请求 ID。
 
-Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保存产品、条件、结构化结果、证据、请求指纹和回合状态。目录包含应用 `conversations.sqlite3`、应用会话锁及隔离的 `hermes-home/state.db`。首次启动写入专用 Hermes 配置，使业务工具直接可见，并关闭额外的自动标题模型调用。回合只提供只读业务工具。重启后按最后一次完成回合的原生消息边界续接，保持助手调用及工具结果配对。模型失败或进程中止的原生后缀会在下一次调用前归档退出活动历史。首轮固定活动历史并关闭压缩，超出模型可用上下文时可开启独立新会话。
+Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保存产品、条件、结构化结果、证据、请求指纹和回合状态。目录包含应用 `conversations.sqlite3`、应用会话锁及隔离的 `hermes-home/state.db`。首次启动写入专用 Hermes 配置，使业务工具直接可见，并关闭额外的自动标题模型调用。回合只提供只读业务工具。重启后按最后一次完成回合的原生消息边界续接，保持助手调用及工具结果配对。模型失败或进程中止的原生后缀会在下一次调用前归档退出活动历史。首轮固定活动历史并关闭压缩，超出模型可用上下文时可开启独立新会话。这些活动历史边界适用于进程内对话。
+
+### Gateway 执行
+
+未配置 `INSURANCE_GATEWAY_URL` 时，新会话走现有进程内入口。启用 Gateway 后，新会话走原生 `/v1/runs`。已建立的进程内会话继续通过原入口读回和续接，请保留 `ILLUSTRATION_PROVIDER_CONFIG`。已有进程内会话可能是 Hermes `cli` 来源，固定版 Gateway 拒绝直接向该来源提交原生 run。两种会话使用同一 API、项目库及原生会话 ID。
+
+为 `INSURANCE_CONVERSATION_DIR/hermes-home` 准备专用 `config.yaml`，使用已授权的模型及网关环境。启动脚本会校验固定 Hermes 源码和以下必需配置。试算插件直接复用后端的目录、公式和现价读取服务。向 Gateway 进程提供与 API 相同的 `INSURANCE_CONVERSATION_DIR`、产品及采集库连接、MinIO 读取配置和 `INSURANCE_GATEWAY_API_KEY`。数据库和 MinIO 配置参见 [项目运行说明](../../README.md#运行与测试)。
+
+```yaml
+platform_toolsets:
+  api_server: [insurance_read]
+plugins:
+  enabled: [baoxian-insurance]
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+tools:
+  tool_search:
+    enabled: 'off'
+auxiliary:
+  title_generation:
+    enabled: false
+  background_review:
+    enabled: false
+compression:
+  enabled: true
+```
+
+使用可导入后端依赖与固定 Hermes 依赖的 Python，从仓库根目录启动 Gateway。脚本在专用 profile 内安装业务插件入口，Gateway 默认绑定 `127.0.0.1:8642`。API 进程设置 `INSURANCE_GATEWAY_URL=http://127.0.0.1:8642` 及相同的 `INSURANCE_GATEWAY_API_KEY` 后按原方式启动。网页和 MCP 继续使用原业务 API 令牌。
+
+```powershell
+& $hermesPython -B -X utf8 '新开发/scripts/hermes-insurance-gateway.py' --source $hermesSource
+```
+
+Gateway 对同会话的不同请求按原生队列顺序执行。后端暂时失联或回合超出等待时间时返回 HTTP 202。读回会话可检查状态。未取得原生 run ID 时，在首次提交后 24 小时内按原输入及同一个请求键重试。收到明确的已排队回执时等待原生回合重新绑定。取消由当前网页连接触发并交给原生 stop，强杀后由原生 admission ID 和执行代数处理 `unknown`。失败和中断回执仍以原有 HTTP 状态返回。Gateway 回执另带最终的 `gateway_status`，只有原生 run 完成时可发布已绑定的业务结果。
+
+压缩和历史归档由 Hermes 负责。原生 `GET /api/sessions/{id}/messages?include_compacted=true` 随 lineage 读回旧消息和工具结果。网页和 MCP 从同一份 Hermes 原生历史读回完成回合的问答。项目库按原生消息时间和回复摘要关联业务回执，完成后清除待提交输入。新提交的确认丢失时，系统短期保留请求输入以按原键接回同一 run。插件按原生 run、回合及工具调用保存引用，模型重复使用工具调用 ID 时仍可区分。
+
+隔离测试从 `新开发/apps/backend-python` 运行。设置固定源码与依赖路径，测试会自行创建临时 Hermes profile 和业务 SQLite，调用回环合成模型。若后端与 Hermes 依赖位于不同目录，通过 `BAOXIAN_TEST_INSURANCE_DEPS` 指定后端依赖目录。测试覆盖公共 HTTP 和原生 Gateway，GW-03 的环境和结果见[双入口验收记录](保险Agent双入口开发规划.md#gateway-执行迁移)。 [原生探针](Hermes-Gateway原生执行探针.md)
+
+```powershell
+$env:BAOXIAN_TEST_HERMES_SOURCE = $hermesSource
+$env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
+& $hermesPython -B -X utf8 -m unittest discover -s tests -p 'test_insurance_gateway*.py' -v
+```
 
 ## 提交回合
 
@@ -24,7 +68,7 @@ Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保�
 - `message` 是 1–4000 字符的用户消息。`request_id` 是客户端生成的 1–128 字符请求键，每个新输入使用一个新键。
 - 省略或传入 `null` 的 `conversation_id` 由 Hermes 生成新 ID。首轮请求键关联该 ID，供响应丢失时重试。需要续接时传入服务返回的 ID。接口只接受 Hermes 原生 ID。已有会话可从列表选取其原生 ID，旧业务 ID 和未知 ID 返回 404。
 - `product_id` 可省略，服务会沿用会话产品，或让 Agent 查找候选并确认。传入库内正整数产品 ID 会明确选择该版本。产品切换清除此前的条件，当前回合成功后发布新状态。
-- 首个请求收不到响应时要按原输入重试，包括相同请求键。服务已响应后也可用该会话 ID 重试同一请求。服务对比同一会话内请求键对应的消息与产品 ID，复用完全相同的回执。同键改输入返回 409。另一个请求在会话执行中提交返回 409，客户端可以先读取历史再重试。
+- 首个请求收不到响应时要按原输入重试，包括相同请求键。服务已响应后也可用该会话 ID 重试同一请求。服务对比同一会话内请求键对应的消息与产品 ID，复用完全相同的回执。同键改输入返回 409。Gateway 会话中的新请求由原生队列接纳。进程内会话忙时返回 409，可在回合结束后重试。
 
 成功返回 HTTP 200 和一个回合对象。回执字段如下。
 
@@ -52,7 +96,7 @@ Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保�
 ## 历史和直接试算
 
 - `GET /api/insurance/conversations?limit=50&offset=0` 返回 `{items: [...]}`。每项含 `conversation_id`、`updated_at`、`product_id`、`conditions`。按 Hermes 原生会话活跃顺序分页，`limit` 范围 1–200。
-- `GET /api/insurance/conversations/{conversation_id}` 返回同一会话对象及按提交顺序排列的 `turns` 回执数组。中断或失败的回合仍可见。服务进程退出时留下的执行态，在读取该会话或提交下一轮时转为 `interrupted`。
+- `GET /api/insurance/conversations/{conversation_id}` 返回同一会话对象及按提交顺序排列的 `turns` 回执数组。中断或失败的回合仍可见。Gateway 模式下，API 重启后仍可查询 Gateway 正在执行的回合。Gateway 在途退出时通过原生运行状态恢复。
 - 直接试算继续使用 `POST /api/products/{product_id}/illustration`。产品详情单轮对话继续使用 `POST /api/products/{product_id}/illustration/chat`，输入仍为 `{question, conditions}`。
 
 ## 网页流式回合
@@ -67,7 +111,7 @@ Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保�
 & .\.venv-python\Scripts\python.exe -m pip install './apps/backend-python[mcp]'
 ```
 
-在 WorkBuddy 的自定义连接器添加本机 stdio 配置。替换 `command` 为安装了可选依赖的 Python 绝对路径。通过 WorkBuddy 的凭据配置为子进程注入 `INTERNAL_API_TOKEN`，值与本机 API 相同。使用连接器包的 token 模式时，在 `token-schema.json` 中声明同名字段。模型凭据保留在 HTTP 服务的 provider 配置中。 [WorkBuddy 连接器规范](https://open.workbuddy.cn/docs/connector)
+在 WorkBuddy 的自定义连接器添加本机 stdio 配置。替换 `command` 为安装了可选依赖的 Python 绝对路径。通过 WorkBuddy 的凭据配置为子进程注入 `INTERNAL_API_TOKEN`，值与本机 API 相同。使用连接器包的 token 模式时，在 `token-schema.json` 中声明同名字段。模型凭据保留在 Hermes 执行环境中。 [WorkBuddy 连接器规范](https://open.workbuddy.cn/docs/connector)
 
 ```json
 {

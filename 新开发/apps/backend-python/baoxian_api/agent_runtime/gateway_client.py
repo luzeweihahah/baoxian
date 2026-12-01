@@ -200,6 +200,12 @@ class GatewayClient:
     def stop_run(self, run_id: str) -> dict[str, Any]:
         return self._json("POST", f"/v1/runs/{_path_id(run_id)}/stop")
 
+    def resolve_unknown(self, run_id: str, *, admission_id: str, execution_generation: int) -> dict[str, Any]:
+        return self._json(
+            "POST", f"/v1/runs/{_path_id(run_id)}/resolve-unknown",
+            json={"admission_id": admission_id, "execution_generation": execution_generation},
+        )
+
     def run_events(self, run_id: str, *, last_event_id: int | None = None) -> Iterator[dict[str, Any]]:
         """Stream complete native SSE payloads. Reconnect with the last observed seq."""
         headers = {"Accept": "text/event-stream"}

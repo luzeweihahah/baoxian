@@ -1,0 +1,180 @@
+"""Project tool plugin for the fixed Hermes Gateway build."""
+
+import asyncio
+from contextlib import closing
+from contextvars import ContextVar
+from functools import partial
+import json
+import logging
+import os
+from pathlib import Path
+from threading import Lock
+from weakref import WeakValueDictionary
+
+from ..illustration import prepare_reader, read_external
+from ..insurance_conversation import ConversationTools, _json
+from ..insurance_gateway import GatewayReceipts, _PREFIX
+
+
+TOOLSET = 'insurance_read'
+_LOG = logging.getLogger(__name__)
+_CALL = ContextVar('insurance_gateway_tool_call', default=None)
+
+
+def _native_claim(session_id):
+    from gateway.session_api_turn import api_execution
+    from gateway.session_authorities import active_authority
+    from hermes_constants import get_hermes_home
+
+    current = api_execution.get()
+    if current is None or not session_id:
+        return None
+    marker = current['settings'].get('ephemeral_system_prompt') or ''
+    if not marker.startswith(_PREFIX):
+        return None
+    adapter = current['adapter']
+    authority = active_authority(adapter.gateway_runner)
+    root = authority.logical_owner(session_id)
+    live = authority.sessions.get(root)
+    if live is None:
+        return None
+    with live.event_stream.lock:
+        execution = live.event_stream.execution.copy()
+    if 'execution_generation' not in execution:
+        return None
+    admission = authority.persistence.admissions.get(admission_id=execution['admission_id'])
+    if (admission is None or admission.principal_id != 'api' or admission.status != 'started'
+            or admission.generation != execution['execution_generation']
+            or admission.owner_epoch != execution['authority_epoch']
+            or admission.payload['api_turn_v1']['settings']['ephemeral_system_prompt'] != marker):
+        return None
+    return marker.removeprefix(_PREFIX), get_hermes_home(), root, adapter, admission
+
+
+class InsurancePlugin:
+    def __init__(self, store, home, products, read, lookup, *, claim=_native_claim):
+        self.store, self.home = store, Path(home).resolve()
+        self.products, self.read, self.lookup = products, read, lookup
+        self.claim = claim
+        self.locks = WeakValueDictionary()
+        self.lock = Lock()
+
+    def _bound(self, session_id):
+        binding = self.claim(session_id)
+        if binding is None:
+            return None
+        turn_id, home, native_root, adapter, admission = binding
+        if Path(home).resolve() != self.home:
+            return None
+        saved = self.store.run(turn_id)
+        if saved is None or saved['status'] != 'running':
+            return None
+        root = self.store._native_id(saved['conversation_id'])
+        if (root != native_root
+                or admission.payload['text'] != saved['message']
+                or saved['run_id'] not in (None, admission.request_id)):
+            return None
+        return saved, root, adapter, admission.request_id
+
+    def before_model(self, *, session_id, conversation_history, **fields):
+        from gateway.platforms.api_server_authority_runs import run_projection
+
+        try:
+            binding = self._bound(session_id)
+            if binding is None:
+                return {'action': 'block', 'message': '此保险回合缺少已登记的原生请求'}
+            run, _, adapter, run_id = binding
+            turn_id, key = run['turn_id'], run['conversation_id']
+            self.store.link(turn_id, run_id)
+            for previous in self.store.pending(key):
+                if previous['turn_id'] == turn_id or previous['execution_order'] is None:
+                    continue
+                state = run_projection(adapter, previous['run_id'])
+                if state:
+                    self.store.settle(previous['turn_id'], state)
+            with closing(self.store._connect()) as db:
+                row = self.store._conversation(db, key)
+            tools = ConversationTools(self.products, self.read, self.lookup, row['product_id'],
+                                      json.loads(row['conditions']))
+            if run['product_id'] is not None:
+                tools.select(run['product_id'])
+            self.store.prepare(turn_id, tools.receipt(), conversation_history[-1]['timestamp'])
+            return {'context': tools.instructions()}
+        except Exception:
+            _LOG.exception('保险网关准备业务回执失败')
+            return {'action': 'block', 'message': '保险条件暂不可读取'}
+
+    def tool_execution(self, *, tool_name, args, next_call, **fields):
+        if tool_name not in self.names:
+            return next_call(args)
+        token = _CALL.set(fields)
+        try:
+            return next_call(args)
+        finally:
+            _CALL.reset(token)
+
+    def execute(self, name, args, *, conversation_id=None, session_id=None, **fields):
+        call = _CALL.get()
+        binding = self._bound(session_id)
+        if (binding is None or call is None or not call.get('turn_id') or not call.get('tool_call_id')
+                or conversation_id != binding[1] or session_id != call.get('session_id')
+                or fields.get('turn_origin') is not None):
+            return _json({'error': '保险工具仅用于已登记的当前回合'})
+        run, _, _, run_id = binding
+        turn_id = run['turn_id']
+        with self.lock:
+            lock = self.locks.get(turn_id)
+            if lock is None:
+                lock = self.locks[turn_id] = Lock()
+        with lock:
+            run = self.store.run(turn_id)
+            if run['status'] != 'running' or run['run_id'] != run_id or run['candidate'] is None:
+                return _json({'error': '保险回合状态暂不可用'})
+            candidate = json.loads(run['candidate'])
+            calls = json.loads(run['tool_calls'])
+            if calls and calls[0]['turn_id'] != call['turn_id']:
+                return _json({'error': '保险工具回合关联不一致'})
+            tools = ConversationTools(self.products, self.read, self.lookup,
+                                      candidate['product_id'], candidate['conditions'])
+            tools.candidates = candidate['candidates']
+            tools.result = candidate['result']
+            tools.evidence = [source for source in candidate['evidence'] if 'formulas' in source]
+            handler = next(tool['handler'] for tool in tools.definitions() if tool['schema']['name'] == name)
+            value = handler(args)
+            self.store.record_tool(turn_id, tools.receipt(), dict(
+                name=name, session_id=session_id, turn_id=call['turn_id'], tool_call_id=call['tool_call_id'],
+                api_request_id=call.get('api_request_id')))
+            return _json(value)
+
+    def register(self, ctx):
+        definitions = ConversationTools(None, None, None, None, {}).definitions()
+        self.names = {item['schema']['name'] for item in definitions}
+        ctx.register_hook('pre_llm_call', self.before_model)
+        ctx.register_middleware('tool_execution', self.tool_execution)
+        for item in definitions:
+            schema = item['schema']
+            name = schema['name']
+            ctx.register_tool(name, TOOLSET, schema, partial(self.execute, name))
+
+
+def register(ctx):
+    """Load the existing read services and the dedicated insurance receipt directory."""
+    if os.environ.get('BAOXIAN_ENABLE_INSURANCE_GATEWAY_PLUGIN') != '1':
+        return
+    from ..documents import DocumentService
+    from ..products import MySQLProductService
+    from ..storage import MinioStorage
+
+    directory = Path(os.environ['INSURANCE_CONVERSATION_DIR']).expanduser().resolve()
+    product_url = os.environ['DATABASE_URL']
+    crawl_url = os.environ['CRAWL_DATABASE_URL']
+    storage = MinioStorage(
+        os.environ.get('MINIO_ENDPOINT', '127.0.0.1'), int(os.environ.get('MINIO_PORT', '9000')),
+        os.environ.get('MINIO_USE_SSL', 'false') == 'true', os.environ['MINIO_ACCESS_KEY'],
+        os.environ['MINIO_SECRET_KEY'], os.environ.get('MINIO_BUCKET', 'baoxian-documents'),
+    )
+    products = MySQLProductService(product_url, crawl_url)
+    reader = prepare_reader(DocumentService(product_url, crawl_url, storage), product_url)
+    plugin = InsurancePlugin(GatewayReceipts(directory), directory / 'hermes-home', products,
+                             lambda product_id: asyncio.run(reader(product_id)), read_external)
+    plugin.register(ctx)

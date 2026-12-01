@@ -44,6 +44,16 @@ def build_from_env(env):
         home = state_dir / 'hermes-home'
         prepare_conversation_home(home)
         conversations = ConversationService(state_dir, conversation_runner(load_config, home), HermesSessions(home))
+    gateway_url = env.get('INSURANCE_GATEWAY_URL', '').strip()
+    if gateway_url:
+        from .agent_runtime.gateway_client import GatewayClient
+        from .insurance_gateway import GatewayConversationService
+
+        if not directory:
+            raise ValueError('INSURANCE_GATEWAY_URL requires INSURANCE_CONVERSATION_DIR')
+        gateway = GatewayClient(gateway_url, env.get('INSURANCE_GATEWAY_API_KEY', '').strip(), timeout=10)
+        conversations = GatewayConversationService(Path(directory).expanduser().resolve(), gateway,
+                                                   legacy=conversations)
     return create_app(internal_api_token=token, illustration_reader=prepare_reader(documents, database_url), illustration_chat=chat_from_env(env), conversation_service=conversations, refresh_scheduler=IndexRefreshScheduler(crawl_database_url, settings, tasks), review_service=MySQLReviewReporter(crawl_database_url, database_url), document_service=documents, company_service=MySQLCompanyService(database_url), product_service=MySQLProductService(database_url, crawl_database_url), settings_service=settings, schedule_service=MySQLScheduleService(crawl_database_url, queue), task_service=tasks)
 
 
