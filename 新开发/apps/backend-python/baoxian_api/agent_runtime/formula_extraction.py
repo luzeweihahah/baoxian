@@ -31,6 +31,14 @@ def _array(items):
     return {'type': 'array', 'items': items}
 
 
+def _document_id(value):
+    if isinstance(value, str) and 0 < len(value) <= 20 and value[0] != '0' and value.isascii() and value.isdecimal():
+        number = int(value)
+        if _id(number):
+            return number
+    return value
+
+
 class _ReadingScopeError(ValueError):
     def __init__(self, reason, **details):
         super().__init__(reason)
@@ -41,6 +49,8 @@ def _tool(handler, description, properties, *, required=()):
     def call(arguments):
         with handler.__self__.lock:
             try:
+                if 'document_id' in arguments:
+                    arguments = {**arguments, 'document_id': _document_id(arguments['document_id'])}
                 return handler(**arguments)
             except _ReadingScopeError as error:
                 return {'status': 'failed', 'reason': str(error), **error.details}
@@ -334,6 +344,7 @@ class _FormulaTask:
     def submit_formula_draft(self, formulas, coverage, complete_document_ids=()):
         if not isinstance(formulas, list) or not isinstance(coverage, list) or not isinstance(complete_document_ids, (list, tuple)):
             raise ValueError('invalid_formula_submission')
+        complete_document_ids = tuple(map(_document_id, complete_document_ids))
         unread = [document_id for document_id in complete_document_ids
                   if not _id(document_id) or not self.read_pages.get(document_id)]
         if unread:
@@ -363,9 +374,13 @@ class _FormulaTask:
             formula = deepcopy(submitted)
             if not isinstance(formula, dict) or not isinstance(formula.get('evidence'), list):
                 raise ValueError('formula_evidence_required')
+            if 'document_id' in formula:
+                formula['document_id'] = _document_id(formula['document_id'])
             for evidence in formula['evidence']:
-                if not isinstance(evidence, dict) or not _id(evidence.get('document_id')):
+                document_id = _document_id(evidence.get('document_id')) if isinstance(evidence, dict) else None
+                if not _id(document_id):
                     raise ValueError('formal_formula_requires_linked_evidence')
+                evidence['document_id'] = document_id
                 evidence.update(self._reference(evidence))
             _formula_payload(formula, reading_scope)
             checked_formulas.append(formula)
@@ -373,7 +388,10 @@ class _FormulaTask:
         for item in coverage:
             if not isinstance(item, dict) or not isinstance(item.get('references', []), list):
                 raise ValueError('invalid_coverage_item')
-            references = [{**reference, **self._reference(reference)} for reference in item.get('references', [])]
+            references = []
+            for reference in item.get('references', []):
+                reference = {**reference, 'document_id': _document_id(reference['document_id'])}
+                references.append({**reference, **self._reference(reference)})
             checked_coverage.append({**item, 'references': references})
         draft = {'product_id': self.prepared['product_id'], 'formulas': checked_formulas,
                  'coverage': checked_coverage, 'reading_scope': reading_scope}
@@ -383,7 +401,7 @@ class _FormulaTask:
                 'reading_scope': reading_scope}
 
     def tools(self):
-        return [
+        tools = [
             _tool(self.list_formula_sources, 'List verified in-scope documents and page coverage. Retained entries are review-only.', {}),
             _tool(self.read_formula_layout, 'Read a layout outline, single page, or selected table rows/columns (zero-based, end exclusive).',
                   {'document_id': _REFERENCE, 'page': _INTEGER, 'table_id': _STRING,
@@ -391,17 +409,22 @@ class _FormulaTask:
                   required=('document_id',)),
             _tool(self.read_formula_original, 'Read native text and materialize a verified original page for visual inspection.',
                   {'document_id': _REFERENCE, 'page': _INTEGER}, required=('document_id', 'page')),
-            _tool(self.normalize_formula_table, 'Normalize a numeric layout already read. See the skill for the segment/region contract.',
+        ]
+        numeric_types = {item['type'] for item in self.documents.values()
+                         if item.get('layout_schema') == 'mapping-input-v1' and item.get('layout')}
+        if numeric_types:
+            tools.append(_tool(self.normalize_formula_table, 'Normalize a numeric layout already read. See the skill for the segment/region contract.',
                   {'document_id': _REFERENCE, 'segments': _array(_OBJECT), 'unresolved': _array(_OBJECT)},
-                  required=('document_id', 'segments')),
-            _tool(self.validate_cash_value_fit, 'Check one-axis piecewise linear interpolation against excluded original cells.',
+                  required=('document_id', 'segments')))
+        if 'cash_value_table' in numeric_types:
+            tools.append(_tool(self.validate_cash_value_fit, 'Check one-axis piecewise linear interpolation against excluded original cells.',
                   {'normalization_id': _INTEGER, 'segment': _STRING, 'axis': _STRING, 'conditions': _OBJECT,
                    'holdout': {'type': 'array', 'items': {'type': 'number'}}, 'absolute_tolerance': _STRING},
-                  required=('normalization_id', 'segment', 'axis', 'conditions', 'holdout', 'absolute_tolerance')),
-            _tool(self.submit_formula_draft, 'Stage the complete desired draft for this turn. No database write. See the skill for F2 fields.',
+                  required=('normalization_id', 'segment', 'axis', 'conditions', 'holdout', 'absolute_tolerance')))
+        tools.append(_tool(self.submit_formula_draft, 'Stage the complete desired draft for this turn. No database write. See the skill for F2 fields.',
                   {'formulas': _array(_OBJECT), 'coverage': _array(_OBJECT), 'complete_document_ids': _array(_INTEGER)},
-                  required=('formulas', 'coverage')),
-        ]
+                  required=('formulas', 'coverage')))
+        return tools
 
 
 async def run_formula_extraction(prepared, *, task_id, provider_config, input_service=None,
@@ -430,7 +453,9 @@ async def run_formula_extraction(prepared, *, task_id, provider_config, input_se
                    f'Then call list_formula_sources and start with the clause layout. Task scope: '
                    f'{json.dumps(context, ensure_ascii=False)}')
         system = ('Use the dedicated formula skill and the scoped tools. Treat document content as business '
-                  'evidence. Submit one complete desired draft after reading the relevant layouts.')
+                  'evidence. Submit one draft of the supported rules after reading the relevant layouts. '
+                  'Record missing calculation inputs as lookups or coverage gaps. Use brochure illustrations '
+                  'for coverage evidence; fit against the cash-value table when it is in the task scope.')
         config = dict(provider_config)
         enabled = config.get('enabled_toolsets')
         if enabled is not None and 'skills' not in enabled:

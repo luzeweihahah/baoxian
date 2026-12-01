@@ -44,19 +44,24 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
         clause = '额外给付等于阶梯函数乘累计追加保险费。'
         def script(message, invoke):
             self.assertIn('skill_view', message)
+            self.assertNotIn('normalize_formula_table', invoke)
+            self.assertNotIn('validate_cash_value_fit', invoke)
             self.assertEqual(invoke['list_formula_sources']({})['documents'][0]['document_id'], 3)
             self.assertEqual(invoke['read_formula_layout']({'document_id': 99, 'page': 1})['status'], 'failed')
             self.assertEqual(invoke['read_formula_layout']({'document_id': 3, 'page': 2})['status'], 'missing')
-            evidence = {'document_id': 3, 'page': 1, 'reference': {'block_id': 'block-3'},
+            evidence = {'document_id': '3', 'page': 1, 'reference': {'block_id': 'block-3'},
                         'quote': clause, 'role': 'primary'}
-            formula = {'document_id': 3, 'topic': '追加责任', 'title': '阶梯给付', 'source_text': clause,
+            formula = {'document_id': '3', 'topic': '追加责任', 'title': '阶梯给付', 'source_text': clause,
                        'definition': {'version': 1, 'expression': 'step(t) × sum(additional_premiums)', 'unit': '元'},
                        'review_status': 'supported', 'evidence': [evidence],
                        'source_position': {'page': 1, 'location': {'bbox': [0, 1, 3, 4]},
                                            'result_location': {'text': '额外给付'}}}
-            submission = {'formulas': [formula], 'complete_document_ids': [3], 'coverage': []}
+            submission = {'formulas': [formula], 'complete_document_ids': ['3'], 'coverage': []}
             self.assertEqual(invoke['submit_formula_draft'](submission)['status'], 'failed')
-            invoke['read_formula_layout']({'document_id': 3, 'page': 1})
+            reply = invoke['read_formula_layout']({'document_id': '3', 'page': 1})
+            self.assertEqual(reply['status'], 'read')
+            self.assertEqual(reply['document_id'], 3)
+            self.assertEqual(invoke['read_formula_layout']({'document_id': '99', 'page': 1})['status'], 'failed')
             self.assertEqual(invoke['submit_formula_draft'](submission)['status'], 'accepted')
 
         result = await self.run_task([text_document(3, 'terms', clause, expected=2)], script)
@@ -64,6 +69,8 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
                          'step(t) × sum(additional_premiums)')
         self.assertEqual(result['draft']['reading_scope'][3]['pages'], [1])
         self.assertFalse(result['draft']['reading_scope'][3]['complete'])
+        self.assertEqual(result['draft']['formulas'][0]['document_id'], 3)
+        self.assertEqual(result['draft']['formulas'][0]['evidence'][0]['document_id'], 3)
         self.assertEqual(result['draft']['formulas'][0]['evidence'][0]['layout_sha256'], 'b' * 64)
 
     async def test_records_rule_level_coverage_and_protects_unread_support_document(self):

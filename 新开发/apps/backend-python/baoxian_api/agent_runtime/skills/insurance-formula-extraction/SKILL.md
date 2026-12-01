@@ -7,7 +7,7 @@ description: Extract evidence-backed insurance product formulas in a verified ta
 
 ## 阅读和覆盖
 
-1. 用 `list_formula_sources` 核对产品范围、资料类型、layout 版本、可读页及缺页。先用 `read_formula_layout(document_id)` 看条款章节及表格概况，再读责任页、交叉引用、释义和例外。逐责任提取结果量、表达式、变量、单位、条件、时点和例外。跨页要读到规则结束；缺页、OCR 疑点或无法证明适用版本时，记录未决点。
+1. 用 `list_formula_sources` 核对产品范围、资料类型、layout 版本、可读页及缺页。沿用返回的 `document_id`，正式文档用 JSON 数字，留存附件用原始字符串。先用 `read_formula_layout(document_id)` 看条款章节及表格概况，再读责任页、交叉引用、释义和例外。逐责任提取结果量、表达式、变量、单位、条件、时点和例外。跨页要读到规则结束；缺页、OCR 疑点或无法证明适用版本时，记录未决点。
 2. 完整条款可独立支持已闭合的规则。条款引用费率或现金价值时，补读有关的同版费率/现价 layout，识别坐标轴、适用条件、计价基准和表注，保留查表关系。按页浏览 layout 后，用 `read_formula_layout` 的 `table_id`、`rows`、`columns` 读取需要的网格；区间用零基半开范围。
 3. 涉及分红、万能账户、总利益演示或条款仍有口径歧义时，补读同版说明书相应章节、表格和表注。核对规则、变量、分支、年度时点、表注和只在说明书中出现的计算口径。演示假设、情景数值与合同确定性规则分别标明，红利可为零时保留该条件。两处有冲突时引用双方证据并标记 `needs_review`。
 4. 任务标明 `compare_brochure: true` 时，逐项记录该产品的同版覆盖对照。区分 `terms_covered`、`supplemental`、`conflict` 和 `unknown`，演示资料标 `kind: illustration`。缺文档、缺页、歧义、无公式均在覆盖回执中说明。用证据说明条款公式已闭合时，允许只用条款提交该项公式。

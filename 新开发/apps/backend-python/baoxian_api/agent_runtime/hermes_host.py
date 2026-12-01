@@ -121,8 +121,8 @@ def run_hermes(
             result['turn'] = {key: turn[key] for key in _TURN_FIELDS if key in turn}
             result['status'] = _turn_status(turn)
 
-            # Reconcile callbacks with the transcript, which also contains tool
-            # refusals and arguments before Hermes' display redaction.
+            # The transcript adds refusals and original arguments. Completion
+            # callbacks retain results that context compression can replace.
             for message in turn.get('messages', []):
                 if message.get('role') == 'assistant':
                     for call in message.get('tool_calls') or []:
@@ -130,7 +130,9 @@ def run_hermes(
                         record = calls.setdefault(call['id'], {'id': call['id'], 'name': function['name']})
                         record['arguments'] = _decode_json(function.get('arguments'))
                 if message.get('role') == 'tool' and message.get('tool_call_id') in calls:
-                    calls[message['tool_call_id']]['result'] = _decode_json(message.get('content'))
+                    record = calls[message['tool_call_id']]
+                    if 'result' not in record:
+                        record['result'] = _decode_json(message.get('content'))
         except Exception as exc:
             result['status'] = 'failed'
             result['error'] = _error(stage, exc)

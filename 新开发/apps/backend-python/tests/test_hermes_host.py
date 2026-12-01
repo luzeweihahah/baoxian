@@ -57,7 +57,9 @@ class HermesHostTests(unittest.TestCase):
             options['tool_start_callback']('call-1', 'read_cell', {'row': 2})
             options['tool_complete_callback']('call-1', 'read_cell', {'row': 2}, '{"value":"42"}')
             agent = Mock()
-            agent.run_conversation.return_value = {'completed': True}
+            agent.run_conversation.return_value = {'completed': True, 'messages': [
+                {'role': 'tool', 'tool_call_id': 'call-1', 'content': '[tool result pruned during compression]'},
+            ]}
             return agent
 
         tool = _tool('read_cell', lambda args: args, {'row': {'type': 'integer'}})
