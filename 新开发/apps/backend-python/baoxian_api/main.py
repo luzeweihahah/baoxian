@@ -39,21 +39,24 @@ def build_from_env(env):
     directory = env.get('INSURANCE_CONVERSATION_DIR', '').strip()
     load_config = provider_config_from_env(env)
     conversations = None
-    if directory and load_config:
+    if directory:
         state_dir = Path(directory).expanduser().resolve()
+    if directory and load_config:
         home = state_dir / 'hermes-home'
         prepare_conversation_home(home)
         conversations = ConversationService(state_dir, conversation_runner(load_config, home), HermesSessions(home))
     gateway_url = env.get('INSURANCE_GATEWAY_URL', '').strip()
-    if gateway_url:
+    if gateway_url and not directory:
+        raise ValueError('INSURANCE_GATEWAY_URL requires INSURANCE_CONVERSATION_DIR')
+    if directory:
         from .agent_runtime.gateway_client import GatewayClient
         from .insurance_gateway import GatewayConversationService
 
-        if not directory:
-            raise ValueError('INSURANCE_GATEWAY_URL requires INSURANCE_CONVERSATION_DIR')
-        gateway = GatewayClient(gateway_url, env.get('INSURANCE_GATEWAY_API_KEY', '').strip(), timeout=10)
-        conversations = GatewayConversationService(Path(directory).expanduser().resolve(), gateway,
-                                                   legacy=conversations)
+        gateway_key = env.get('INSURANCE_GATEWAY_API_KEY', '').strip()
+        if not gateway_key:
+            raise ValueError('INSURANCE_CONVERSATION_DIR requires INSURANCE_GATEWAY_API_KEY')
+        gateway = GatewayClient(gateway_url or 'http://127.0.0.1:8642', gateway_key, timeout=10)
+        conversations = GatewayConversationService(state_dir, gateway, legacy=conversations)
     return create_app(internal_api_token=token, illustration_reader=prepare_reader(documents, database_url), illustration_chat=chat_from_env(env), conversation_service=conversations, refresh_scheduler=IndexRefreshScheduler(crawl_database_url, settings, tasks), review_service=MySQLReviewReporter(crawl_database_url, database_url), document_service=documents, company_service=MySQLCompanyService(database_url), product_service=MySQLProductService(database_url, crawl_database_url), settings_service=settings, schedule_service=MySQLScheduleService(crawl_database_url, queue), task_service=tasks)
 
 

@@ -36,6 +36,27 @@ class ApiTests(unittest.TestCase):
             with self.subTest(env=env), self.assertRaises(ValueError):
                 build_from_env(env)
 
+    def test_configured_insurance_conversations_use_gateway_by_default(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from baoxian_api.agent_runtime.gateway_client import GatewayClient
+        from baoxian_api.main import build_from_env
+
+        with TemporaryDirectory() as directory:
+            config = {'INTERNAL_API_TOKEN': 'token', 'DATABASE_URL': 'mysql://localhost/product',
+                      'CRAWL_DATABASE_URL': 'mysql://localhost/crawl', 'REDIS_URL': 'redis://localhost',
+                      'INSURANCE_CONVERSATION_DIR': directory}
+            with self.assertRaisesRegex(ValueError, 'INSURANCE_GATEWAY_API_KEY'):
+                build_from_env(config)
+            with patch('baoxian_api.agent_runtime.gateway_client.GatewayClient', wraps=GatewayClient) as gateway:
+                app = build_from_env({**config, 'INSURANCE_GATEWAY_API_KEY': 'gateway-key'})
+                gateway.assert_called_once_with('http://127.0.0.1:8642', 'gateway-key', timeout=10)
+                with TestClient(app) as client:
+                    response = client.get('/api/insurance/conversations', headers={'Authorization': 'Bearer token'})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {'items': []})
+
     def test_categories_return_association_codes(self):
         with TestClient(create_app(internal_api_token="test-token")) as client:
             response = client.get("/api/categories", headers={"Authorization": "Bearer test-token"})

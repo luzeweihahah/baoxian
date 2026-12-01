@@ -10,7 +10,7 @@ Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保�
 
 ### Gateway 执行
 
-未配置 `INSURANCE_GATEWAY_URL` 时，新会话走现有进程内入口。启用 Gateway 后，新会话走原生 `/v1/runs`。已建立的进程内会话继续通过原入口读回和续接，请保留 `ILLUSTRATION_PROVIDER_CONFIG`。已有进程内会话可能是 Hermes `cli` 来源，固定版 Gateway 拒绝直接向该来源提交原生 run。两种会话使用同一 API、项目库及原生会话 ID。
+配置 `INSURANCE_CONVERSATION_DIR` 后，新会话默认走 Gateway 原生 `/v1/runs`。API 需要 `INSURANCE_GATEWAY_API_KEY`，地址默认是 `http://127.0.0.1:8642`。已建立的进程内会话继续通过原入口读回和续接，请保留 `ILLUSTRATION_PROVIDER_CONFIG`。已有进程内会话可能是 Hermes `cli` 来源，固定版 Gateway 拒绝直接向该来源提交原生 run。两种会话使用同一 API、项目库及原生会话 ID。
 
 为 `INSURANCE_CONVERSATION_DIR/hermes-home` 准备专用 `config.yaml`，使用已授权的模型及网关环境。启动脚本会校验固定 Hermes 源码和以下必需配置。试算插件直接复用后端的目录、公式和现价读取服务。向 Gateway 进程提供与 API 相同的 `INSURANCE_CONVERSATION_DIR`、产品及采集库连接、MinIO 读取配置和 `INSURANCE_GATEWAY_API_KEY`。数据库和 MinIO 配置参见 [项目运行说明](../../README.md#运行与测试)。
 
