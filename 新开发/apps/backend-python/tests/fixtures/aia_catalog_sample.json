@@ -1,0 +1,53 @@
+{
+  "source": "https://cws.aia.com.cn/mypage/productpublish/list",
+  "pageSize": 5,
+  "scope": "One recorded row per directory from a five-row request, with the pagination metadata retained.",
+  "responses": {
+    "在售": {
+      "entryUrl": "https://www.aia.com.cn/zh-cn/gongkaixinxipilou/jibenxinxi/chanpinjibenxinxi/zaishouchanpin",
+      "response": {
+        "success": true,
+        "product_publish": {
+          "totalPage": 44,
+          "index": 0,
+          "pageSize": 5,
+          "records": [
+            {
+              "cashValueTable": "csv/友邦臻裕人生年金保险（分红型）的现金价值表全表",
+              "followUpService": null,
+              "productGroup": "P3",
+              "productInstruction": "brochure/B3241-1友邦臻裕人生年金保险（分红型）的产品说明书",
+              "productItem": "B3241-1友邦臻裕人生年金保险（分红型）的条款",
+              "productName": "友邦臻裕人生年金保险（分红型）",
+              "productStatus": "在售",
+              "ratesTable": "prem/友邦臻裕人生年金保险（分红型）的费率表"
+            }
+          ]
+        }
+      }
+    },
+    "停售": {
+      "entryUrl": "https://www.aia.com.cn/zh-cn/gongkaixinxipilou/jibenxinxi/chanpinjibenxinxi/tingshoujiqita",
+      "response": {
+        "success": true,
+        "product_publish": {
+          "totalPage": 254,
+          "index": 0,
+          "pageSize": 5,
+          "records": [
+            {
+              "cashValueTable": "csv/友邦鑫友相伴青春版2.0年金保险（分红型）的现金价值表全表",
+              "followUpService": "停售公告 202606",
+              "productGroup": "P3",
+              "productInstruction": "brochure/B3163-1友邦鑫友相伴青春版2.0年金保险（分红型）的产品说明书",
+              "productItem": "B3163-1友邦鑫友相伴青春版2.0年金保险（分红型）的条款",
+              "productName": "友邦鑫友相伴青春版2.0年金保险（分红型）",
+              "productStatus": "停售及其他",
+              "ratesTable": "prem/友邦鑫友相伴青春版2.0年金保险（分红型）的费率表"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

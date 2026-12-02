@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 from baoxian_api.aia_adapter import AiaAdapter
 from baoxian_api.aia_identity import expand_catalog_products
+from baoxian_api.official_catalog import CatalogReader
+from baoxian_api.official_identity import resolve_catalog
 from baoxian_api.products import list_company_catalog_products
 
 
@@ -88,6 +90,37 @@ class OfficialMatchingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['candidates'][0]['matchEvidence']['reason'], 'exact_filing_match')
         self.assertEqual(result['candidates'][0]['expectedSha256'], 'a' * 64)
         self.assertEqual(evidence.await_count, 2)
+
+    async def test_common_catalog_replays_cross_directory_identity_and_writable_scope(self):
+        code_on = '友邦人寿[2026]寿险字001号'
+        code_off = '友邦人寿[2026]寿险字002号'
+        products = [product(1, code_on), product(2, code_off, 'stopped')]
+        rows = ([row('one')], [row('two')])
+        filing = AsyncMock(side_effect=[self.filing(code_off), self.filing(code_on)])
+        legacy = await AiaAdapter(self.gateway(*rows)).discover_documents({}, products, read_filing=filing)
+        filing.reset_mock(side_effect=True)
+        filing.side_effect = [self.filing(code_off), self.filing(code_on)]
+        catalog = await CatalogReader(AiaAdapter(self.gateway(*rows))).walk()
+        self.assertTrue(catalog.complete)
+        self.assertEqual([entry.observed_rows for entry in catalog.coverage], [1, 1])
+        self.assertEqual([entry.reported_pages for entry in catalog.coverage], [1, 1])
+        self.assertTrue(all(entry.terminal for entry in catalog.coverage))
+        self.assertEqual(len({item.ref for item in catalog.rows}), 2)
+        filing.assert_not_awaited()
+        result = await resolve_catalog(catalog, products, filing, writable_ids={1})
+
+        def candidate_evidence(candidate):
+            return (candidate['type'], candidate['productIds'], candidate['matchStatus'],
+                    candidate['downloadUrl'], candidate['matchEvidence']['reason'],
+                    candidate['versionStatus'], candidate['versionEvidence'])
+
+        candidates = result['candidates']
+        self.assertEqual([candidate_evidence(item) for item in candidates],
+                         [candidate_evidence(item) for item in legacy['candidates'] if item['productIds'] == [1]])
+        self.assertEqual(len(candidates), 2)
+        self.assertTrue(all(item['attachmentRef']['row']['catalog_key'] == '停售' for item in candidates))
+        self.assertEqual(candidates[0]['expectedSha256'], 'a' * 64)
+        self.assertEqual(filing.await_count, 2)
 
     async def test_duplicate_filing_rows_or_unread_candidate_cannot_assign(self):
         code = '友邦人寿[2026]寿险字001号'

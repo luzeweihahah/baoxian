@@ -1,8 +1,11 @@
 import json
 import unittest
+from html import unescape
+from pathlib import Path
 
-from baoxian_api.aia_adapter import AiaAdapter
+from baoxian_api.aia_adapter import AiaAdapter, LATEST_VERSION_NOTICE
 from baoxian_api.company_gateway import CompanyHttpError
+from baoxian_api.official_catalog import CatalogQuery, CatalogReader
 
 
 class CatalogGateway:
@@ -25,6 +28,103 @@ def catalog_page(records=(), total=1, index=0):
 
 
 class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_common_page_uses_site_protocol_and_keeps_attachment_evidence(self):
+        row = {'productName': '友邦示例（分红型）', 'productStatus': '停售及其他',
+               'productItem': 'terms/v1?download=1', 'productInstruction': None,
+               'cashValueTable': {'id': 'unknown'}}
+        response = catalog_page([row], total=2)
+        gateway = CatalogGateway(response, catalog_page([row], total=2, index=1))
+        adapter = AiaAdapter(gateway)
+        on_sale, stopped = adapter.list_catalogs()
+        self.assertEqual([(entry.label, entry.first_cursor, entry.supports_keyword)
+                          for entry in (on_sale, stopped)], [('在售', 0, True), ('停售及其他', 0, True)])
+        self.assertTrue(on_sale.url.endswith('/zaishouchanpin'))
+        self.assertTrue(stopped.url.endswith('/tingshoujiqita'))
+        reader = CatalogReader(adapter)
+        first = await reader.read_page(CatalogQuery(stopped, page_size=10, keyword='友邦示例（'))
+        last = await reader.read_page(CatalogQuery(stopped, first.next_cursor, 10, '友邦示例（'))
+        self.assertEqual(gateway.requests, [
+            {'like': '友邦示例（', 'status': '停售及其他', 'page': {'pageSize': 10, 'index': index}}
+            for index in (0, 1)
+        ])
+        self.assertEqual((first.reported_pages, first.observed_count, first.observed_cursor), (2, 1, 0))
+        self.assertEqual((first.next_cursor, last.next_cursor, first.keyword_mode), (1, None, 'server'))
+        self.assertEqual(first.failures, ())
+        self.assertEqual(last.failures, ())
+        official, = first.rows
+        self.assertEqual(official.ref, last.rows[0].ref)
+        self.assertEqual(official.name, row['productName'])
+        self.assertEqual(official.row_index, 0)
+        self.assertEqual(official.source, first.source)
+        self.assertEqual(json.loads(unescape(first.source.snapshot[5:-6])), response)
+        self.assertEqual(official.version_status, 'current')
+        self.assertEqual(official.version_evidence['sourcePageUrl'], stopped.url)
+        self.assertIn('最新版本', official.version_evidence['sourceText'])
+        clause, prospectus, rate, cash, follow_up = official.attachments
+        self.assertEqual((follow_up.field, follow_up.status), ('followUpService', 'missing'))
+        self.assertEqual((clause.field, clause.kind, clause.status, clause.raw),
+                         ('productItem', 'clause', 'available', 'terms/v1?download=1'))
+        self.assertEqual(clause.url, 'https://www.aia.com.cn/content/dam/cn/zh-cn/docs/public-disclosure/terms/v1.pdf?download=1')
+        self.assertEqual((prospectus.status, rate.status, cash.status), ('empty', 'missing', 'invalid'))
+        self.assertEqual(cash.raw, {'id': 'unknown'})
+        self.assertEqual(clause.ref_for(official.ref).row, official.ref)
+
+    async def test_common_page_replays_both_public_directory_samples(self):
+        fixture = json.loads(Path(__file__).with_name('fixtures').joinpath('aia_catalog_sample.json').read_text(
+            encoding='utf-8'))
+        samples = fixture['responses']
+        adapter = AiaAdapter(CatalogGateway(*(item['response'] for item in samples.values())))
+        for entry in adapter.list_catalogs():
+            with self.subTest(directory=entry.key):
+                sample = samples[entry.key]
+                page = await adapter.read_page(CatalogQuery(entry, page_size=fixture['pageSize']))
+                self.assertEqual(page.failures, ())
+                self.assertEqual(page.source.url, fixture['source'])
+                self.assertEqual(page.observed_cursor, 0)
+                self.assertEqual(page.reported_pages, sample['response']['product_publish']['totalPage'])
+                row, = page.rows
+                raw, = sample['response']['product_publish']['records']
+                self.assertEqual(row.name, raw['productName'])
+                self.assertEqual(row.version_evidence, {
+                    'sourcePageUrl': sample['entryUrl'], 'sourceText': LATEST_VERSION_NOTICE,
+                })
+                attachments = {item.field: item for item in row.attachments}
+                for field in ('productItem', 'productInstruction', 'ratesTable', 'cashValueTable'):
+                    self.assertEqual(attachments[field].raw, raw[field])
+                    self.assertEqual(attachments[field].status, 'available')
+                    self.assertTrue(attachments[field].url.endswith(raw[field] + '.pdf'))
+                follow_up = attachments['followUpService']
+                self.assertEqual(follow_up.raw, raw['followUpService'])
+                self.assertEqual(follow_up.source_category, '停售时间、停售原因及后续服务措施')
+                self.assertEqual(follow_up.status, 'empty' if entry.key == '在售' else 'available')
+                if entry.key == '停售':
+                    self.assertTrue(follow_up.url.endswith('/停售公告 202606.pdf'))
+
+    async def test_common_page_does_not_claim_an_unreported_response_cursor(self):
+        response = catalog_page([{'productName': '在售样例'}])
+        del response['product_publish']['index']
+        adapter = AiaAdapter(CatalogGateway(response))
+        entry, _ = adapter.list_catalogs()
+        page = await adapter.read_page(CatalogQuery(entry))
+        self.assertIsNone(page.observed_cursor)
+        self.assertIsNone(page.next_cursor)
+        self.assertEqual(page.failures, ())
+        self.assertEqual(page.observed_count, 1)
+
+    async def test_common_walk_keeps_readable_rows_and_blocks_incomplete_coverage(self):
+        gateway = CatalogGateway(
+            catalog_page([{'productName': '在售样例'}, {'raw': '缺少产品名'}], total=2),
+            catalog_page([{'productName': '次页样例'}], total=2, index=1),
+            CompanyHttpError(503),
+        )
+        result = await CatalogReader(AiaAdapter(gateway)).walk()
+        self.assertFalse(result.complete)
+        self.assertEqual([row.name for row in result.rows], ['在售样例', '次页样例'])
+        self.assertEqual(result.coverage[0].observed_rows, 3)
+        invalid, unavailable = result.failures
+        self.assertEqual((invalid.code, invalid.cursor, invalid.details['rowIndexes']), ('invalid_response', 0, [1]))
+        self.assertEqual((unavailable.code, unavailable.cursor, unavailable.details['httpStatus']), ('http_error', 0, 503))
+
     async def test_one_page_preserves_rows_scope_ambiguity_and_attachment_sources(self):
         name = '友邦示例（分红型）'
         matched_row = {'productName': name, 'productStatus': '停售及其他', 'productItem': 'terms/v1'}
