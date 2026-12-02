@@ -3,6 +3,10 @@ import asyncio
 import httpx
 
 
+PDF_MAX_BYTES = 20 * 1024 * 1024
+CASH_VALUE_TABLE_MAX_BYTES = 100 * 1024 * 1024
+
+
 def _size_failure(max_bytes, *, declared=None, received=None):
     message = f'文件超过大小上限 {max_bytes} 字节'
     result = {'ok': False, 'reason': 'too_large', 'maxBytes': max_bytes}
@@ -15,7 +19,7 @@ def _size_failure(max_bytes, *, declared=None, received=None):
     return {**result, 'message': message}
 
 
-async def download_pdf(url, *, client, timeout_ms=30000, max_bytes=20 * 1024 * 1024):
+async def download_pdf(url, *, client, timeout_ms=30000, max_bytes=PDF_MAX_BYTES):
     try:
         async with client.stream('GET', url, follow_redirects=True, timeout=timeout_ms / 1000, headers={'accept': 'application/pdf,application/octet-stream;q=0.9,*/*;q=0.1'}) as response:
             if not response.is_success:
@@ -47,3 +51,18 @@ async def download_pdf(url, *, client, timeout_ms=30000, max_bytes=20 * 1024 * 1
         return {'ok': False, 'reason': 'timeout', 'message': '下载超时'}
     except httpx.RequestError as error:
         return {'ok': False, 'reason': 'network', 'message': str(error)}
+
+
+def material_max_bytes(material_type):
+    return CASH_VALUE_TABLE_MAX_BYTES if material_type == 'cash_value_table' else PDF_MAX_BYTES
+
+
+async def download_material(download, url, *, retry_attempts=1, request_timeout_ms=30000, material_type=None):
+    options = {'timeout_ms': request_timeout_ms}
+    if material_type == 'cash_value_table':
+        options['max_bytes'] = material_max_bytes(material_type)
+    for _ in range(max(1, retry_attempts)):
+        result = await download(url, **options)
+        if result['ok'] or result['reason'] in ('cancelled', 'format', 'empty', 'too_large'):
+            break
+    return result

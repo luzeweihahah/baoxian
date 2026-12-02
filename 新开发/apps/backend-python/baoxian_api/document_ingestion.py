@@ -10,14 +10,12 @@ from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
 from .document_status import has_newer_task, lock_task_and_check_cancelled, write_official_result
 from .document_versions import ProductDocumentVersions
+from .downloader import download_material
 from .products import company_owned_product_ids
 
 
 class ProductCompanyChangedError(Exception):
     pass
-
-CASH_VALUE_TABLE_MAX_BYTES = 100 * 1024 * 1024
-
 
 class DocumentIngestionService:
     def __init__(self, product_database_url, crawl_database_url, storage, download):
@@ -111,15 +109,8 @@ class DocumentIngestionService:
                 raise
 
     async def download_candidate(self, url, *, retry_attempts=1, request_timeout_ms=30000, material_type=None):
-        download_options = {'timeout_ms': request_timeout_ms}
-        if material_type == 'cash_value_table':
-            download_options['max_bytes'] = CASH_VALUE_TABLE_MAX_BYTES
-        downloaded = await self.download(url, **download_options)
-        for _ in range(1, max(1, retry_attempts)):
-            if downloaded['ok'] or downloaded['reason'] in ('cancelled', 'format', 'empty', 'too_large'):
-                break
-            downloaded = await self.download(url, **download_options)
-        return downloaded
+        return await download_material(self.download, url, retry_attempts=retry_attempts,
+                                       request_timeout_ms=request_timeout_ms, material_type=material_type)
 
     async def ingest_candidate(self, company_id, candidate, *, product_id=None, task_id=None, retry_attempts=1,
                                request_timeout_ms=30000, downloaded=None):
