@@ -2,9 +2,23 @@ import json
 import unittest
 
 from baoxian_api.company_registry import CompanyRegistry
+from baoxian_api.cpic_adapter import CpicLifeAdapter
 
 
 class CompanyRegistryTests(unittest.IsolatedAsyncioTestCase):
+    def test_cpic_life_requires_its_legal_name_and_official_domain(self):
+        registry = CompanyRegistry(object())
+        name = '中国太平洋人寿保险股份有限公司'
+        site = 'https://www.cpic.com.cn/xrsbx/'
+        self.assertIsInstance(registry.catalog_for({'name': name, 'officialSiteUrl': site}, []), CpicLifeAdapter)
+        for other_name, other_site in (
+            ('中国太平洋财产保险股份有限公司', site),
+            (name, 'https://cpic.com.cn.example.org/'),
+        ):
+            with self.subTest(name=other_name, site=other_site):
+                adapter = registry.catalog_for({'name': other_name, 'officialSiteUrl': other_site}, [])
+                self.assertNotIsInstance(adapter, CpicLifeAdapter)
+
     async def test_other_group_subsidiaries_use_their_own_site(self):
         for site in ('https://yl.pingan.com', 'https://health.pingan.com', 'https://health.cpic.com.cn'):
             with self.subTest(site=site):
