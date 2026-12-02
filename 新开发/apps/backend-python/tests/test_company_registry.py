@@ -1,6 +1,7 @@
 import json
 import unittest
 
+from baoxian_api.axa_adapter import IcbcAxaLifeAdapter
 from baoxian_api.company_registry import CompanyRegistry
 from baoxian_api.cpic_adapter import CpicLifeAdapter
 from baoxian_api.pa_adapter import PingAnLifeAdapter
@@ -9,6 +10,14 @@ from baoxian_api.post_adapter import PostLifeAdapter
 
 
 class CompanyRegistryTests(unittest.IsolatedAsyncioTestCase):
+    def test_icbc_axa_life_registration_requires_the_legal_company_and_domain(self):
+        registry = CompanyRegistry(object())
+        company = {'name': '工银安盛人寿保险有限公司', 'officialSiteUrl': 'https://www.icbc-axa.com'}
+        self.assertIsInstance(registry.catalog_for(company, []), IcbcAxaLifeAdapter)
+        for other in ({**company, 'name': '安盛保险有限公司'},
+                      {**company, 'officialSiteUrl': 'https://icbc-axa.com.example.org'}):
+            self.assertNotIsInstance(registry.catalog_for(other, []), IcbcAxaLifeAdapter)
+
     def test_cpic_life_requires_its_legal_name_and_official_domain(self):
         registry = CompanyRegistry(object())
         name = '中国太平洋人寿保险股份有限公司'

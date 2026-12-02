@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from .aia_adapter import AiaAdapter
+from .axa_adapter import IcbcAxaLifeAdapter
 from .chinalife_adapter import ChinaLifeAdapter
 from .company_adapter import CompanyAdapter
 from .company_gateway import CompanyHttpGateway
@@ -40,6 +41,7 @@ REGISTRATIONS = (
     CatalogRegistration('中国人民人寿保险股份有限公司', ('picclife.com',), PiccLifeCatalogAdapter),
     CatalogRegistration('中邮人寿保险股份有限公司', ('chinapost-life.com',), PostLifeAdapter),
     CatalogRegistration('中国平安人寿保险股份有限公司', ('life.pingan.com',), PingAnLifeAdapter),
+    CatalogRegistration('工银安盛人寿保险有限公司', ('icbc-axa.com',), IcbcAxaLifeAdapter),
 )
 
 
