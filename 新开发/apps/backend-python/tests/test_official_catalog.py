@@ -188,7 +188,7 @@ class OfficialCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.complete)
         self.assertEqual(result.coverage[0].observed_rows, 5)
         self.assertEqual([item.ref.row_key for item in result.rows], ['1', '2', '3'])
-        self.assertEqual({f.code for f in result.failures}, {'invalid_row', 'repeated_row'})
+        self.assertEqual({f.code for f in result.failures}, {'invalid_row'})
 
     async def test_history_without_parent_keeps_same_name_ownership_pending(self):
         entry = CatalogEntry('sale', '停售', SOURCE.url, sales_status='停售')
@@ -199,3 +199,59 @@ class OfficialCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt['historicalUnconfirmed'][0]['matchEvidence']['reason'], 'historical_parent_unconfirmed')
         self.assertEqual(receipt['candidates'][0]['matchStatus'], 'ambiguous')
         self.assertEqual(receipt['notFoundProductIds'], [])
+
+
+class EquivalentOverlapTests(unittest.IsolatedAsyncioTestCase):
+    async def test_public_entry_merges_overlap_but_retains_both_positions(self):
+        from baoxian_api.product_catalog import ProductCatalog
+        entry = CatalogEntry('sale', '在售', SOURCE.url, first_cursor=1, sales_status='在售')
+        target = row('target', (attachment('terms', '0', 'clause', 'https://example.com/A'),))
+        adapter = FakeAdapter((entry,), {
+            ('sale', 1): CatalogPage(SOURCE, (target, row('other', name='其他')), next_cursor=2,
+                                     reported_pages=2, reported_total=4),
+            ('sale', 2): CatalogPage(SOURCE, (row('third', name='其他三'), target),
+                                     reported_pages=2, reported_total=4),
+        })
+        adapter.read_filing = filing
+        public = ProductCatalog(adapter, {'id': 1}, [product(1, 'A')])
+        receipt = await public.resolve()
+        self.assertTrue(receipt['coverageComplete'])
+        self.assertEqual(receipt['pageFailures'], [])
+        self.assertEqual(len(receipt['candidates']), 1)
+        self.assertEqual(receipt['candidates'][0]['matchStatus'], 'matched')
+        positions = receipt['rowOccurrences'][0]['positions']
+        self.assertEqual([(p['cursor'], p['rowIndex']) for p in positions], [(1, 0), (2, 1)])
+
+    async def test_overlap_does_not_hide_counts_conflicts_whole_pages_or_truncation(self):
+        from dataclasses import replace
+        entry = CatalogEntry('sale', '在售', SOURCE.url, first_cursor=1)
+        target = row('target', (attachment('terms', '0', 'clause', 'https://example.com/A'),))
+        for kind in ('counts', 'conflict', 'whole_page', 'cursor', 'truncated', 'same_page'):
+            with self.subTest(kind=kind):
+                first = CatalogPage(SOURCE, (target, row('other', name='其他')), next_cursor=2,
+                                    reported_total=4, reported_pages=2)
+                second = CatalogPage(SOURCE, (target, row('third', name='其他三')),
+                                     reported_total=4, reported_pages=2)
+                if kind == 'counts': second = replace(second, observed_count=1)
+                if kind == 'conflict': second = replace(second, rows=(replace(target, name='改变'), row('third')))
+                if kind == 'whole_page': second = replace(second, rows=first.rows)
+                if kind == 'cursor': second = replace(second, observed_cursor=1)
+                if kind == 'truncated': second = replace(second, failures=(CatalogFailure('request_error', 'cut'),))
+                if kind == 'same_page': second = replace(second, rows=(target, target))
+                result = await CatalogReader(FakeAdapter((entry,), {('sale', 1): first, ('sale', 2): second})).walk()
+                self.assertFalse(result.complete)
+                receipt = await resolve_catalog(result, [product(1, 'A'), {'id': 2, 'name': '缺失'}], filing)
+                self.assertEqual(receipt['notFoundProductIds'], [])
+                self.assertTrue(all(c['matchStatus'] == 'ambiguous' for c in receipt['candidates']))
+
+    async def test_page_reassembled_from_earlier_rows_cannot_prove_coverage(self):
+        entry = CatalogEntry('sale', '在售', SOURCE.url, first_cursor=1)
+        first, second, third = (row(key) for key in ('first', 'second', 'third'))
+        adapter = FakeAdapter((entry,), {
+            ('sale', 1): CatalogPage(SOURCE, (first, second), next_cursor=2, reported_pages=3),
+            ('sale', 2): CatalogPage(SOURCE, (third,), next_cursor=3, reported_pages=3),
+            ('sale', 3): CatalogPage(SOURCE, (first, third), reported_pages=3),
+        })
+        result = await CatalogReader(adapter).walk()
+        self.assertFalse(result.complete)
+        self.assertEqual([failure.code for failure in result.failures], ['repeated_row'])

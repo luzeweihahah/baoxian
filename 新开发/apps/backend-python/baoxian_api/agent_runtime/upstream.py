@@ -396,12 +396,13 @@ class _ProductTask:
         return handoff
 
     def tools(self):
+        catalog_options = ', '.join(f'{key} ({entry.label})' for key, entry in self.catalog.entries.items()) if self.catalog else ''
         return [
             _tool(self.lookup_product_index, 'Read approved local products, current sources and latest official results.'),
             _tool(self.read_association_index, 'Read one association index page and return task matches and the next cursor.',
                   {'category': _STRING, 'cursor': _STRING}, required=('category',)),
-            _tool(self.query_product_catalog, 'Read one official catalog page, usually 在售 or 停售. Use 产品资料 for a targeted HTML catalog. Pass catalog_ref from childCatalogs for linked directories. Name candidates are provisional. Follow nextPageIndex with the same keyword and page size.', {
-                'sales_status': _STRING,
+            _tool(self.query_product_catalog, 'Read one official catalog page. For linked directories, pass catalog_ref and salesStatus from childCatalogs. Name candidates are provisional. Follow nextPageIndex with the same keyword and page size.', {
+                'sales_status': {**_STRING, 'description': f'Root directory keys: {catalog_options}'},
                 'page_index': {'type': 'integer', 'minimum': 0},
                 'page_size': {'type': 'integer', 'minimum': 1, 'maximum': 100}, 'keyword': _STRING, 'catalog_ref': _STRING,
             }, required=('sales_status',)),

@@ -3,6 +3,7 @@ import unittest
 
 from baoxian_api.company_registry import CompanyRegistry
 from baoxian_api.cpic_adapter import CpicLifeAdapter
+from baoxian_api.picc_adapter import PiccLifeCatalogAdapter
 
 
 class CompanyRegistryTests(unittest.IsolatedAsyncioTestCase):
@@ -18,6 +19,14 @@ class CompanyRegistryTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(name=other_name, site=other_site):
                 adapter = registry.catalog_for({'name': other_name, 'officialSiteUrl': other_site}, [])
                 self.assertNotIsInstance(adapter, CpicLifeAdapter)
+
+    def test_picc_life_registration_excludes_other_group_entities(self):
+        registry = CompanyRegistry(object())
+        name = '中国人民人寿保险股份有限公司'
+        company = {'name': name, 'officialSiteUrl': 'https://www.picclife.com'}
+        self.assertIsInstance(registry.catalog_for(company, []), PiccLifeCatalogAdapter)
+        other = {**company, 'name': '中国人民健康保险股份有限公司'}
+        self.assertNotIsInstance(registry.catalog_for(other, []), PiccLifeCatalogAdapter)
 
     async def test_other_group_subsidiaries_use_their_own_site(self):
         for site in ('https://yl.pingan.com', 'https://health.pingan.com', 'https://health.cpic.com.cn'):

@@ -286,12 +286,14 @@ class CatalogReader:
                         previous.append(row)
                         rows.append(row)
                     row_versions.append((row.ref, index))
+                # Equivalent partial overlaps are observations of the same disclosure.
+                # Whole repeated pages and duplicates within a page remain failures.
                 signature = frozenset(row_versions)
                 repeated = bool(signature) and signature in page_rows
                 if repeated:
                     failures.append(_failure(query, page.source, 'repeated_page', '官网重复返回相同的目录行'))
-                elif len(signature) != len(row_versions) or signature.intersection(seen_rows):
-                    failures.append(_failure(query, page.source, 'repeated_row', '官网目录分页返回重叠的行'))
+                elif len(signature) != len(row_versions) or (signature and signature <= seen_rows):
+                    failures.append(_failure(query, page.source, 'repeated_row', '官网目录页面行重复且无法证明新增覆盖'))
                 page_rows.add(signature)
                 seen_rows.update(signature)
                 for child in page.child_queries:

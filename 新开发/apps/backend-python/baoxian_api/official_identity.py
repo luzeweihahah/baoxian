@@ -1,6 +1,7 @@
 """Resolve rows from a single legal entity's catalog against its association index."""
 
 import asyncio
+from hashlib import sha256
 from collections import Counter, defaultdict
 from dataclasses import asdict
 
@@ -338,6 +339,24 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
         failures.append({'code': 'incomplete_catalog_scope', 'message': '本轮查询未覆盖完整官网目录',
                          'url': catalog.coverage[0].entry.url, 'productIds': product_ids})
 
+    # The reader merges equivalent disclosures; retain every occurrence from the
+    # original pages, including source snapshots, instead of losing later locations.
+    by_ref = defaultdict(list)
+    for scope in catalog.coverage:
+        for query, page in scope.pages:
+            for index, observed in enumerate(page.rows):
+                position = {'catalogKey': query.entry.key, 'cursor': query.cursor,
+                            'rowIndex': observed.row_index if observed.row_index is not None else index,
+                            'sourcePageUrl': observed.source.url,
+                            'snapshotSha256': sha256(observed.source.snapshot.encode()).hexdigest()
+                            if observed.source.snapshot is not None else None,
+                            'parentRef': asdict(query.parent) if query.parent else None}
+                by_ref[observed.ref].append((observed, position))
+    occurrences = [{'rowRef': asdict(row.ref),
+                    'positions': [position for observed, position in by_ref[row.ref]
+                                  if observed._content() == row._content()]}
+                   for row in catalog.rows]
+
     current, historical, materials = [], [], []
     row_names = set()
     for row in catalog.rows:
@@ -383,6 +402,7 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
                         matchEvidence=evidence)
     return {
         'coverageComplete': catalog.complete,
+        'rowOccurrences': occurrences,
         'candidates': [item for item in official if item['type'] in FORMAL_ATTACHMENT_TYPES],
         'disclosureCandidates': official,
         'identityCandidates': [item for item in (*candidates, *history) if item['type'] in FORMAL_ATTACHMENT_TYPES],
