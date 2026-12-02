@@ -4,14 +4,14 @@ import json
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from .aia_adapter import AiaAdapter
-from .aia_identity import expand_catalog_products, project_catalog_candidate
-from .company_registry import CompanyRegistry, domain_matches
 from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
 from .document_ingestion import ProductCompanyChangedError
 from .document_status import has_newer_task, write_official_result
-from .official_identity import catalog_gap_marker, catalog_gap_proofs, row_terms_proof
+from .official_identity import (
+    catalog_gap_marker, catalog_gap_proofs, expand_catalog_products, project_catalog_candidate, row_terms_proof,
+)
+from .product_catalog import ProductCatalog
 from .products import MATERIAL_LABELS, company_owned_product_ids, list_company_catalog_products
 from .tasks import MySQLTaskService, TaskNotFoundError
 
@@ -335,38 +335,17 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         }
 
     async def _discover_documents(self, company, products):
-        is_aia = isinstance(self.adapter, AiaAdapter)
-        if isinstance(self.adapter, CompanyRegistry):
-            host = urlsplit(company.get('officialSiteUrl') or '').hostname or ''
-            is_aia = domain_matches(host, 'aia.com.cn')
-        if not is_aia:
+        if not (hasattr(type(self.adapter), 'catalog_for') or hasattr(type(self.adapter), 'list_catalogs')):
             return await self.adapter.discover_documents(company, products)
 
         catalog_products = await expand_catalog_products(
-            products,
-            lambda: list_company_catalog_products(self.ingestion.product, company['id']),
+            products, lambda: list_company_catalog_products(self.ingestion.product, company['id']),
         )
-        result = await self.adapter.discover_documents(company, catalog_products)
         writable_ids = {product['id'] for product in products} & {product['id'] for product in catalog_products}
-
-        def writable(product_ids):
-            return [product_id for product_id in product_ids if product_id in writable_ids]
-
-        for field in ('searchedProductIds', 'notFoundProductIds', 'unsearchedProductIds'):
-            result[field] = writable(result[field])
-        for failure in result['pageFailures']:
-            failure['productIds'] = writable(failure['productIds'])
-            failure['queryScope']['productIds'] = failure['productIds']
-        result['attachmentFailures'] = [
-            projected for failure in result.get('attachmentFailures', [])
-            if (projected := project_catalog_candidate(failure, writable_ids))['productIds']
-        ]
-        result['unconfirmedOfficialIdentities'] = [
-            item for item in result['unconfirmedOfficialIdentities'] if item['productId'] in writable_ids
-        ]
-        projected = [project_catalog_candidate(candidate, writable_ids) for candidate in result['candidates']]
-        result['candidates'] = [candidate for candidate in projected if candidate['productIds']]
-        return result
+        if not writable_ids:
+            return {'candidates': [], 'searchedPages': [], 'searchedProductIds': [],
+                    'unsearchedProductIds': [product['id'] for product in products]}
+        return await ProductCatalog(self.adapter, company, catalog_products).resolve(writable_ids=writable_ids)
 
     def _finish_aborted(self, task_id, company_id, previous_statuses, reason, *, directory_failed):
         # Hold ownership and the integration claim while writing the result across both databases.
@@ -483,6 +462,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             ]
             attachment_errors = {(product_id, failure['type']): f"{failure['url']}: {failure['message']}"
                                  for failure in attachment_failures for product_id in failure['productIds']}
+            historical_failures = result.get('historicalAttachmentFailures', [])
+            historical_pending = result.get('historicalUnconfirmed', [])
             unconfirmed = [item for item in result.get('unconfirmedOfficialIdentities', [])
                            if item['productId'] in owned_ids]
             pending_reasons = unconfirmed_identity_reasons(unconfirmed)
@@ -527,7 +508,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                     # A successful download still counts for this task if a newer version is already current.
                     downloaded_ids.update(ingested['linkedProductIds'])
             stale_ids.update(task_product_ids - await self._owned_product_ids(company['id'], owned_ids))
-            await asyncio.to_thread(self._execute, "UPDATE crawl_task SET scope=JSON_SET(scope, '$.searchedPages', CAST(%s AS JSON), '$.searchedSalesStatuses', CAST(%s AS JSON), '$.searchedProductIds', CAST(%s AS JSON), '$.notFoundProductIds', CAST(%s AS JSON), '$.unsearchedProducts', CAST(%s AS JSON), '$.outOfScopeProductIds', CAST(%s AS JSON), '$.attachmentFailures', CAST(%s AS JSON), '$.unconfirmedOfficialIdentities', CAST(%s AS JSON)),updated_at=UTC_TIMESTAMP() WHERE id=%s", (
+            await asyncio.to_thread(self._execute, "UPDATE crawl_task SET scope=JSON_SET(scope, '$.searchedPages', CAST(%s AS JSON), '$.searchedSalesStatuses', CAST(%s AS JSON), '$.searchedProductIds', CAST(%s AS JSON), '$.notFoundProductIds', CAST(%s AS JSON), '$.unsearchedProducts', CAST(%s AS JSON), '$.outOfScopeProductIds', CAST(%s AS JSON), '$.attachmentFailures', CAST(%s AS JSON), '$.unconfirmedOfficialIdentities', CAST(%s AS JSON), '$.historicalAttachmentFailures', CAST(%s AS JSON), '$.historicalUnconfirmed', CAST(%s AS JSON), '$.catalogPageFailures', CAST(%s AS JSON)),updated_at=UTC_TIMESTAMP() WHERE id=%s", (
                 json.dumps(result['searchedPages'], ensure_ascii=False),
                 json.dumps(result.get('searchedSalesStatuses') or [], ensure_ascii=False),
                 json.dumps([pid for pid in result.get('searchedProductIds', []) if pid not in stale_ids]),
@@ -537,6 +518,10 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                 json.dumps(attachment_failures, ensure_ascii=False),
                 json.dumps([item for item in [*unconfirmed, *invalidated_gaps.values()]
                             if item['productId'] not in stale_ids], ensure_ascii=False),
+                json.dumps([project_catalog_candidate(item, owned_ids - stale_ids) for item in historical_failures
+                            if set(item['productIds']) & (owned_ids - stale_ids)], ensure_ascii=False),
+                json.dumps([item for item in historical_pending if item['productId'] in owned_ids - stale_ids], ensure_ascii=False),
+                json.dumps(page_failures, ensure_ascii=False),
                 task_id,
             ))
             for product in products:

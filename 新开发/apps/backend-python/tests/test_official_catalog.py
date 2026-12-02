@@ -140,6 +140,23 @@ class OfficialCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({f['type']: f['code'] for f in receipt['attachmentFailures']}, {'rate_table': 'missing_attachment'})
         self.assertEqual({m['status'] for m in receipt['materials']}, {'available', 'empty', 'missing', 'invalid'})
 
+    async def test_attachment_free_detail_does_not_compete_with_parent_identity(self):
+        sale = CatalogEntry('sale', '在售', SOURCE.url, sales_status='在售')
+        detail = CatalogEntry('details', '附属分类', SOURCE.url)
+        parent = row('1', (attachment('terms', '0', 'clause', 'https://example.com/A'),))
+        child = row('1-detail', catalog=detail.key, version='unknown', parent=parent.ref)
+        adapter = FakeAdapter((sale,), {
+            ('sale', None): CatalogPage(SOURCE, (parent,), (ChildCatalogRef(detail, parent.ref),)),
+            ('details', None): CatalogPage(SOURCE, (child,)),
+        })
+        catalog = await CatalogReader(adapter).walk()
+        receipt = await resolve_catalog(catalog, [{'id': 1, 'name': parent.name}], filing)
+        self.assertTrue(catalog.complete)
+        self.assertIn(child, catalog.rows)
+        candidate, = receipt['candidates']
+        self.assertEqual(candidate['matchStatus'], 'matched')
+        self.assertEqual(candidate['matchEvidence']['reason'], 'unique_name')
+
     async def test_history_requires_verified_parent_and_consistent_filing(self):
         sale = CatalogEntry('sale', '在售', SOURCE.url, sales_status='在售')
         history = CatalogEntry('history', '历史版本', SOURCE.url)

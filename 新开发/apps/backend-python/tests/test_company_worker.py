@@ -3,6 +3,8 @@ import hashlib
 import json
 import threading
 import unittest
+from dataclasses import replace
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -15,6 +17,7 @@ from baoxian_api.rate_limit import RedisCompanyLock
 from test_queue import test_redis_url
 from baoxian_api.company_adapter import CompanyAdapter
 from baoxian_api.company_gateway import CompanyHttpGateway
+from baoxian_api.company_registry import REGISTRATIONS
 
 from test_company_api import test_database_url
 from test_product_api import test_crawl_url
@@ -25,6 +28,14 @@ from baoxian_api.products import MySQLProductService
 from baoxian_api.tasks import MySQLTaskService
 from baoxian_api.review_reporter import MySQLReviewReporter
 from baoxian_api.company_worker import CompanyDocumentProcessor, CompanyTaskCancelled
+
+
+AIA_REGISTRATION, CHINALIFE_REGISTRATION = REGISTRATIONS
+
+
+def china_product(name, clause):
+    return {'id': 'official-row', 'productname': name, 'clause': clause,
+            'productdescription': '', 'ratestable': '', 'cashvalue': ''}
 
 
 class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -604,7 +615,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         ]}}
         cases = [
             ('https://www.aia.com.cn', aia_payload, 'cws.aia.com.cn', False),
-            ('https://www.e-chinalife.com', {'count': 1, 'list': [{'productname': self.name, 'clause': '/example.pdf'}]}, 'www.e-chinalife.com', False),
+            ('https://www.e-chinalife.com', {'count': 1, 'list': [china_product(self.name, '/example.pdf')]}, 'www.e-chinalife.com', False),
             ('https://www.aia.com.cn', aia_payload, 'cws.aia.com.cn', True),
         ]
         for site, payload, expected_host, ambiguous in cases:
@@ -616,6 +627,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                         (self.company_id, self.name),
                     )
                     self.other_product_id = self.pc.lastrowid
+                registration = AIA_REGISTRATION if expected_host == 'cws.aia.com.cn' else CHINALIFE_REGISTRATION
                 self.pc.execute('UPDATE company SET official_site_url=%s WHERE id=%s', (site, self.company_id))
                 queue_name = 'python-tdd-' + uuid4().hex
                 queue = BullMQTaskQueue(test_redis_url(), queue_name)
@@ -630,11 +642,15 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                     hosts.append(request.url.host)
                     if request.url.host == 'cws.aia.com.cn' and json.loads(request.content)['status'] != '在售':
                         return httpx.Response(200, json={'success': True, 'product_publish': {'totalPage': 0, 'records': []}})
+                    if request.url.params.get('type') == '2':
+                        return httpx.Response(200, json={'count': 0, 'list': []})
                     return httpx.Response(200, json=payload)
                 created_id = None
                 try:
                     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as source_client:
-                        runtime = await create_runtime({'DATABASE_URL': test_database_url(), 'CRAWL_DATABASE_URL': test_crawl_url(), 'REDIS_URL': test_redis_url(), 'CRAWL_QUEUE_NAME': queue_name}, client=source_client, storage=MemoryStorage(), download=self.ingestion.download, enable_refresh=False, enable_recovery=False)
+                        with patch('baoxian_api.company_registry.REGISTRATIONS',
+                                   (replace(registration, legal_name=self.name),)):
+                            runtime = await create_runtime({'DATABASE_URL': test_database_url(), 'CRAWL_DATABASE_URL': test_crawl_url(), 'REDIS_URL': test_redis_url(), 'CRAWL_QUEUE_NAME': queue_name}, client=source_client, storage=MemoryStorage(), download=self.ingestion.download, enable_refresh=False, enable_recovery=False)
                         try:
                             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as api:
                                 created = await api.post('/api/crawl-tasks', headers=headers, json={'type': 'company_documents', 'companyId': self.company_id, 'productIds': [self.product_id]})
@@ -648,7 +664,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                                         await asyncio.sleep(.05)
                                 task = await asyncio.wait_for(wait_done(), 12)
                                 self.assertEqual((task['status'], task['readCount']), ('completed', 1))
-                                self.assertEqual(hosts, [expected_host] * (2 if site == 'https://www.aia.com.cn' else 1))
+                                self.assertEqual(hosts, [expected_host] * 2)
                                 if ambiguous:
                                     self.assertEqual(task['scope']['searchedProductIds'], [self.product_id])
                                     self.assertEqual(task['scope']['notFoundProductIds'], [])
@@ -711,11 +727,13 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                             return {'url': url, 'html': json.dumps({'success': True, 'product_publish': {
                                 'totalPage': 0, 'records': [],
                             }})}
+                        if parse_qs(urlsplit(url).query).get('type') == ['2']:
+                            return {'url': url, 'html': json.dumps({'count': 0, 'list': []})}
                         if self.calls == 2: raise RuntimeError('第二页不可用')
                         if kind == 'aia':
                             payload = {'success': True, 'product_publish': {'totalPage': 2, 'records': [{'productName': name, 'productItem': 'terms/test'}]}}
                         else:
-                            payload = {'count': 16, 'list': [{'productname': name, 'clause': '/terms/test.pdf'}]}
+                            payload = {'count': 101, 'list': [china_product(name, '/terms/test.pdf')]}
                         return {'url': url, 'html': json.dumps(payload, ensure_ascii=False)}
                 gateway = Gateway()
                 adapter = AiaAdapter(gateway) if kind == 'aia' else ChinaLifeAdapter(gateway)
@@ -724,21 +742,20 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((task['status'], task['readCount'], task['units'][0]['state']), ('partial_failed', 1, 'failed'))
                 self.assertIn('第二页不可用', task['units'][0]['lastError'])
                 self.pc.execute('SELECT COUNT(*) AS n FROM document WHERE product_id=%s', (self.product_id,))
-                self.assertEqual(self.pc.fetchone()['n'], 0 if kind == 'aia' else 1)
+                self.assertEqual(self.pc.fetchone()['n'], 0)
                 self.cc.execute('SELECT type,status FROM product_document_status WHERE product_id=%s', (self.product_id,))
-                status = 'attribution_pending' if kind == 'aia' else 'downloaded'
+                status = 'attribution_pending'
                 self.assertEqual({row['type']: row['status'] for row in self.cc.fetchall()}, {
                     'clause': status,
                     'rate_table': 'search_failed',
                     'cash_value_table': 'search_failed',
                     'prospectus': 'search_failed',
                 })
-                if kind == 'aia':
-                    self.cc.execute('SELECT payload FROM review_item WHERE task_id=%s', (self.task_id,))
-                    payload = json.loads(self.cc.fetchone()['payload'])
-                    self.assertEqual(payload['candidate']['matchEvidence']['reason'], 'incomplete_catalog')
-                    self.pc.execute('DELETE FROM document WHERE id=%s', (payload['documentId'],))
-                    self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
+                self.cc.execute('SELECT payload FROM review_item WHERE task_id=%s', (self.task_id,))
+                payload = json.loads(self.cc.fetchone()['payload'])
+                self.assertEqual(payload['candidate']['matchEvidence']['reason'], 'incomplete_catalog')
+                self.pc.execute('DELETE FROM document WHERE id=%s', (payload['documentId'],))
+                self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
                 self.cc.execute('DELETE FROM document_snapshot WHERE task_id=%s', (self.task_id,))
                 self.cc.execute('DELETE FROM product_document_status WHERE product_id=%s', (self.product_id,))
                 self.pc.execute('DELETE FROM document WHERE product_id=%s', (self.product_id,))
@@ -1085,6 +1102,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.pc.execute('DELETE FROM product WHERE id=%s', (second_id,))
 
     async def _check_registered_company_chain(self, site, payload, expected_host):
+        registration = AIA_REGISTRATION if expected_host == 'cws.aia.com.cn' else CHINALIFE_REGISTRATION
         self.scope['company']['officialSiteUrl'] = site
         self.cc.execute('UPDATE crawl_task SET scope=%s WHERE id=%s', (json.dumps(self.scope), self.task_id))
         requested = []
@@ -1092,11 +1110,14 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
             requested.append(request)
             if request.url.host == 'cws.aia.com.cn' and json.loads(request.content)['status'] != '在售':
                 return httpx.Response(200, json={'success': True, 'product_publish': {'totalPage': 0, 'records': []}})
+            if request.url.params.get('type') == '2':
+                return httpx.Response(200, json={'count': 0, 'list': []})
             return httpx.Response(200, json=payload)
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             queue_name = 'python-tdd-' + uuid4().hex
             queue = Queue(queue_name, {'connection': test_redis_url()})
-            runtime = await create_runtime({'DATABASE_URL': test_database_url(), 'CRAWL_DATABASE_URL': test_crawl_url(), 'REDIS_URL': test_redis_url(), 'CRAWL_QUEUE_NAME': queue_name}, client=client, storage=MemoryStorage(), download=self.ingestion.download, enable_refresh=False, enable_recovery=False)
+            with patch('baoxian_api.company_registry.REGISTRATIONS', (replace(registration, legal_name=self.name),)):
+                runtime = await create_runtime({'DATABASE_URL': test_database_url(), 'CRAWL_DATABASE_URL': test_crawl_url(), 'REDIS_URL': test_redis_url(), 'CRAWL_QUEUE_NAME': queue_name}, client=client, storage=MemoryStorage(), download=self.ingestion.download, enable_refresh=False, enable_recovery=False)
             try:
                 await queue.add('association_index', {'taskId': self.task_id})
                 async def wait_until_done():
@@ -1111,7 +1132,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                 await queue.obliterate(force=True)
                 await queue.close()
         self.assertEqual([request.url.host for request in requested],
-                         [expected_host] * (2 if expected_host == 'cws.aia.com.cn' else 1))
+                         [expected_host] * 2)
         task = self.tasks.get(self.task_id)
         self.assertEqual((task['status'], task['readCount'], task['units'][0]['state']), ('completed', 1, 'completed'))
         self.pc.execute('SELECT type FROM document WHERE product_id=%s', (self.product_id,))
@@ -1126,5 +1147,5 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self._check_registered_company_chain('https://www.aia.com.cn', payload, 'cws.aia.com.cn')
 
     async def test_chinalife_registry_through_document_ingestion(self):
-        payload = {'count': 1, 'list': [{'productname': self.name, 'clause': '/example.pdf'}]}
+        payload = {'count': 1, 'list': [china_product(self.name, '/example.pdf')]}
         await self._check_registered_company_chain('https://www.e-chinalife.com', payload, 'www.e-chinalife.com')

@@ -4,6 +4,8 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
+from .official_catalog import CatalogEntry, CatalogFailure, CatalogPage, CatalogSource
+
 
 def normalize_text(value):
     return re.sub(r'\s+', '', unicodedata.normalize('NFKC', value)).lower()
@@ -35,6 +37,9 @@ class CompanyAdapter:
     def __init__(self, key, gateway):
         self.key = key
         self.gateway = gateway
+
+    def for_company(self, company, products):
+        return _CompanyHtmlCatalog(self, company, products)
 
     async def discover_documents(self, company, products):
         entry_url = company.get('documentEntryUrl') or company.get('officialSiteUrl')
@@ -126,3 +131,29 @@ class CompanyAdapter:
         if not company.get('documentEntryUrl') and urlsplit(entry['url']).path == '/' and len(searched) == 1 and not candidates and not failures:
             failures.append({'url': entry['url'], 'message': '未找到可确认的产品资料目录，搜索范围未确认'})
         return {'candidates': candidates, 'searchedPages': searched, 'pageFailures': failures}
+
+
+class _CompanyHtmlCatalog:
+    """Expose the existing targeted HTML search as a bounded catalog.
+
+    HTML links carry the scanner's explicit single-product, shared or unassigned
+    evidence. This entry cannot enumerate the company's disclosed product rows.
+    """
+
+    def __init__(self, scanner, company, products):
+        self.scanner, self.company, self.products = scanner, company, products
+
+    def list_catalogs(self):
+        url = self.company.get('documentEntryUrl') or self.company.get('officialSiteUrl')
+        if not url:
+            raise ValueError('公司未配置官网')
+        return (CatalogEntry('product_documents', '产品资料', url, scoped=True),)
+
+    async def read_page(self, query):
+        result = await self.scanner.discover_documents(self.company, self.products)
+        pages = tuple(result['searchedPages'])
+        failures = tuple(CatalogFailure('html_search_failed', item['message'], url=item['url'])
+                         for item in result['pageFailures'])
+        return CatalogPage(CatalogSource(pages[0] if pages else query.entry.url, snapshot_kind='html'),
+                           failures=failures, reported_pages=1, source_pages=pages,
+                           scoped_candidates=tuple(result['candidates']))

@@ -53,9 +53,9 @@
 
 2026-11-27 用户确认，上游数据接入能力封装为业务工具，由保险项目 runtime 按任务选择性注入，Hermes 根据目标和来源证据主导查询、补查及获取。首轮改造现有上游能力，并用友邦验证产品资料与保司披露两条链路。用户已批准按 `dev-workflow` 执行实施计划及票据依赖。 [Hermes 上游资料获取规格](新开发/docs/1.信息接入与资料获取/Hermes上游资料获取规格.md) · [实施计划](新开发/docs/1.信息接入与资料获取/Hermes上游资料获取实施计划.md)
 
-上游 runtime 已在当前集成分支 `269a609` 完成首轮验收。友邦真实来源覆盖在售与停售有界抽样、公司概况及两期偿付能力报告与更正版。隔离验收覆盖同名归属、自动与人工确认交错、旧件重采、原件与来源读回及同源 PDF／layout 交接。友邦扩面核验见下文，外部模型自主补查及国寿真实目录覆盖仍待验证。Python 入口为 `baoxian_api.agent_runtime.upstream.run_upstream`，接收目标、任务范围、调用方持有的业务服务和交付目录，输出 Hermes 调用记录、业务回执和本地交付清单。调用方提供产品主库的公司服务，用于核验本地公司 ID 对应的友邦法人及官网。其工具定义按任务生成：
+上游 runtime 已在当前集成分支 `269a609` 完成首轮验收。友邦真实来源覆盖在售与停售有界抽样、公司概况及两期偿付能力报告与更正版。隔离验收覆盖同名归属、自动与人工确认交错、旧件重采、原件与来源读回及同源 PDF／layout 交接。友邦扩面核验见下文，外部模型自主补查及国寿真实目录覆盖仍待验证。Python 入口为 `baoxian_api.agent_runtime.upstream.run_upstream`，接收目标、任务范围、调用方持有的业务服务和交付目录，输出 Hermes 调用记录、业务回执和本地交付清单。调用方提供产品主库的公司服务，用于核验本地公司 ID 对应的法人及官网。公司披露任务继续核验友邦法人及其官网。其工具定义按任务生成：
 
-- 产品资料：`lookup_product_index`、`read_association_index`、`query_product_catalog`、`acquire_product_document`、`prepare_numeric_handoff`。索引及目录查询为读取，原件获取经现行 Core 留存，数值表交接导出同源 PDF 与 layout。
+- 产品资料：`lookup_product_index`、`read_association_index`、`query_product_catalog`、`acquire_product_document`、`prepare_numeric_handoff`。产品目录按可信法人及官网域名选择 adapter，与 Worker 使用共用的分页及归属逻辑。目录回执保留源站或页内关键词过滤方式，可用子目录引用继续查询。原件获取经现行 Core 留存，数值表交接导出同源 PDF 与 layout。
 - 保司信息：`query_company_disclosures`、`acquire_company_disclosure`。来源查询、原件与结构化结果留在任务目录。
 
 用户最新确认协会索引按记录补齐备案号和四类资料披露清单，官网经名称及备案号匹配后获取原件。取消按名称归并停售记录，允许必要的开发库重置。扫描 OCR 复用于条款身份取证，官网原件复用当前正文和数值表解析。 [现行衔接规格](新开发/docs/1.信息接入与资料获取/协会索引与官网原件衔接规格.md)

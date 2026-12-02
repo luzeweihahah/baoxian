@@ -77,7 +77,7 @@ def _site_row(query, source, raw, row_index):
         content = json.dumps([query.parent.identity_key(), raw], ensure_ascii=False, sort_keys=True)
         key = str(raw['id']) if raw.get('id') else sha256(content.encode()).hexdigest()
         return CatalogRow(RowRef(entry.key, key, key), entry.params['productName'], source,
-                          version_evidence=raw, parent=query.parent, row_index=row_index)
+                          version_evidence=raw, parent=query.parent, row_index=row_index, raw=raw)
     name = raw.get('productname')
     key = raw.get('id')
     if not isinstance(name, str) or not name.strip() or not isinstance(key, str) or not key.strip():
@@ -93,7 +93,7 @@ def _site_row(query, source, raw, row_index):
         fields += (NOTICE,)
     attachments = tuple(_attachment(raw, *field) for field in fields)
     return CatalogRow(RowRef(entry.key, key, key), name, source, attachments,
-                      'historical' if historical else 'current', evidence, query.parent, row_index)
+                      'historical' if historical else 'current', evidence, query.parent, row_index, raw)
 
 
 def _decode_page(body, paginated):
@@ -157,7 +157,8 @@ class ChinaLifeAdapter:
         if query.parent is not None and not raw_rows and cursor == entry.first_cursor:
             failures.append(CatalogFailure('empty_child_catalog', '官网显示子目录入口，但响应无记录'))
         return CatalogPage(source, tuple(rows), tuple(children), next_cursor, total,
-                           failures=tuple(failures), observed_count=len(raw_rows))
+                           failures=tuple(failures), observed_count=len(raw_rows), requested_url=url,
+                           content_type=response.get('contentType'))
 
     async def discover_documents(self, company, products):
         candidates, searched, number = [], [], 1

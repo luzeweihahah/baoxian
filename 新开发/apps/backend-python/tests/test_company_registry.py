@@ -15,19 +15,34 @@ class CompanyRegistryTests(unittest.IsolatedAsyncioTestCase):
                 await CompanyRegistry(Gateway()).discover_documents({'id': 1, 'name': '集团其他公司', 'officialSiteUrl': site}, [{'id': 1, 'name': '示例保险'}])
                 self.assertEqual(urls, [site])
 
+    async def test_matching_domain_does_not_select_another_legal_entity(self):
+        urls = []
+
+        class Gateway:
+            async def fetch_page(self, url, request=None):
+                urls.append((url, request))
+                return {'url': url, 'html': '<html></html>'}
+
+        site = 'https://www.aia.com.cn/'
+        await CompanyRegistry(Gateway()).discover_documents(
+            {'id': 1, 'name': '集团内另一法人', 'officialSiteUrl': site}, [{'id': 7, 'name': '样品'}],
+        )
+        self.assertEqual(urls, [(site, None)])
+
     async def test_aia_successfully_read_empty_directory_is_not_a_page_failure(self):
         class Gateway:
             async def fetch_page(self, url, request=None): return {'url': url, 'html': json.dumps({'success': True, 'product_publish': {'totalPage': 1, 'records': []}})}
-        result = await CompanyRegistry(Gateway()).discover_documents({'id': 1, 'name': '友邦', 'officialSiteUrl': 'https://www.aia.com.cn'}, [{'id': 7, 'name': '历史产品', 'salesStatus': 'on_sale'}])
+        result = await CompanyRegistry(Gateway()).discover_documents({'id': 1, 'name': '友邦人寿保险有限公司', 'officialSiteUrl': 'https://www.aia.com.cn'}, [{'id': 7, 'name': '历史产品', 'salesStatus': 'on_sale'}])
         self.assertEqual(result['candidates'], [])
         self.assertEqual(result['pageFailures'], [])
 
-    async def test_chinalife_adapter_keeps_registry_coverage_failure(self):
+    async def test_chinalife_complete_empty_catalog_establishes_absence(self):
         class Gateway:
             async def fetch_page(self, url, request=None): return {'url': url, 'html': json.dumps({'count': 0, 'list': []})}
-        result = await CompanyRegistry(Gateway()).discover_documents({'id': 1, 'name': '中国人寿', 'officialSiteUrl': 'https://www.e-chinalife.com'}, [{'id': 7, 'name': '历史产品'}])
+        result = await CompanyRegistry(Gateway()).discover_documents({'id': 1, 'name': '中国人寿保险股份有限公司', 'officialSiteUrl': 'https://www.e-chinalife.com'}, [{'id': 7, 'name': '历史产品'}])
         self.assertEqual(result['candidates'], [])
-        self.assertIn('未确认覆盖', result['pageFailures'][0]['message'])
+        self.assertEqual(result['pageFailures'], [])
+        self.assertEqual(result['notFoundProductIds'], [7])
 
     async def test_aia_domain_uses_aia_endpoint(self):
         class Gateway:
@@ -39,7 +54,7 @@ class CompanyRegistryTests(unittest.IsolatedAsyncioTestCase):
                     'totalPage': int(on_sale), 'records': rows,
                 }}, ensure_ascii=False)}
         gateway = Gateway()
-        result = await CompanyRegistry(gateway).discover_documents({'id': 1, 'name': '友邦', 'officialSiteUrl': 'https://www.aia.com.cn'}, [
+        result = await CompanyRegistry(gateway).discover_documents({'id': 1, 'name': '友邦人寿保险有限公司', 'officialSiteUrl': 'https://www.aia.com.cn'}, [
             {'id': 7, 'name': '示例保险', 'salesStatus': 'on_sale'},
             {'id': 8, 'name': '示例保险', 'salesStatus': 'stopped'},
         ])

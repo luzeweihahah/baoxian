@@ -1,33 +1,55 @@
+from collections.abc import Callable
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from .aia_adapter import AiaAdapter
 from .chinalife_adapter import ChinaLifeAdapter
 from .company_adapter import CompanyAdapter
+from .company_gateway import CompanyHttpGateway
+from .official_catalog import CatalogAdapter
+from .product_catalog import ProductCatalog
 
 
 def domain_matches(host, domain):
     return host == domain or host.endswith('.' + domain)
 
 
+def official_host(company):
+    try:
+        site = urlsplit(company.get('officialSiteUrl') or '')
+        return site.hostname if site.scheme in ('http', 'https') else None
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class CatalogRegistration:
+    legal_name: str
+    domains: tuple[str, ...]
+    factory: Callable[[CompanyHttpGateway], CatalogAdapter]
+
+
+REGISTRATIONS = (
+    CatalogRegistration('友邦人寿保险有限公司', ('aia.com.cn',), AiaAdapter),
+    CatalogRegistration('中国人寿保险股份有限公司', ('e-chinalife.com', 'chinalife.com.cn'), ChinaLifeAdapter),
+)
+
+
 class CompanyRegistry:
     key = 'company-registry'
 
-    def __init__(self, gateway):
+    def __init__(self, gateway, registrations=None):
+        self.gateway = gateway
+        self.registrations = REGISTRATIONS if registrations is None else tuple(registrations)
         self.fallback = CompanyAdapter('company-official-site', gateway)
-        self.adapters = {'aia': AiaAdapter(gateway), 'chinalife': ChinaLifeAdapter(gateway)}
 
-    async def discover_documents(self, company, products):
-        host = (urlsplit(company.get('officialSiteUrl') or '').hostname or '').lower()
-        domains = (('aia', 'aia.com.cn'), ('chinalife', 'e-chinalife.com'),
-                   ('chinalife', 'chinalife.com.cn'))
-        key = next((name for name, domain in domains if domain_matches(host, domain)), None)
-        adapter = self.adapters.get(key, self.fallback)
-        result = await adapter.discover_documents(company, products)
-        if adapter is not self.fallback and 'searchedProductIds' not in result and not result.get('pageFailures'):
-            covered = {product_id for candidate in result['candidates'] for product_id in candidate['productIds']}
-            missing = [product['name'] for product in products if product['id'] not in covered]
-            if missing:
-                pages = result.get('searchedPages') or []
-                result['pageFailures'] = [{'url': pages[0] if pages else company.get('officialSiteUrl') or '',
-                                           'message': '官网目录未确认覆盖以下产品的资料：' + '、'.join(missing)}]
-        return result
+    def catalog_for(self, company, products):
+        host = official_host(company)
+        for registration in self.registrations:
+            if (host and company.get('name') == registration.legal_name
+                    and any(domain_matches(host, domain) for domain in registration.domains)):
+                return registration.factory(self.gateway)
+        return self.fallback.for_company(company, products)
+
+    async def discover_documents(self, company, products, *, writable_ids=None):
+        return await ProductCatalog(self, company, products).resolve(writable_ids=writable_ids)

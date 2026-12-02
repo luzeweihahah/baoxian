@@ -64,6 +64,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 def model(goal, system, config, task_id, tools):
                     handlers = _tools(tools)
                     query = handlers['query_product_catalog']({'sales_status': '在售'})
+                    self.assertIn('candidates', query, query)
                     ids = {item['type']: item['candidateId'] for item in query['candidates']}
                     results = [handlers['acquire_product_document']({'candidate_id': ids[kind]})
                                for kind in (*order, order[0])]
@@ -76,7 +77,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     return {'status': 'completed'}
 
                 with patch.object(processor, '_owned_product_ids', AsyncMock(return_value={7}), create=True), patch(
-                    'baoxian_api.aia_adapter.inspect_terms_pdf', return_value={
+                    'baoxian_api.official_identity.inspect_terms_pdf', return_value={
                         'status': 'homepage_only', 'normalized': code, 'homepage': {'sha256': hashlib.sha256(old).hexdigest()},
                     },
                 ):
@@ -236,7 +237,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             return {'status': 'completed'}
 
         with patch('baoxian_api.company_worker.list_company_catalog_products', return_value=records), patch(
-            'baoxian_api.aia_adapter.inspect_terms_pdf', side_effect=first_page,
+            'baoxian_api.official_identity.inspect_terms_pdf', side_effect=first_page,
         ):
             result = await processor._discover_documents(company, [records[0]])
             await self._product_turn(ProductScope(company, (7,)), products, gateway, processor, model)
@@ -247,6 +248,8 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured['停售']['candidate']['matchEvidence']['reason'], rate['matchEvidence']['reason'])
         self.assertEqual(captured['停售']['candidate']['matchEvidence']['association'], rate['matchEvidence']['association'])
         self.assertEqual(captured['停售']['linkedProductIds'], [7])
+        from baoxian_api.official_identity import row_terms_proof
+        self.assertEqual(row_terms_proof(rate)[0], rate['sourceRef']['officialRowKey'])
         ingestion.ingest_candidate.assert_awaited_once()
 
     async def test_bound_task_blocks_network_queries_and_download_when_invalid(self):
@@ -270,6 +273,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             query = handlers['query_product_catalog']
             association_page = handlers['read_association_index']
             receipt = query({'sales_status': '在售'})
+            self.assertIn('candidates', receipt, receipt)
             candidate_id = receipt['candidates'][0]['candidateId']
             for invalid, reason in [
                 ({**valid, 'status': 'cancelled'}, 'crawl_task_cancelled'),
@@ -408,26 +412,29 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertEqual(result['delivery']['catalogPaginationConflicts'], [])
 
-    async def test_fixed_tools_require_verified_company(self):
+    async def test_product_requires_trusted_official_site_and_disclosure_stays_aia_only(self):
         from baoxian_api.agent_runtime.upstream import DisclosureScope, ProductScope, ProductServices, run_upstream
 
         other = {'id': 42, 'name': '其他保险公司', 'officialSiteUrl': 'https://other.example.test'}
         services = ProductServices(Mock(), Mock(), Mock(), Mock(), Mock())
+        cases = [
+            (ProductScope(other, (7,)), [_aia_company(132)], 'verified_official_company_required',
+             {'product_services': services}),
+            (ProductScope(other, (7,)), [{**other, 'officialSiteUrl': None}], 'verified_official_company_required',
+             {'product_services': services}),
+            (DisclosureScope(42, ('2026-Q3',)), [other], 'verified_aia_company_required',
+             {'disclosure_gateway': Mock()}),
+            (DisclosureScope(42, ('2026-Q3',)), [{**_aia_company(42), 'officialSiteUrl': 'https://aia.com.cn.example.test'}],
+             'verified_aia_company_required', {'disclosure_gateway': Mock()}),
+        ]
         with tempfile.TemporaryDirectory() as directory, patch(
             'baoxian_api.agent_runtime.upstream.run_hermes', return_value={'status': 'completed'},
         ) as host:
-            for scope, resources in [
-                (ProductScope(other, (7,)), {'product_services': services}),
-                (ProductScope(_aia_company(42), (7,)), {'product_services': services}),
-                (DisclosureScope(42, ('2026-Q3',)), {'disclosure_gateway': Mock()}),
-                (DisclosureScope(True, ('2026-Q3',)), {'disclosure_gateway': Mock()}),
-            ]:
-                for records in ([other, _aia_company(132)], [{**other, 'officialSiteUrl': _aia_company(42)['officialSiteUrl']}],
-                                [{**_aia_company(42), 'officialSiteUrl': 'https://aia.com.cn.example.test'}]):
-                    with self.subTest(scope=scope, records=records), self.assertRaisesRegex(ValueError, 'verified_aia_company_required'):
-                        await run_upstream('获取友邦资料', scope=scope, task_id='foreign-company',
-                                           provider_config={}, output_dir=Path(directory) / type(scope).__name__,
-                                           company_service=Mock(list=Mock(return_value=records)), **resources)
+            for scope, records, reason, resources in cases:
+                with self.subTest(scope=scope, records=records), self.assertRaisesRegex(ValueError, reason):
+                    await run_upstream('获取官网资料', scope=scope, task_id='foreign-company',
+                                       provider_config={}, output_dir=Path(directory) / type(scope).__name__,
+                                       company_service=Mock(list=Mock(return_value=records)), **resources)
             host.assert_not_called()
 
     async def test_product_index_is_scoped_and_delivery_is_readable(self):
@@ -462,6 +469,58 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['delivery']['catalogGaps'], [{'productId': 7, 'status': 'unsearched'}])
         products.get.assert_called_once_with(7)
 
+    async def test_registered_adapter_resolves_each_same_type_attachment_reference(self):
+        from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
+        from baoxian_api.company_registry import CatalogRegistration, CompanyRegistry
+        from baoxian_api.official_catalog import Attachment, CatalogEntry, CatalogPage, CatalogRow, CatalogSource, RowRef
+
+        company = {'id': 42, 'name': '测试保险股份有限公司', 'officialSiteUrl': 'https://third.example.test'}
+        source = CatalogSource(company['officialSiteUrl'] + '/catalog')
+        entry = CatalogEntry('product', '产品', source.url, first_cursor='start', sequential_pages=False)
+        parts = tuple(Attachment('rates', key, 'rate_table', 'available', key, source.url + f'/{key}.pdf')
+                      for key in ('a', 'b'))
+        row = CatalogRow(RowRef(entry.key, '44', 'current'), '测试产品', source, parts, 'current')
+
+        class ThirdAdapter:
+            def __init__(self, gateway):
+                pass
+
+            def list_catalogs(self):
+                return (entry,)
+
+            async def read_page(self, query):
+                return CatalogPage(source, (row,), next_cursor='done') if query.cursor == 'start' else CatalogPage(source)
+
+        registry = CompanyRegistry(Mock(), (CatalogRegistration(company['name'], ('third.example.test',), ThirdAdapter),))
+        products = Mock(list_catalog_products=Mock(return_value=[{'id': 7, 'name': row.name}]))
+        processor = Mock(acquire_candidate=AsyncMock(return_value={
+            'status': 'stored', 'attributionStatus': 'linked', 'linkedProductIds': [7],
+        }), record_catalog_outcomes=AsyncMock())
+
+        def model(goal, system, config, task_id, tools):
+            handlers = _tools(tools)
+            root = handlers['query_product_catalog']({'sales_status': '产品'})
+            self.assertEqual(root['nextPageIndex'], 1, root)
+            for item in root['candidates']:
+                acquired = handlers['acquire_product_document']({'candidate_id': item['candidateId']})
+                self.assertEqual(acquired['candidate']['matchStatus'], 'matched', acquired)
+                self.assertEqual(acquired['candidate']['attachmentRef'], item['attachmentRef'])
+            next_page = handlers['query_product_catalog']({'sales_status': '产品', 'page_index': 1})
+            self.assertIsNone(next_page['nextPageIndex'], next_page)
+            return {'status': 'completed'}
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+        ):
+            receipt = await run_upstream(
+                '核对产品费率', scope=ProductScope(company, (7,)), task_id='third-adapter',
+                provider_config={}, output_dir=Path(directory) / 'task',
+                company_service=Mock(list=Mock(return_value=[company])),
+                product_services=ProductServices(products, Mock(), registry, processor, Mock()),
+            )
+        self.assertEqual([item['candidate']['downloadUrl'] for item in receipt['delivery']['acquisitions']],
+                         [part.url for part in parts])
+
     async def test_catalog_uses_confirmed_name_and_sales_status_like_worker(self):
         from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
 
@@ -471,17 +530,19 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             'confirmedName': '核准名称', 'confirmedSalesStatus': 'on_sale',
         }]
         products.list_catalog_products.return_value = products.list.return_value
-        catalog = Mock(query_catalog=AsyncMock(return_value={
-            'status': 'complete', 'queryScope': {'salesStatus': '在售', 'keyword': '核准', 'pageSize': 20,
-                                                 'productIds': [7], 'pageIndex': 0},
-            'totalPages': 0, 'candidates': [], 'failure': None, 'matchedProductIds': [],
-            'notFoundProductIds': [7], 'unsearchedProductIds': [],
-        }))
+        from baoxian_api.aia_adapter import AiaAdapter
+
+        gateway = Mock(fetch_page=AsyncMock(return_value=_catalog_page([
+            {'productName': '核准名称', 'productItem': '/terms.pdf'},
+        ])))
+        catalog = AiaAdapter(gateway)
         company = _aia_company(3)
 
         def model(task_message, system_message, config, task_id, tools):
             functions = {tool['schema']['name']: tool['handler'] for tool in tools}
-            functions['query_product_catalog']({'sales_status': '在售', 'keyword': '核准'})
+            receipt = functions['query_product_catalog']({'sales_status': '在售', 'keyword': '核准'})
+            self.assertEqual(receipt['matchedProductIds'], [7], receipt)
+            self.assertEqual(receipt['candidates'][0]['productIds'], [7])
             return {'status': 'completed', 'tool_calls': []}
 
         with tempfile.TemporaryDirectory() as directory, patch(
@@ -494,11 +555,9 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 product_services=ProductServices(products, Mock(), catalog, Mock(), Mock()),
             )
 
-        catalog.query_catalog.assert_awaited_once_with(
-            company, [{'id': 7, 'name': '核准名称', 'salesStatus': 'on_sale'}],
-            sales_status='在售', keyword='核准', page_index=0, page_size=20, cross_directory=True,
-        )
-        self.assertEqual(result['delivery']['catalogGaps'], [{'productId': 7, 'status': 'partial'}])
+        gateway.fetch_page.assert_awaited_once()
+        self.assertEqual(json.loads(gateway.fetch_page.await_args.args[1]['body'])['like'], '核准')
+        self.assertEqual(result['delivery']['catalogGaps'], [])
 
     async def test_interrupted_disclosure_delivers_explicit_unsearched_scope(self):
         from baoxian_api.agent_runtime.upstream import DisclosureScope, run_upstream

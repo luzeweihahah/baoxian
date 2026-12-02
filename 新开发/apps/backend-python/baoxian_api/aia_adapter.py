@@ -159,7 +159,7 @@ class AiaAdapter:
 
     def list_catalogs(self) -> tuple[CatalogEntry, ...]:
         return tuple(CatalogEntry(status, label, DISCLOSURE + path, first_cursor=0,
-                                  supports_keyword=True, sales_status=status)
+                                  supports_keyword=True, sales_status=status, missing_is_failure=False)
                      for status, (label, path, _, _) in STATUS_QUERIES.items())
 
     async def read_page(self, query: CatalogQuery) -> CatalogPage:
@@ -183,7 +183,8 @@ class AiaAdapter:
                                             source_category=FOLLOW_UP_SERVICE),)
             ref = RowRef(entry.key, _row_key(entry.sales_status, name_key, raw), 'current')
             rows.append(CatalogRow(ref, raw['productName'], source, attachments, version_status='current',
-                                   version_evidence=version_evidence, row_index=row_index))
+                                   version_evidence=version_evidence, row_index=row_index, raw=raw,
+                                   receipt_key=ref.row_key))
         failures = [page.failure] if page.failure else []
         if invalid:
             failures.append(_invalid_row_failure(invalid))
@@ -192,7 +193,8 @@ class AiaAdapter:
                            failures=tuple(replace(failure, entry_key=entry.key, cursor=index, url=source.url)
                                           for failure in failures),
                            observed_count=len(page.rows), observed_cursor=page.observed_cursor,
-                           keyword_mode='server' if query.keyword else 'none')
+                           keyword_mode='server' if query.keyword else 'none', requested_url=ENDPOINT,
+                           content_type=page.content_type)
 
     async def _fetch_catalog_page(self, request_status, page_index, page_size, keyword):
         body = json.dumps({'like': keyword, 'status': request_status, 'page': {'pageSize': page_size, 'index': page_index}},

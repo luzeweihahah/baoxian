@@ -7,20 +7,21 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
-from urllib.parse import urlsplit
 from uuid import uuid4
 
-from ..aia_adapter import AiaAdapter, DOCUMENTS, STATUS_QUERIES, _page_failure
-from ..aia_identity import expand_catalog_products, project_catalog_candidate
 from ..association import AssociationAdapter, SourceUnavailableError
 from ..companies import MySQLCompanyService
 from ..company_disclosures import AiaCompanyDisclosures, PERIOD_ID
 from ..company_gateway import CompanyHttpGateway
-from ..company_registry import domain_matches
+from ..company_registry import CompanyRegistry, domain_matches, official_host
 from ..company_worker import CompanyDocumentProcessor, CompanyTaskCancelled, unconfirmed_identity_reasons
 from ..documents import DocumentService, NUMERIC_LAYOUT_TYPES
 from ..ingestion import normalize_product_name
-from ..official_identity import catalog_gap_marker, catalog_gap_proofs, row_terms_proof
+from ..official_catalog import CatalogAdapter
+from ..official_identity import (
+    catalog_gap_marker, catalog_gap_proofs, expand_catalog_products, project_catalog_candidate, row_terms_proof,
+)
+from ..product_catalog import ProductCatalog, candidate_reference, failure_receipt
 from ..products import MATERIAL_LABELS, MySQLProductService, ProductNotFoundError
 from .hermes_host import run_hermes
 
@@ -37,7 +38,7 @@ class ProductScope:
 class ProductServices:
     products: MySQLProductService
     association: AssociationAdapter
-    catalog: AiaAdapter
+    catalog: CompanyRegistry | CatalogAdapter
     processor: CompanyDocumentProcessor
     documents: DocumentService
 
@@ -72,18 +73,18 @@ _STRING = {'type': 'string'}
 _CANDIDATE = {'candidate_id': _STRING}
 
 
-async def _verified_aia_company(company_id, company_service):
+async def _trusted_company(company_id, company_service):
     if type(company_id) is not int or company_id < 1 or company_service is None:
-        raise ValueError('verified_aia_company_required')
+        return None
     companies = await asyncio.to_thread(company_service.list)
-    company = next((row for row in companies if row['id'] == company_id), None)
+    return next((row for row in companies if row['id'] == company_id), None)
+
+
+async def _verified_aia_company(company_id, company_service):
+    company = await _trusted_company(company_id, company_service)
     if company and company['name'] == '友邦人寿保险有限公司':
-        try:
-            site = urlsplit(company.get('officialSiteUrl') or '')
-            if site.scheme in ('http', 'https') and domain_matches(site.hostname or '', 'aia.com.cn'):
-                return company
-        except ValueError:
-            pass
+        if (host := official_host(company)) and domain_matches(host, 'aia.com.cn'):
+            return company
     raise ValueError('verified_aia_company_required')
 
 
@@ -92,6 +93,8 @@ class _ProductTask:
         self.scope, self.services, self.output = scope, services, output
         self.products = None
         self.catalog_products = None
+        self.catalog = None
+        self.full_catalog_gaps = set()
         self.resolved_catalog = {}
         self.catalog_pages = {}
         self.row_checks = {}
@@ -142,6 +145,7 @@ class _ProductTask:
         )
         if current != self.catalog_products:
             self.catalog_products = current
+            self.catalog = ProductCatalog(self.services.catalog, self.scope.company, current)
             self.catalog_pages.clear()
             self.resolved_catalog.clear()
         writable_ids = {product['id'] for product in current}.intersection(self.scope.product_ids)
@@ -152,7 +156,7 @@ class _ProductTask:
         scoped = [project_catalog_candidate(failure, writable_ids) for failure in failures]
         for failure in scoped:
             if failure['productIds']:
-                self.attachment_failures[(failure['sourceRef']['rowKey'], failure['type'])] = failure
+                self.attachment_failures[candidate_reference(failure)] = failure
         return [failure for failure in scoped if failure['productIds']]
 
     def _catalog_failure_outcomes(self, page_failures, attachment_failures, writable_ids):
@@ -163,16 +167,17 @@ class _ProductTask:
         }
         outcomes.update({
             (product_id, failure['type']): ('search_failed', f"{failure['url']}: {failure['message']}")
-            for failure in attachment_failures for product_id in failure['productIds']
+            for failure in attachment_failures if failure.get('versionStatus') != 'historical'
+            for product_id in failure['productIds']
         })
         return outcomes
 
     async def _catalog_absences(self, query):
         scope = query['queryScope']
-        if query['failure'] or scope['keyword']:
+        if query['failure'] or scope['keyword'] or query['catalogCoverage'] == 'targeted':
             return {}, {}
         page_size = scope['pageSize']
-        for status in STATUS_QUERIES:
+        for status in self.catalog.statuses:
             total = self.catalog_pages.get((status, 0, page_size), {}).get('totalPages')
             if total is None:
                 return {}, {}
@@ -180,10 +185,16 @@ class _ProductTask:
                 receipt = self.catalog_pages.get((status, index, page_size))
                 if not receipt or receipt['failure'] or receipt['totalPages'] != total:
                     return {}, {}
-        resolved, _ = await self._resolve_catalog(page_size)
+        resolved, _ = await self._resolve_catalog(page_size, writable_ids=set(scope['productIds']), publish=False)
         query['unconfirmedOfficialIdentities'] = [
             item for item in resolved['unconfirmedOfficialIdentities'] if item['productId'] in scope['productIds']
         ]
+        if not resolved['coverageComplete']:
+            if resolved['pageFailures']:
+                self.full_catalog_gaps.update(scope['productIds'])
+            failures = self._record_attachment_failures(resolved['attachmentFailures'], set(scope['productIds']))
+            return self._catalog_failure_outcomes(resolved['pageFailures'], failures, set(scope['productIds'])), {}
+        self.full_catalog_gaps.difference_update(scope['productIds'])
         outcomes = self._catalog_gap_outcomes(resolved, scope['productIds'])
         proofs = catalog_gap_proofs(resolved['candidates'], (
             key for key, (status, _) in outcomes.items() if status == 'not_found'
@@ -251,36 +262,24 @@ class _ProductTask:
         return {**result, 'products': products, 'sourceUrl': records[0]['sourceUrl'] if records else source_url,
                 'status': 'page_read', 'queryScope': scope, 'pageRecordCount': len(records)}
 
-    async def query_product_catalog(self, sales_status, page_index=0, page_size=20, keyword=''):
+    async def query_product_catalog(self, sales_status, page_index=0, page_size=20, keyword='', catalog_ref=None):
         await self._validate_crawl_task()
         writable_ids = await self._refresh_catalog_products()
         result = await self._read_source(
-            self.services.catalog.query_catalog, self.scope.company, self.catalog_products, sales_status=sales_status,
-            page_index=page_index, page_size=page_size, keyword=keyword, cross_directory=True,
+            self.catalog.query, sales_status, page_index, page_size, keyword, writable_ids, catalog_ref,
         )
-        if not keyword:
+        self.resolved_catalog.clear()
+        if not keyword and catalog_ref is None:
             key = sales_status, page_index, page_size
             if result['status'] in ('complete', 'partial'):
                 self.catalog_pages[key] = result
             else:
                 self.catalog_pages.pop(key, None)
-            self.resolved_catalog.clear()
-        identity_rows = {row['rowKey']: row['nameKey'] for row in result.get('identityRows', [])}
-        result = {key: value for key, value in result.items() if key != 'identityRows'}
-        for field in ('matchedProductIds', 'notFoundProductIds', 'unsearchedProductIds'):
-            result[field] = [product_id for product_id in result[field] if product_id in writable_ids]
-        query_scope = {**result['queryScope'], 'productIds': [
-            product_id for product_id in result['queryScope']['productIds'] if product_id in writable_ids
-        ]}
-        result['queryScope'] = query_scope
-        if result['failure']:
-            result['failure'] = {**result['failure'], 'productIds': query_scope['productIds'], 'queryScope': query_scope}
         candidates = []
         for candidate in result['candidates']:
             candidate = project_catalog_candidate(candidate, writable_ids)
             if candidate['productIds']:
-                candidate = {**candidate, 'matchStatus': 'provisional',
-                             'identityName': identity_rows[candidate['sourceRef']['rowKey']]}
+                candidate = {**candidate, 'matchStatus': 'provisional'}
             candidate_id = sha256(_json_bytes(candidate)).hexdigest()
             self.candidates[candidate_id] = candidate
             candidates.append(self._candidate_receipt(candidate_id))
@@ -300,15 +299,16 @@ class _ProductTask:
         return {'candidateId': candidate_id, **{key: value for key, value in candidate.items()
                                                if key != 'snapshotHtml'}}
 
-    async def _resolve_catalog(self, page_size, name_key=None, *, writable_ids=None):
+    async def _resolve_catalog(self, page_size, name_key=None, *, writable_ids, publish=True):
         cache_key = page_size, name_key
         if cache_key not in self.resolved_catalog:
             result = await self._read_source(
-                self.services.catalog.discover_documents, self.scope.company, self.catalog_products, page_size=page_size,
-                page_reader=self._read_catalog_page, name_key=name_key,
+                self.catalog.resolve, page_size=page_size, name_key=name_key, writable_ids=writable_ids,
             )
-            decisions = {(item['sourceRef']['rowKey'], item['type']): item for item in result['candidates']}
-            if writable_ids is not None:
+            decisions = {}
+            for item in result['identityCandidates']:
+                decisions.setdefault(candidate_reference(item), []).append(item)
+            if publish:
                 failures = self._record_attachment_failures(result['attachmentFailures'], writable_ids)
                 outcomes = self._catalog_gap_outcomes(result, writable_ids, pending_only=True)
                 outcomes.update(self._catalog_failure_outcomes(result['pageFailures'], failures, writable_ids))
@@ -317,46 +317,29 @@ class _ProductTask:
         return self.resolved_catalog[cache_key]
 
     async def _resolve_candidate(self, candidate, writable_ids):
-        source_ref = candidate['sourceRef']
-        page_size = source_ref['pageSize']
+        source_ref = candidate.get('sourceRef', {})
+        page_size = source_ref.get('pageSize', 20)
         resolved = self.resolved_catalog.get((page_size, None))
         if resolved is None:
             resolved = await self._resolve_catalog(
-                page_size, candidate['identityName'], writable_ids=writable_ids,
+                page_size, candidate.get('identityName'), writable_ids=writable_ids,
             )
         result, decisions = resolved
-        decision = decisions.get((source_ref['rowKey'], candidate['type']))
+        matches = decisions.get(candidate_reference(candidate), ())
+        decision = next((item for item in matches if item['downloadUrl'] == candidate['downloadUrl']), None)
         if decision is None:
             return {**candidate, 'matchStatus': 'ambiguous', 'matchEvidence': {
-                'reason': 'catalog_row_unconfirmed', 'rowKey': source_ref['rowKey'],
+                'reason': 'catalog_row_unconfirmed', 'rowKey': source_ref.get('rowKey'),
                 'catalogFailures': result['pageFailures'],
             }}
-        resolved_candidate = {**candidate, 'productIds': decision['productIds'],
-                              'matchStatus': decision['matchStatus'], 'matchEvidence': decision['matchEvidence']}
-        resolved_candidate.pop('identityCandidateProductIds', None)
-        for field in ('rowTerms', 'expectedSha256'):
-            if field in decision:
-                resolved_candidate[field] = decision[field]
-        return project_catalog_candidate(resolved_candidate, writable_ids)
-
-    async def _read_catalog_page(self, company, products, *, sales_status, page_index, page_size, cross_directory):
-        key = sales_status, page_index, page_size
-        if key not in self.catalog_pages:
-            receipt = await self.services.catalog.query_catalog(
-                company, products, sales_status=sales_status, page_index=page_index,
-                page_size=page_size, cross_directory=cross_directory,
-            )
-            if receipt['status'] not in ('complete', 'partial'):
-                return receipt
-            self.catalog_pages[key] = receipt
-        return self.catalog_pages[key]
+        return project_catalog_candidate(decision, writable_ids)
 
     async def acquire_product_document(self, candidate_id):
         if not isinstance(candidate_id, str) or candidate_id not in self.candidates:
             raise ValueError('candidate_must_come_from_task_catalog')
         await self._validate_crawl_task()
         candidate = self.candidates[candidate_id]
-        if candidate['matchStatus'] != 'provisional':
+        if candidate.get('matchStatus') != 'provisional':
             raise ValueError('candidate_has_no_task_product')
         writable_ids = await self._refresh_catalog_products()
         candidate = project_catalog_candidate(candidate, writable_ids)
@@ -417,12 +400,12 @@ class _ProductTask:
             _tool(self.lookup_product_index, 'Read approved local products, current sources and latest official results.'),
             _tool(self.read_association_index, 'Read one association index page and return task matches and the next cursor.',
                   {'category': _STRING, 'cursor': _STRING}, required=('category',)),
-            _tool(self.query_product_catalog, 'Read one official AIA catalog page. Name candidates are provisional. Use the same keyword and page size when following nextPageIndex.', {
-                'sales_status': {'type': 'string', 'enum': list(STATUS_QUERIES)},
+            _tool(self.query_product_catalog, 'Read one official catalog page, usually 在售 or 停售. Use 产品资料 for a targeted HTML catalog. Pass catalog_ref from childCatalogs for linked directories. Name candidates are provisional. Follow nextPageIndex with the same keyword and page size.', {
+                'sales_status': _STRING,
                 'page_index': {'type': 'integer', 'minimum': 0},
-                'page_size': {'type': 'integer', 'minimum': 1, 'maximum': 100}, 'keyword': _STRING,
+                'page_size': {'type': 'integer', 'minimum': 1, 'maximum': 100}, 'keyword': _STRING, 'catalog_ref': _STRING,
             }, required=('sales_status',)),
-            _tool(self.acquire_product_document, 'Resolve a catalog candidateId against both directories and association filing evidence before acquiring its original. Read the decision and source in the receipt.',
+            _tool(self.acquire_product_document, 'Resolve a catalog candidateId against the official directories and association filing evidence before acquiring its original. Read the decision and source in the receipt.',
                   _CANDIDATE, required=('candidate_id',)),
             _tool(self.prepare_numeric_handoff, 'Read back a linked cash-value or premium-rate PDF and export its same-source mapping-input-v1 layout.',
                   _CANDIDATE, required=('candidate_id',)),
@@ -432,11 +415,13 @@ class _ProductTask:
         # Keep the reported totals across retries. Use the latest receipt per page for coverage.
         groups = {}
         for query in self.catalog_queries:
+            if query['catalogCoverage'] == 'child':
+                continue
             scope = query['queryScope']
             key = (scope['salesStatus'], scope['keyword'], scope['pageSize'], tuple(scope['productIds']))
             groups.setdefault(key, []).append(query)
         searched, failed, matched = set(), set(), set()
-        complete = {status: set() for status in STATUS_QUERIES}
+        complete = {status: set() for status in self.catalog.statuses} if self.catalog else {}
         conflicts = []
         for (sales_status, _, _, ids), queries in groups.items():
             covered_ids = set(ids)
@@ -460,19 +445,21 @@ class _ProductTask:
                     failed.update(ids)
                     for page in mismatches:
                         actual = page['totalPages']
-                        conflicts.append(_page_failure(
+                        conflicts.append(failure_receipt(
                             page, 'pagination_mismatch', f'第 {reference_index + 1} 页报告 {expected} 页，当页报告 {actual} 页',
                             referencePageIndex=reference_index, expectedTotalPages=expected, actualTotalPages=actual,
                         ))
                     continue
-            if total is not None and len(good_pages) >= max(1, total) and all(
+            if queries[-1]['catalogCoverage'] == 'catalog' and total is not None and len(good_pages) >= max(1, total) and all(
                 index in good_pages for index in range(max(1, total))
             ):
                 complete[sales_status].update(covered_ids)
-        complete_ids = set.intersection(*complete.values())
+        complete_ids = set.intersection(*complete.values()) if complete else set()
+        complete_ids.difference_update(self.full_catalog_gaps)
+        failed.update(self.full_catalog_gaps)
         gaps = [{'productId': product_id, 'status': (
             'out_of_scope' if product_id in self.out_of_scope_ids else
-            'not_found' if product_id in complete_ids else 'query_failed' if product_id in failed
+            'not_found' if product_id in complete_ids and product_id not in failed else 'query_failed' if product_id in failed
             else 'partial' if product_id in searched else 'unsearched'
         )} for product_id in self.scope.product_ids if product_id not in matched or product_id in self.out_of_scope_ids]
         return gaps, conflicts
@@ -489,10 +476,10 @@ class _ProductTask:
                                    if item.get('attributionStatus') == 'pending'],
             'downloadFailures': self.download_failures,
             'attachmentFailures': list(self.attachment_failures.values()),
-            'materialGaps': [{'productId': product_id, 'types': [kind for _, kind in DOCUMENTS
+            'materialGaps': [{'productId': product_id, 'types': [kind for kind in MATERIAL_LABELS
                               if (product_id, kind) not in linked]}
                              for product_id in self.scope.product_ids if any(
-                                 (product_id, kind) not in linked for _, kind in DOCUMENTS)],
+                                 (product_id, kind) not in linked for kind in MATERIAL_LABELS)],
             'numericHandoffs': list(self.handoffs.values()),
         }
 
@@ -570,7 +557,7 @@ async def run_upstream(goal, *, scope, task_id, provider_config, output_dir,
     """Run Hermes in the caller's isolated Hermes environment and save its delivery manifest.
 
     Inject live resources on the calling loop. The caller owns those resources,
-    including their closing. Resolve the local AIA company ID through the trusted
+    including their closing. Resolve the local company ID through the trusted
     product company registry. Use a fresh per-task output directory. Product
     acquisition uses the optional existing crawl task context without driving its
     Worker lifecycle. Business deliveries and Hermes exit status are recorded separately.
@@ -579,7 +566,9 @@ async def run_upstream(goal, *, scope, task_id, provider_config, output_dir,
     if isinstance(scope, ProductScope) and product_services is not None:
         if not scope.product_ids or any(type(product_id) is not int or product_id < 1 for product_id in scope.product_ids):
             raise ValueError('positive_product_ids_required')
-        company = await _verified_aia_company(scope.company.get('id'), company_service)
+        company = await _trusted_company(scope.company.get('id'), company_service)
+        if not company or not official_host(company):
+            raise ValueError('verified_official_company_required')
         scope = replace(scope, company=company)
         task = _ProductTask(scope, product_services, output)
         context = {'company': {key: scope.company.get(key) for key in ('id', 'name', 'officialSiteUrl')},

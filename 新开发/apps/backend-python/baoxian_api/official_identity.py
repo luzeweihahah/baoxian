@@ -12,7 +12,8 @@ from .company_adapter import normalize_text
 
 def row_terms_proof(candidate):
     if candidate.get('matchStatus') == 'matched' and candidate.get('rowTerms'):
-        return candidate['matchEvidence']['rowKey'], candidate['rowTerms']['sha256']
+        row_key = (candidate.get('sourceRef') or {}).get('rowKey') or candidate['matchEvidence']['rowKey']
+        return row_key, candidate['rowTerms']['sha256']
     return None
 
 
@@ -157,16 +158,16 @@ def project_catalog_candidate(candidate, writable_ids):
     identity_ids = candidate['productIds']
     product_ids = [product_id for product_id in identity_ids if product_id in writable_ids]
     if identity_ids != product_ids:
-        return {**candidate, 'productIds': product_ids, 'identityCandidateProductIds': identity_ids}
+        return {**candidate, 'productIds': product_ids, 'identityCandidateProductIds': candidate.get('identityCandidateProductIds', identity_ids)}
     return candidate
 
 
-async def read_official_filing(gateway, url, *, inspect=inspect_terms_pdf):
+async def read_official_filing(gateway, url, *, inspect=None):
     result = await gateway.fetch_pdf(url)
     if not result['ok']:
         return {'status': 'failed', 'homepage': {'source_url': url, 'page': 1,
                                                  'reason': result['reason'], 'message': result['message']}}
-    return await asyncio.to_thread(inspect, result['body'], result['finalUrl'])
+    return await asyncio.to_thread(inspect or inspect_terms_pdf, result['body'], result['finalUrl'])
 
 
 async def _probe_terms(urls, read_filing, cache):
@@ -221,13 +222,15 @@ def candidate_terms_checks(candidate):
 FORMAL_ATTACHMENT_TYPES = frozenset(('clause', 'prospectus', 'rate_table', 'cash_value_table'))
 
 
-def _catalog_identity_row(row, receipt_location, sales_status):
+def catalog_page_row(row, receipt_location, sales_status):
     query = receipt_location
+    identity_key = row.ref.identity_key()
     source_ref = {
         'entryUrl': query.entry.url, 'catalogKey': row.ref.catalog_key,
-        'rowKey': row.ref.identity_key(), 'officialRowKey': row.ref.row_key, 'versionKey': row.ref.version_key,
+        'rowKey': row.receipt_key or identity_key, 'officialRowKey': row.ref.row_key, 'versionKey': row.ref.version_key,
+        'rowVersionRef': identity_key,
         'pageIndex': query.cursor, 'pageSize': query.page_size, 'keyword': query.keyword,
-        'rowIndex': row.row_index,
+        'rowIndex': row.row_index, 'requestStatus': query.entry.label,
     }
     if row.parent:
         source_ref['parentRef'] = asdict(row.parent)
@@ -253,14 +256,15 @@ def _catalog_identity_row(row, receipt_location, sales_status):
             candidates.append(candidate)
             if attachment.kind == 'clause':
                 terms.append(attachment.url)
-        elif attachment.kind in FORMAL_ATTACHMENT_TYPES and attachment.status in ('missing', 'invalid', 'available'):
+        elif attachment.kind in FORMAL_ATTACHMENT_TYPES and (attachment.status in ('invalid', 'available')
+                or (query.entry.missing_is_failure and attachment.status == 'missing')):
             missing = attachment.status == 'missing'
             failures.append({**material, 'url': row.source.url, 'status': 'search_failed',
                              'fieldStatus': attachment.status,
                              'code': 'missing_attachment' if missing else 'invalid_attachment',
                              'message': f'官网附件字段 {attachment.field} 缺失' if missing else
                                         f'官网附件字段 {attachment.field} 无法解析为下载地址'})
-    return {'nameKey': normalize_text(row.name), 'rowKey': source_ref['rowKey'], 'sourceRef': source_ref,
+    return {'nameKey': normalize_text(row.name), 'rowKey': identity_key, 'sourceRef': source_ref,
             'termsUrl': terms[0] if terms else None, 'termsUrls': terms, 'candidates': candidates,
             'attachmentFailures': failures, 'materials': materials}
 
@@ -315,10 +319,13 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
     failures, locations, pages, statuses = [], {}, [], []
     for coverage in catalog.coverage:
         for query, page in coverage.pages:
-            if page.source.url not in pages:
-                pages.append(page.source.url)
-            if query.entry.sales_status and query.entry.sales_status not in statuses:
-                statuses.append(query.entry.sales_status)
+            page_read = (not page.failures or page.rows or page.reported_total is not None
+                         or page.reported_pages is not None)
+            if page_read:
+                if page.source.url not in pages:
+                    pages.append(page.source.url)
+                if query.entry.sales_status and query.entry.sales_status not in statuses:
+                    statuses.append(query.entry.sales_status)
             for row in page.rows:
                 locations.setdefault(id(row), query)
         for failure in coverage.failures:
@@ -326,7 +333,8 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
                              'catalogKey': failure.entry_key, 'pageIndex': failure.cursor,
                              'parentRef': asdict(failure.parent) if failure.parent else None,
                              'productIds': product_ids, 'details': dict(failure.details)})
-    if not catalog.complete and not failures and catalog.coverage:
+    if (not catalog.complete and not failures and catalog.coverage
+            and not all(scope.entry.scoped for scope in catalog.coverage)):
         failures.append({'code': 'incomplete_catalog_scope', 'message': '本轮查询未覆盖完整官网目录',
                          'url': catalog.coverage[0].entry.url, 'productIds': product_ids})
 
@@ -334,9 +342,11 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
     row_names = set()
     for row in catalog.rows:
         location = locations[id(row)]
-        identity_row = _catalog_identity_row(row, location, location.entry.sales_status)
-        row_names.add(identity_row['nameKey'])
+        identity_row = catalog_page_row(row, location, location.entry.sales_status)
         materials.extend(identity_row['materials'])
+        if row.parent is not None and row.version_status == 'unknown' and not row.attachments:
+            continue  # An evidence-only child does not represent a competing product or version.
+        row_names.add(identity_row['nameKey'])
         if row.version_status == 'historical':
             historical.append((identity_row, row.parent))
         else:
@@ -366,7 +376,7 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
 
     official = project([*candidates, *history])
     for material in materials:
-        decision = decisions.get(material['sourceRef']['rowKey'])
+        decision = decisions.get(material['sourceRef']['rowVersionRef'])
         matched, ids, evidence, _ = decision if decision else (False, [], None, None)
         material.update(productIds=[product_id for product_id in ids if product_id in writable_ids],
                         matchStatus='matched' if matched else 'ambiguous' if ids else 'unmatched',
@@ -375,6 +385,7 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
         'coverageComplete': catalog.complete,
         'candidates': [item for item in official if item['type'] in FORMAL_ATTACHMENT_TYPES],
         'disclosureCandidates': official,
+        'identityCandidates': [item for item in (*candidates, *history) if item['type'] in FORMAL_ATTACHMENT_TYPES],
         'searchedPages': pages,
         'searchedSalesStatuses': statuses,
         'searchedProductIds': product_ids if catalog.coverage and pages else [],

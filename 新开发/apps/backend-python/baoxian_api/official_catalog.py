@@ -59,6 +59,8 @@ class CatalogRow:
     version_evidence: Mapping[str, object] | None = None
     parent: RowRef | None = None
     row_index: int | None = None
+    raw: Mapping[str, object] | None = None
+    receipt_key: str | None = None  # Stable key already used in persisted task proofs.
 
     def _content(self):
         # All fields that identify or describe the disclosure, excluding its page location.
@@ -75,6 +77,8 @@ class CatalogEntry:
     sales_status: str | None = None
     sequential_pages: bool = True
     params: Mapping[str, object] = field(default_factory=dict)
+    scoped: bool = False
+    missing_is_failure: bool = True
 
 
 @dataclass(frozen=True)
@@ -115,6 +119,10 @@ class CatalogPage:
     observed_count: int | None = None
     observed_cursor: Cursor = None
     keyword_mode: Literal['none', 'server', 'local'] = 'none'
+    requested_url: str | None = None
+    content_type: str | None = None
+    scoped_candidates: tuple[dict, ...] = ()
+    source_pages: tuple[str, ...] = ()
 
 
 class CatalogAdapter(Protocol):
@@ -298,4 +306,4 @@ class CatalogReader:
             coverage.append(CatalogCoverage(entry, parent, tuple(pages), tuple(failures), observed,
                                            min(totals) if len(totals) == 1 else None,
                                            min(counts) if len(counts) == 1 else None, terminal))
-        return CatalogResult(tuple(coverage), tuple(rows), len(selected) == len(roots) and not keyword)
+        return CatalogResult(tuple(coverage), tuple(rows), len(selected) == len(roots) and not keyword and not any(entry.scoped for entry in selected))

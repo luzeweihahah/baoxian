@@ -174,7 +174,7 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
                     'homepage': {'sha256': hashlib.sha256(b'%PDF-example').hexdigest()}}
 
         adapter = AiaAdapter(Mock(fetch_page=AsyncMock(side_effect=fetch)))
-        adapter._read_filing = AsyncMock(side_effect=read_filing)
+        adapter.read_filing = AsyncMock(side_effect=read_filing)
         return adapter
 
     def _assert_empty_rates(self, products):
@@ -348,7 +348,7 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_worker_hash_failure_does_not_replace_newer_task_results(self):
         adapter, processor = self._changed_catalog()
-        adapter._read_filing.side_effect = lambda url: {
+        adapter.read_filing.side_effect = lambda url: {
             'status': 'homepage_only', 'homepage': {'sha256': hashlib.sha256(b'%PDF-example').hexdigest()},
             'normalized': ('友邦人寿[2026]年金保险013号' if self.stopped_name in url
                            else '友邦人寿[2026]年金保险011号'),
