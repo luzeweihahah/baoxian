@@ -180,6 +180,16 @@ def _cursor_failure(query, page, seen):
     return None
 
 
+def _terminal_count_failure(query, page, observed, page_count, totals, counts):
+    if ((totals and observed not in totals)
+            or (counts and page_count not in counts
+                and not (counts == {0} and page_count == 1 and observed == 0))):
+        return _failure(query, page.source, 'terminal_count_mismatch', '遍历结果与官网报告的总量不一致',
+                        observedRows=observed, observedPages=page_count,
+                        reportedTotals=sorted(totals), reportedPages=sorted(counts))
+    return None
+
+
 class CatalogReader:
     """One reader per task. Cached pages can be reread with refresh=True or clear_cache()."""
 
@@ -210,6 +220,17 @@ class CatalogReader:
             page = self._pages[key]
         failures = tuple(replace(failure, entry_key=query.entry.key, cursor=query.cursor, parent=query.parent,
                                  url=failure.url or page.source.url) for failure in page.failures)
+        size = page.observed_count if page.observed_count is not None else len(page.rows)
+        # Validate the source counts before local keyword filtering changes the visible rows.
+        # A first terminal page is a whole directory; later pages need walk's aggregate counts.
+        if not failures and page.next_cursor is None and (
+                query.cursor == query.entry.first_cursor or (size == 0 and (page.reported_total or 0) > 0)):
+            failure = _terminal_count_failure(
+                query, page, size, 1,
+                {page.reported_total} if page.reported_total is not None else set(),
+                {page.reported_pages} if page.reported_pages is not None else set())
+            if failure:
+                failures += (failure,)
         if local:
             parent_refs = {row.ref for row in page.rows if query.keyword in row.name}
             return replace(page, rows=tuple(row for row in page.rows if row.ref in parent_refs),
@@ -294,13 +315,10 @@ class CatalogReader:
                     break
                 if page.next_cursor is None:
                     terminal = not page.failures
-                    if terminal and (
-                        (totals and observed not in totals)
-                        or (counts and len(pages) not in counts and not (counts == {0} and len(pages) == 1 and observed == 0))
-                    ):
-                        failures.append(_failure(query, page.source, 'terminal_count_mismatch', '遍历结果与官网报告的总量不一致',
-                                                 observedRows=observed, observedPages=len(pages),
-                                                 reportedTotals=sorted(totals), reportedPages=sorted(counts)))
+                    if terminal:
+                        failure = _terminal_count_failure(query, page, observed, len(pages), totals, counts)
+                        if failure:
+                            failures.append(failure)
                     break
                 cursor = page.next_cursor
             coverage.append(CatalogCoverage(entry, parent, tuple(pages), tuple(failures), observed,

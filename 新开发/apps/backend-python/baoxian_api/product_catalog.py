@@ -119,6 +119,8 @@ class ProductCatalog:
             total = ceil(page.reported_total / page_size)
         if total is None and not page.failures and page.next_cursor is None:
             total = page_index + 1
+        # CatalogReader checks terminal source counts before keyword filtering. Its
+        # structured failures must also gate negative coverage for single-page queries.
         complete = page_index == 0 and page.next_cursor is None and not page.failures
         receipt = {
             'status': ('unsearched' if not writable_ids else 'failed' if page.failures
