@@ -30,7 +30,8 @@ from baoxian_api.review_reporter import MySQLReviewReporter
 from baoxian_api.company_worker import CompanyDocumentProcessor, CompanyTaskCancelled
 
 
-AIA_REGISTRATION, CHINALIFE_REGISTRATION = REGISTRATIONS
+AIA_REGISTRATION = next(item for item in REGISTRATIONS if item.legal_name == '友邦人寿保险有限公司')
+CHINALIFE_REGISTRATION = next(item for item in REGISTRATIONS if item.legal_name == '中国人寿保险股份有限公司')
 
 
 def china_product(name, clause):
