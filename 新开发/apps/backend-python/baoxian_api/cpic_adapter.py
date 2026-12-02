@@ -74,7 +74,11 @@ class CpicLifeAdapter:
                     # Retain redirect evidence without replacing the original cell href.
                 except Exception as error:
                     status = 'invalid'
-                    failures.append(CatalogFailure('attachment_resolution_error', str(error), url=target))
+                    diagnostic = {'code': 'attachment_resolution_error', 'message': str(error), 'url': target}
+                    raw = {**(raw if isinstance(raw, dict) else {'href': raw, 'detailUrl': target}),
+                           'diagnostic': diagnostic}
+                    failures.append(CatalogFailure(diagnostic['code'], diagnostic['message'], url=target,
+                                                   details={'kind': kind, 'itemKey': str(index)}))
                     target = None
             items.append(Attachment(kind, str(index), kind, status, raw, target,
                                     cell.get_text(' ', strip=True)))
@@ -117,9 +121,14 @@ class CpicLifeAdapter:
             if not name:
                 failures.append(CatalogFailure('invalid_row', '产品名称或条款链接缺失', details={'rowIndex': index}))
                 continue
-            attachments = []
+            attachments, resolution_failures = [], []
             for heading, kind in FIELDS:
-                attachments.extend(await self._attachments(columns[heading], kind, source, failures))
+                attachments.extend(await self._attachments(columns[heading], kind, source, resolution_failures))
+            # A broken ancillary file does not make an otherwise read catalog
+            # incomplete. Invalid fields still project to attachmentFailures.
+            # Without a usable clause link, retain the conservative page failure.
+            has_clause = any(a.kind == 'clause' and a.status == 'available' and a.url for a in attachments)
+            failures.extend(f for f in resolution_failures if not has_clause or f.details['kind'] == 'clause')
             evidence = {heading: cell.get_text(' ', strip=True) for heading, cell in columns.items()
                         if heading not in required and heading != '序号'}
             evidence['directory'] = entry.label

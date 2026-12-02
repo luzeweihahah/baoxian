@@ -1,9 +1,12 @@
 from pathlib import Path
 import re
+import tempfile
 import unittest
 
 from baoxian_api.cpic_adapter import CpicLifeAdapter
 from baoxian_api.official_catalog import CatalogQuery, CatalogReader
+from baoxian_api.product_catalog import ProductCatalog
+from baoxian_api.catalog_acceptance import _manifest, _report, _save_receipt
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'cpic'
 
@@ -17,6 +20,30 @@ class Gateway:
         self.requests.append(url)
         name = 'prospectus' if '/c/2023-06-15/' in url else self.name
         return {'url': url, 'html': (FIXTURES / (name + '.html')).read_text(encoding='utf8')}
+
+
+class BrokenDetailGateway(Gateway):
+    def __init__(self, broken_id='108506'):
+        super().__init__()
+        self.broken_id = broken_id
+
+    async def fetch_page(self, url):
+        if '/c/' in url:
+            return {'url': url, 'html': '<html>历史版本信息<table id="example"></table></html>'}
+        page = await super().fetch_page(url)
+        page['html'] = re.sub(r'href="[^"]*' + self.broken_id + r'[^"]*"',
+                              'href="/c/2025-09-04/1875130.shtml"', page['html'])
+        page['html'] = page['html'].replace('<a href="index_2.shtml">下一页</a> 第 /2页', ' 第 /1页')
+        return page
+
+
+class OneRootAdapter(CpicLifeAdapter):
+    def list_catalogs(self):
+        return super().list_catalogs()[:1]
+
+    async def read_filing(self, url):
+        code = 'A' if '/108503.pdf' in url else 'B'
+        return {'status': 'homepage_only', 'normalized': code, 'homepage': {'sha256': code * 64}}
 
 
 class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
@@ -107,8 +134,10 @@ class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page.rows[0].attachments[1].status, 'available')
         self.assertIn('.pdf?oldName=', page.rows[0].attachments[1].url)
         self.assertEqual(page.rows[0].attachments[3].status, 'invalid')
-        self.assertEqual(page.failures[0].code, 'attachment_resolution_error')
-        self.assertIn('403', page.failures[0].message)
+        self.assertEqual(page.failures, ())
+        diagnostic = page.rows[0].attachments[3].raw['diagnostic']
+        self.assertEqual(diagnostic['code'], 'attachment_resolution_error')
+        self.assertIn('403', diagnostic['message'])
 
     async def test_public_walk_retains_parent_links_and_detects_repeated_pages(self):
         class HistoryGateway(Gateway):
@@ -146,6 +175,51 @@ class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
         attachment = page.rows[0].attachments[3]
         self.assertEqual(attachment.status, 'invalid')
         self.assertIn('历史版本信息', attachment.raw['snapshot'])
+
+    async def test_product_catalog_scopes_nonclause_failures_and_original_gaps(self):
+        adapter = OneRootAdapter(BrokenDetailGateway())
+        rows = (await adapter.read_page(CatalogQuery(adapter.list_catalogs()[0]))).rows
+        products = [{'id': index, 'name': row.name, 'filingEvidence': [
+            {'filing': {'status': 'verified', 'normalized': code}}]}
+            for index, row, code in zip((1, 2), rows, ('A', 'B'))]
+        catalog = ProductCatalog(adapter, {'id': 35}, products)
+        receipt = await catalog.resolve()
+        self.assertTrue(receipt['coverageComplete'])
+        self.assertEqual(receipt['pageFailures'], [])
+        normal = [c for c in receipt['candidates'] if c['productIds'] == [2]]
+        self.assertTrue(normal)
+        self.assertTrue(all(c['matchStatus'] == 'matched' and
+                            c['matchEvidence']['reason'] == 'exact_filing_match' for c in normal))
+        failure, = receipt['attachmentFailures']
+        self.assertEqual((failure['productIds'], failure['type'], failure['fieldStatus']),
+                         ([1], 'prospectus', 'invalid'))
+        self.assertEqual(failure['raw']['detailUrl'], 'https://www.cpic.com.cn/c/2025-09-04/1875130.shtml')
+        self.assertEqual(failure['raw']['diagnostic']['code'], 'attachment_resolution_error')
+        self.assertIn('历史版本信息', failure['raw']['snapshot'])
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            result = await CatalogReader(adapter).walk()
+            manifest = _manifest(result, {'company': 'CP'}, directory)
+            invalid, = [r for r in manifest['references'] if r['attachment']['status'] == 'invalid']
+            _save_receipt(directory, invalid, {'status': 'unresolved', 'reason': 'invalid'})
+            report = _report(directory, manifest)
+            self.assertTrue(report['catalogComplete'])
+            self.assertFalse(report['complete'])
+            self.assertIn({'id': invalid['id'], 'reason': 'invalid',
+                           'receipt': 'receipts/' + invalid['id'] + '.json'}, report['unresolved'])
+
+    async def test_clause_redirect_failure_still_blocks_catalog_identity(self):
+        adapter = OneRootAdapter(BrokenDetailGateway('108503'))
+        result = await CatalogReader(adapter).walk()
+        self.assertFalse(result.complete)
+        self.assertEqual(result.failures[0].code, 'attachment_resolution_error')
+        normal = result.rows[1]
+        catalog = ProductCatalog(adapter, {'id': 35}, [{'id': 2, 'name': normal.name,
+            'filingEvidence': [{'filing': {'status': 'verified', 'normalized': 'B'}}]}])
+        receipt = await catalog.resolve()
+        self.assertTrue(receipt['pageFailures'])
+        self.assertTrue(all(c['matchEvidence']['reason'] == 'incomplete_catalog'
+                            for c in receipt['candidates']))
 
 
 if __name__ == '__main__':
