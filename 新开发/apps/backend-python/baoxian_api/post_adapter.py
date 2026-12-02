@@ -69,7 +69,8 @@ class PostLifeAdapter:
                 continue
             ref = RowRef(entry.key, target, target)
             rows.append(CatalogRow(ref, name, source, row_index=index,
-                                   raw={'detailUrl': target, 'salesStatus': entry.sales_status}))
+                                   raw={'detailUrl': target, 'salesStatus': entry.sales_status},
+                                   identity_role='navigation'))
             child = CatalogEntry(entry.key + ':detail', name, target, sales_status=entry.sales_status,
                                  params={'detail': True, 'name': name})
             children.append(ChildCatalogRef(child, ref))

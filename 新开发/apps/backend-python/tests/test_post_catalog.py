@@ -2,6 +2,8 @@ import unittest
 from pathlib import Path
 from baoxian_api.post_adapter import PostLifeAdapter
 from baoxian_api.official_catalog import CatalogQuery, CatalogReader
+from baoxian_api.official_identity import resolve_catalog
+from bs4 import BeautifulSoup
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'post'
 
@@ -15,6 +17,75 @@ class Gateway:
         return {'url': url, 'html': self.body if self.body is not None else (FIXTURES / name).read_text(encoding='utf-8'), 'contentType': 'text/html'}
 
 class PostCatalogTest(unittest.IsolatedAsyncioTestCase):
+    async def _identity_catalog(self, *, peer=False, broken_detail=False):
+        root = BeautifulSoup((FIXTURES / 'on_sale.html').read_text(encoding='utf-8'), 'html.parser')
+        items = root.select('.side02 .list li')
+        for item in items[1:]:
+            item.decompose()
+        if peer:
+            from copy import deepcopy
+            extra = deepcopy(items[0])
+            extra.select_one('a')['href'] = './202611/another-product.html'
+            items[0].parent.append(extra)
+        root_html = str(root).replace('10, 0,', '1, 0,')
+        class IdentityGateway:
+            async def fetch_page(self, url):
+                body = ('unavailable' if broken_detail else (FIXTURES / 'detail.html').read_text(encoding='utf-8')) if url.endswith('.html') else root_html
+                return {'url': url, 'html': body, 'contentType': 'text/html'}
+        class OneCatalog(PostLifeAdapter):
+            def list_catalogs(self):
+                return super().list_catalogs()[:1]
+        return await CatalogReader(OneCatalog(IdentityGateway())).walk()
+
+    async def test_navigation_root_preserves_audit_and_unique_detail_identity(self):
+        catalog = await self._identity_catalog()
+        self.assertTrue(catalog.complete, catalog.failures)
+        async def no_filing(url):
+            self.fail('A unique name with no association filing needs no PDF download')
+        resolved = await resolve_catalog(catalog, [{'id': 1, 'name': catalog.rows[0].name}], no_filing)
+        self.assertEqual({c['matchEvidence']['reason'] for c in resolved['candidates']}, {'unique_name'})
+        self.assertEqual({c['matchStatus'] for c in resolved['candidates']}, {'matched'})
+        root, detail = catalog.rows
+        self.assertEqual((root.identity_role, detail.identity_role), ('navigation', 'product'))
+        self.assertEqual(detail.parent, root.ref)
+        self.assertEqual(len(catalog.coverage), 2)
+        self.assertEqual(len(resolved['searchedPages']), 2)
+        self.assertTrue(root.source.snapshot)
+        for candidate in resolved['candidates']:
+            self.assertEqual(candidate['sourcePageUrl'], detail.source.url)
+            self.assertEqual(candidate['snapshotHtml'], detail.source.snapshot)
+            self.assertEqual(candidate['sourceRef']['parentRef']['row_key'], root.ref.row_key)
+        self.assertFalse(resolved['unconfirmedOfficialIdentities'])
+
+    async def test_navigation_root_does_not_block_exact_filing_match(self):
+        catalog = await self._identity_catalog()
+        products = [{'id': 1, 'name': catalog.rows[0].name, 'filingEvidence': [
+            {'filing': {'status': 'verified', 'normalized': 'POST-001'}}]}]
+        probes = []
+        async def read_filing(url):
+            probes.append(url)
+            return {'status': 'homepage_only', 'normalized': 'POST-001', 'homepage': {'sha256': 'a' * 64}}
+        resolved = await resolve_catalog(catalog, products, read_filing)
+        self.assertEqual({c['matchEvidence']['reason'] for c in resolved['candidates']}, {'exact_filing_match'})
+        self.assertEqual({c['matchStatus'] for c in resolved['candidates']}, {'matched'})
+        self.assertEqual(len(probes), 1)
+        self.assertTrue(all(c['rowTerms']['sha256'] == 'a' * 64 for c in resolved['candidates']))
+
+    async def test_navigation_does_not_hide_detail_peers_or_missing_detail(self):
+        async def no_filing(url):
+            return {'status': 'missing'}
+        for options, reason in [({'peer': True}, 'filing_evidence_incomplete'),
+                                ({'broken_detail': True}, None)]:
+            with self.subTest(options=options):
+                catalog = await self._identity_catalog(**options)
+                resolved = await resolve_catalog(catalog, [{'id': 1, 'name': catalog.rows[0].name}], no_filing)
+                self.assertFalse(any(c['matchStatus'] == 'matched' for c in resolved['candidates']))
+                if reason:
+                    self.assertEqual({c['matchEvidence']['reason'] for c in resolved['candidates']}, {reason})
+                else:
+                    self.assertFalse(catalog.complete)
+                    self.assertTrue(resolved['pageFailures'])
+
     async def test_lists_official_rows_and_follows_reverse_numbered_pages(self):
         gateway = Gateway()
         adapter = PostLifeAdapter(gateway)
