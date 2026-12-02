@@ -8,7 +8,9 @@ from .company_adapter import CompanyAdapter
 from .company_gateway import CompanyHttpGateway
 from .cpic_adapter import CpicLifeAdapter
 from .official_catalog import CatalogAdapter
+from .pa_adapter import PingAnLifeAdapter
 from .picc_adapter import PiccLifeCatalogAdapter
+from .post_adapter import PostLifeAdapter
 from .product_catalog import ProductCatalog
 
 
@@ -36,6 +38,8 @@ REGISTRATIONS = (
     CatalogRegistration('中国人寿保险股份有限公司', ('e-chinalife.com', 'chinalife.com.cn'), ChinaLifeAdapter),
     CatalogRegistration('中国太平洋人寿保险股份有限公司', ('cpic.com.cn',), CpicLifeAdapter),
     CatalogRegistration('中国人民人寿保险股份有限公司', ('picclife.com',), PiccLifeCatalogAdapter),
+    CatalogRegistration('中邮人寿保险股份有限公司', ('chinapost-life.com',), PostLifeAdapter),
+    CatalogRegistration('中国平安人寿保险股份有限公司', ('life.pingan.com',), PingAnLifeAdapter),
 )
 
 

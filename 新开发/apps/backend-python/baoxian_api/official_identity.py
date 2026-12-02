@@ -72,7 +72,15 @@ async def resolve_official_rows(products, rows, failures, read_filing, *, decisi
                             {'status': 'missing' if not urls else 'not_read'})
         codes = [filing['normalized'] if _verified_terms(filing) else None
                  for filing in official]
-        occurrences = Counter(codes)
+        # Attested aliases compete once, without discarding any source row.
+        groups = []
+        for index, row in enumerate(alternatives):
+            key = row.get('equivalenceKey')
+            urls = tuple(sorted(set(row.get('termsUrls', ()))))
+            groups.append(('equivalent', key, row['nameKey'], row.get('salesStatus'), urls)
+                          if key and urls and row.get('versionStatus') == 'current'
+                          else ('row', index))
+        occurrences = Counter(code for code, _ in set(zip(codes, groups)))
         association_counts = Counter(code for code, _ in association)
         unresolved_ids = [product['id'] for product, (code, _) in zip(identities, association)
                           if not code or occurrences[code] != 1 or association_counts[code] != 1]
@@ -90,7 +98,7 @@ async def resolve_official_rows(products, rows, failures, read_filing, *, decisi
             product_ids = [product['id'] for product in identities]
             if failures:
                 reason = 'incomplete_catalog'
-            elif len(identities) == len(alternatives) == 1 and association[0][1] == 'association_filing_missing':
+            elif len(identities) == len(set(groups)) == 1 and association[0][1] == 'association_filing_missing':
                 reason = 'unique_name'
             elif association_counts[None] or occurrences[None]:
                 reasons = {reason for _, reason in association}
@@ -266,6 +274,7 @@ def catalog_page_row(row, receipt_location, sales_status):
                              'message': f'官网附件字段 {attachment.field} 缺失' if missing else
                                         f'官网附件字段 {attachment.field} 无法解析为下载地址'})
     return {'nameKey': normalize_text(row.name), 'rowKey': identity_key, 'sourceRef': source_ref,
+            'equivalenceKey': row.equivalence_key, 'salesStatus': sales_status, 'versionStatus': row.version_status,
             'termsUrl': terms[0] if terms else None, 'termsUrls': terms, 'candidates': candidates,
             'attachmentFailures': failures, 'materials': materials}
 

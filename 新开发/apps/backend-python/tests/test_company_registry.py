@@ -3,7 +3,9 @@ import unittest
 
 from baoxian_api.company_registry import CompanyRegistry
 from baoxian_api.cpic_adapter import CpicLifeAdapter
+from baoxian_api.pa_adapter import PingAnLifeAdapter
 from baoxian_api.picc_adapter import PiccLifeCatalogAdapter
+from baoxian_api.post_adapter import PostLifeAdapter
 
 
 class CompanyRegistryTests(unittest.IsolatedAsyncioTestCase):
@@ -27,6 +29,20 @@ class CompanyRegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(registry.catalog_for(company, []), PiccLifeCatalogAdapter)
         other = {**company, 'name': '中国人民健康保险股份有限公司'}
         self.assertNotIsInstance(registry.catalog_for(other, []), PiccLifeCatalogAdapter)
+
+    def test_post_life_registration_requires_the_official_domain(self):
+        registry = CompanyRegistry(object())
+        company = {'name': '中邮人寿保险股份有限公司', 'officialSiteUrl': 'https://www.chinapost-life.com'}
+        self.assertIsInstance(registry.catalog_for(company, []), PostLifeAdapter)
+        other = {**company, 'officialSiteUrl': 'https://www.chinapost.com.cn'}
+        self.assertNotIsInstance(registry.catalog_for(other, []), PostLifeAdapter)
+
+    def test_ping_an_life_registration_excludes_other_group_entities(self):
+        registry = CompanyRegistry(object())
+        company = {'name': '中国平安人寿保险股份有限公司', 'officialSiteUrl': 'https://life.pingan.com'}
+        self.assertIsInstance(registry.catalog_for(company, []), PingAnLifeAdapter)
+        other = {**company, 'officialSiteUrl': 'https://health.pingan.com'}
+        self.assertNotIsInstance(registry.catalog_for(other, []), PingAnLifeAdapter)
 
     async def test_other_group_subsidiaries_use_their_own_site(self):
         for site in ('https://yl.pingan.com', 'https://health.pingan.com', 'https://health.cpic.com.cn'):

@@ -1,5 +1,6 @@
 """Public Ping An Life product arrays; requests use the shared HTTP gateway."""
 import json
+from dataclasses import replace
 from urllib.parse import urlencode
 
 from .official_catalog import (
@@ -93,6 +94,9 @@ class PingAnLifeAdapter:
             row = CatalogRow(ref, raw['clauseName'], source,
                              tuple(_attachment(raw, *field) for field in FIELDS),
                              version_status, evidence, query.parent, index, raw)
+            if not history:
+                row = replace(row, equivalence_key=json.dumps(
+                    ['pa', raw['planCode'], raw['versionNo'], entry.sales_status], ensure_ascii=False))
             rows.append(row)
             if not history and entry.key.startswith('products_'):
                 count = str(raw.get('versionCount', ''))
