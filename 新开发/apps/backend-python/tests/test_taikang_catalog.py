@@ -25,13 +25,13 @@ class TaikangCatalogTest(unittest.IsolatedAsyncioTestCase):
         gateway = FixtureGateway()
         adapter = TaikangAdapter(gateway)
         roots = adapter.list_catalogs()
-        self.assertEqual([e.key for e in roots], ['main', 'internet_on_sale', 'internet_off_sale'])
+        self.assertEqual([e.key for e in roots], ['main_on_sale', 'main_off_sale', 'internet_on_sale', 'internet_off_sale'])
         self.assertEqual(roots[0].url, MAIN_URL)
         result = await CatalogReader(adapter).walk()
         self.assertFalse(result.complete)
-        self.assertEqual(result.coverage[0].failures[0].code, 'unsupported_catalog_protocol')
-        self.assertEqual([scope.observed_rows for scope in result.coverage[1:]], [19, 69])
-        self.assertTrue(all(scope.complete for scope in result.coverage[1:]))
+        self.assertEqual(result.coverage[0].failures[0].code, 'invalid_response')
+        self.assertEqual([scope.observed_rows for scope in result.coverage[2:]], [19, 69])
+        self.assertTrue(all(scope.complete for scope in result.coverage[2:]))
         sale, stopped = result.rows[0], result.rows[19]
         self.assertEqual(sale.name, '泰康百万药无忧D款（庆典版）医疗保险（互联网）')
         self.assertEqual(stopped.name, '泰康瑞享一生PLUS养老年金保险（互联网）')
@@ -57,7 +57,7 @@ class TaikangCatalogTest(unittest.IsolatedAsyncioTestCase):
         gateway.html = '<html><body>verification</body></html>'
         result = await CatalogReader(TaikangAdapter(gateway)).walk()
         self.assertFalse(result.complete)
-        self.assertEqual({f.code for f in result.failures}, {'unsupported_catalog_protocol', 'invalid_response'})
+        self.assertEqual({f.code for f in result.failures}, {'invalid_response'})
 
     async def test_empty_exception_message_still_records_failure_type(self):
         gateway = FixtureGateway()
@@ -73,14 +73,14 @@ class TaikangCatalogTest(unittest.IsolatedAsyncioTestCase):
                 gateway.html = gateway.html.replace(
                     'https://www.taikanglife.com/uploader/interProductFile/2026/06/25/dde1f4c6-328d-46bc-8777-c0689f9b7837.pdf', replacement)
                 adapter = TaikangAdapter(gateway)
-                page = await adapter.read_page(CatalogQuery(adapter.list_catalogs()[1]))
+                page = await adapter.read_page(CatalogQuery(adapter.list_catalogs()[2]))
                 self.assertEqual(page.rows[0].attachments[0].status, 'invalid')
                 self.assertIsNone(page.rows[0].attachments[0].url)
 
     async def test_identity_survives_serial_changes_and_keyword_filter_is_local(self):
         gateway = FixtureGateway()
         reader = CatalogReader(TaikangAdapter(gateway))
-        entry = reader.adapter.list_catalogs()[1]
+        entry = reader.adapter.list_catalogs()[2]
         first = await reader.read_page(CatalogQuery(entry))
         gateway.html = gateway.html.replace('<td>1</td>', '<td>999</td>')
         second = await reader.read_page(CatalogQuery(entry, keyword=first.rows[0].name), refresh=True)
@@ -92,7 +92,7 @@ class TaikangCatalogTest(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_attachments_and_schema_drift_remain_visible(self):
         gateway = FixtureGateway()
         adapter = TaikangAdapter(gateway)
-        entry = adapter.list_catalogs()[1]
+        entry = adapter.list_catalogs()[2]
         gateway.html = gateway.html.replace('href="https://www.taikanglife.com/uploader/interProductFile/2026/06/25/dde1f4c6-328d-46bc-8777-c0689f9b7837.pdf"', 'href="javascript:void(0)"')
         page = await adapter.read_page(CatalogQuery(entry))
         self.assertEqual(page.rows[0].attachments[0].status, 'invalid')
@@ -103,7 +103,7 @@ class TaikangCatalogTest(unittest.IsolatedAsyncioTestCase):
     async def test_rejects_unverified_pagination(self):
         gateway = FixtureGateway()
         adapter = TaikangAdapter(gateway)
-        entry = adapter.list_catalogs()[1]
+        entry = adapter.list_catalogs()[2]
         with self.assertRaises(ValueError):
             await adapter.read_page(CatalogQuery(entry, cursor=2))
         gateway.html += '<div class="h-pagenums"><a href="list_423_2.html">下一页</a></div>'
@@ -114,13 +114,13 @@ class TaikangCatalogTest(unittest.IsolatedAsyncioTestCase):
         gateway = FixtureGateway()
         product = {'id': 16, 'name': '泰康百万药无忧D款（庆典版）医疗保险（互联网）'}
         catalog = ProductCatalog(TaikangAdapter(gateway), {'id': 16}, [product])
-        receipt = await catalog.query('在售', 0, 100, product['name'], {16})
+        receipt = await catalog.query('internet_on_sale', 0, 100, product['name'], {16})
         candidate, = receipt['candidates']
         self.assertEqual(candidate['productIds'], [16])
         self.assertEqual(candidate['attachmentRef']['row']['catalog_key'], 'internet_on_sale')
         self.assertEqual(candidate['snapshotHtml'], gateway.html)
         self.assertEqual(candidate['sourcePageUrl'], INTERNET_URL)
-        receipt = await catalog.query('产品基本信息（协议待核）', 0, 100, '', {16})
+        receipt = await catalog.query('main_on_sale', 0, 100, '', {16})
         self.assertEqual(receipt['status'], 'failed')
         self.assertEqual(receipt['notFoundProductIds'], [])
-        self.assertEqual(receipt['failure']['code'], 'unsupported_catalog_protocol')
+        self.assertEqual(receipt['failure']['code'], 'invalid_response')
