@@ -76,6 +76,11 @@ class ProductDocumentVersions:
         official = candidate.get('officialProductUrl')
         actual_id = existing['id'] if existing else None
         if existing:
+            # A historical source is another observation of identical content,
+            # not evidence that an already-current original was withdrawn.
+            # Keep historical=True for source/result semantics below.
+            if automatic and explicit_history:
+                link_status = existing['link_status']
             # An explicit historical review of identical content keeps its existing status.
             if automatic or (not explicit_history and existing['link_status'] != link_status):
                 cursor.execute(f'UPDATE {self.document} SET link_status=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s',

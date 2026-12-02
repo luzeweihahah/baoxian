@@ -462,9 +462,10 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
         historical = {**self.candidate, 'versionStatus': 'historical'}
         third = await self.service.ingest_candidate(self.company_id, historical, product_id=self.product_id, task_id=self.task_id)
         self.assertEqual(third['documentId'], second['documentId'])
+        self.assertEqual(third['versionStatus'], 'current')
         detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
-        self.assertEqual(detail['sources'], [])
-        self.assertEqual({source['documentId'] for source in detail['history']}, {first['documentId'], second['documentId']})
+        self.assertEqual([source['documentId'] for source in detail['sources']], [second['documentId']])
+        self.assertEqual([source['documentId'] for source in detail['history']], [first['documentId']])
 
     async def test_shared_document_reuses_object_and_links_each_product(self):
         self.pc.execute("INSERT INTO product (company_id,name,normalized_name,sales_status,status_fetched_at,source_url,category_code,category_name) VALUES (%s,%s,%s,'on_sale',UTC_TIMESTAMP(),'https://example.test','test','测试')", (self.company_id, self.name + '-2', self.name + '-2'))
