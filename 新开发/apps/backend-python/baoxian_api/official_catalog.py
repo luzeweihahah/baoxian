@@ -61,10 +61,11 @@ class CatalogRow:
     row_index: int | None = None
     raw: Mapping[str, object] | None = None
     receipt_key: str | None = None  # Stable key already used in persisted task proofs.
+    identity_role: Literal['product', 'navigation'] = 'product'
 
     def _content(self):
         # All fields that identify or describe the disclosure, excluding its page location.
-        return self.name, self.attachments, self.version_status, self.version_evidence, self.parent
+        return self.name, self.attachments, self.version_status, self.version_evidence, self.parent, self.identity_role
 
 
 @dataclass(frozen=True)

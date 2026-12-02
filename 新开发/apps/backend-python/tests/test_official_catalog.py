@@ -1,5 +1,7 @@
 import unittest
 
+from dataclasses import replace
+
 from baoxian_api.official_catalog import (
     Attachment, CatalogEntry, CatalogFailure, CatalogPage, CatalogQuery, CatalogReader,
     CatalogRow, CatalogSource, ChildCatalogRef, RowRef,
@@ -157,6 +159,21 @@ class OfficialCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidate['matchStatus'], 'matched')
         self.assertEqual(candidate['matchEvidence']['reason'], 'unique_name')
 
+    async def test_navigation_row_keeps_source_and_excludes_itself_from_filing_comparison(self):
+        root = CatalogEntry('sale', '在售', SOURCE.url, sales_status='在售')
+        details = CatalogEntry('details', '材料详情', SOURCE.url)
+        pointer = replace(row('link'), identity_role='navigation')
+        detail = row('detail', (attachment('terms', '0', 'clause', 'https://example.com/A'),),
+                     catalog=details.key, parent=pointer.ref)
+        adapter = FakeAdapter((root,), {
+            ('sale', None): CatalogPage(SOURCE, (pointer,), (ChildCatalogRef(details, pointer.ref),)),
+            ('details', None): CatalogPage(SOURCE, (detail,)),
+        })
+        result = await resolve_catalog(await CatalogReader(adapter).walk(), [product(1, 'A')], filing)
+        candidate, = result['candidates']
+        self.assertEqual(candidate['matchEvidence']['reason'], 'exact_filing_match')
+        self.assertEqual(result['rowOccurrences'][0]['rowRef']['row_key'], 'link')
+
     async def test_history_requires_verified_parent_and_consistent_filing(self):
         sale = CatalogEntry('sale', '在售', SOURCE.url, sales_status='在售')
         history = CatalogEntry('history', '历史版本', SOURCE.url)
@@ -223,7 +240,6 @@ class EquivalentOverlapTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(p['cursor'], p['rowIndex']) for p in positions], [(1, 0), (2, 1)])
 
     async def test_overlap_does_not_hide_counts_conflicts_whole_pages_or_truncation(self):
-        from dataclasses import replace
         entry = CatalogEntry('sale', '在售', SOURCE.url, first_cursor=1)
         target = row('target', (attachment('terms', '0', 'clause', 'https://example.com/A'),))
         for kind in ('counts', 'conflict', 'whole_page', 'cursor', 'truncated', 'same_page'):

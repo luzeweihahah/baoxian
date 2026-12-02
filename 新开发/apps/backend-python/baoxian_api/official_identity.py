@@ -363,6 +363,9 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
         location = locations[id(row)]
         identity_row = catalog_page_row(row, location, location.entry.sales_status)
         materials.extend(identity_row['materials'])
+        if row.identity_role == 'navigation':
+            row_names.add(identity_row['nameKey'])
+            continue
         if row.parent is not None and row.version_status == 'unknown' and not row.attachments:
             continue  # An evidence-only child does not represent a competing product or version.
         row_names.add(identity_row['nameKey'])
