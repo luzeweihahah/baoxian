@@ -576,7 +576,7 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result['status'], result['taskId']), ('download_failed', self.task_id))
         self.assertTrue(result['reason'].startswith('too_large: '))
 
-    async def test_zip_ingestion_retains_original_and_links_only_a_typed_single_pdf(self):
+    async def test_zip_ingestion_stores_pdf_members_and_links_only_a_typed_single_pdf(self):
         from pypdf import PdfWriter
         from baoxian_api.documents import DocumentService
         from baoxian_api.downloader import download_official_material
@@ -613,12 +613,16 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         documents = DocumentService(test_database_url(), test_crawl_url(), self.ingestion.storage)
         self.assertEqual((await documents.get_file(linked['documentId']))['body'], pdf)
         for receipt, body in ((linked, single), (pending, multiple)):
-            original = await documents.get_file(receipt['archive']['documentId'])
-            self.assertEqual((original['body'], original['contentType']), (body, 'application/zip'))
+            self.assertEqual(receipt['archive']['sha256'], hashlib.sha256(body).hexdigest())
+            self.assertNotIn('documentId', receipt['archive'])
             for member in receipt['archiveMembers']:
+                file = await documents.get_file(member['documentId'])
+                self.assertEqual((file['body'], file['contentType']), (pdf, 'application/pdf'))
                 snapshot = await documents.get_snapshot(member['sourceId'])
                 self.assertIn(receipt['archive']['sha256'], snapshot)
                 self.assertIn(member['sha256'], snapshot)
+        self.assertTrue(all(key.endswith('.pdf') for key in self.ingestion.storage.objects
+                            if key.startswith('documents/')))
         product = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
         self.assertEqual([source['documentId'] for source in product['sources']], [linked['documentId']])
 

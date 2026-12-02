@@ -167,6 +167,12 @@ def _load_receipt(directory, reference):
 def _verified(directory, original, checked):
     if not isinstance(original, dict):
         return False
+    if original.get('format') == 'zip_members':
+        digest, size, members = original.get('sha256'), original.get('sizeBytes'), original.get('members')
+        return (isinstance(digest, str) and bool(_SHA256.fullmatch(digest))
+                and type(size) is int and 0 < size <= CASH_VALUE_TABLE_MAX_BYTES
+                and isinstance(members, list) and bool(members)
+                and all(_verified_file(directory, member, checked, 'pdf') for member in members))
     if original.get('format') == 'zip':
         members = original.get('members')
         if not (isinstance(members, list) and members and _verified_file(directory, original, checked, 'zip')
@@ -272,11 +278,12 @@ async def _download_original(gateway, url, kind, directory, checked, settings):
     body = downloaded['body']
     if downloaded.get('format') == 'zip':
         members, issues = await asyncio.to_thread(read_pdf_members, body, material_max_bytes(kind))
-        archive = _save_original(directory, checked, downloaded, 'zip')
-        archive.update(format='zip', members=[{
-            **_save_original(directory, checked, {**downloaded, 'body': member.body, 'contentType': 'application/pdf'}, 'pdf'),
-            **member.metadata(),
-        } for member in members])
+        archive = {'format': 'zip_members', 'sha256': sha256(body).hexdigest(), 'sizeBytes': len(body),
+                   'finalUrl': downloaded['finalUrl'], 'members': [
+                       {**_save_pdf(directory, checked, {**downloaded, 'body': member.body,
+                                                         'contentType': 'application/pdf'}), **member.metadata()}
+                       for member in members
+                   ]}
         if issues:
             return {'reason': 'archive_incomplete', 'archive': archive, 'archiveIssues': issues}
         return {'original': archive}
@@ -286,20 +293,20 @@ async def _download_original(gateway, url, kind, directory, checked, settings):
                 return {'reason': 'unreadable_pdf', 'message': 'PDF 无可读页面'}
     except PdfiumError as error:
         return {'reason': 'unreadable_pdf', 'message': str(error)}
-    return {'original': _save_original(directory, checked, downloaded, 'pdf')}
+    return {'original': _save_pdf(directory, checked, downloaded)}
 
 
-def _save_original(directory, checked, downloaded, extension):
+def _save_pdf(directory, checked, downloaded):
     body = downloaded['body']
     digest = sha256(body).hexdigest()
     original = {
-        'sha256': digest, 'sizeBytes': len(body), 'path': f'originals/{digest}.{extension}',
+        'sha256': digest, 'sizeBytes': len(body), 'path': f'originals/{digest}.pdf',
         'finalUrl': downloaded['finalUrl'], 'contentType': downloaded['contentType'],
         'downloadedAt': datetime.now(timezone.utc).isoformat(),
     }
-    if not _verified_file(directory, original, checked, extension):
+    if not _verified_file(directory, original, checked, 'pdf'):
         _write(directory / original['path'], body)
-        checked[digest, len(body), extension] = True
+        checked[digest, len(body), 'pdf'] = True
     return original
 
 

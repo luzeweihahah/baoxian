@@ -166,34 +166,30 @@ class DocumentIngestionService:
                     'finalUrl': downloaded.get('finalUrl') or candidate['downloadUrl'],
                     'disclosedType': candidate['type'], 'versionStatus': candidate.get('versionStatus'),
                     'sourceRef': candidate.get('sourceRef'), 'attachmentRef': candidate.get('attachmentRef')}
-        archive_candidate = {**candidate, 'type': 'archive', 'shared': False, 'originalFilename': f'{digest}.zip',
-                             'archiveEvidence': {**evidence, 'members': source_members, 'issues': issues}}
-        archive = await self._store_original(archive_candidate, downloaded, digest, None, task_id, extension='zip')
-
         receipts = []
         for member, metadata in zip(members, source_members):
             filename = PurePosixPath(member.name).name
             member_candidate = {**candidate, 'type': candidate['type'] if typed_single_pdf else 'other_material',
                                 'shared': typed_single_pdf and candidate.get('shared'),
                                 'originalFilename': filename if len(filename) <= 512 else f"{metadata['sha256']}.pdf",
-                                'archiveEvidence': {**evidence, 'archiveDocumentId': archive['documentId'],
-                                                    'archiveSourceId': archive['sourceId'], 'member': metadata}}
+                                'archiveEvidence': {**evidence, 'member': metadata}}
             receipt = await self._store_original(member_candidate, {'body': member.body, 'contentType': 'application/pdf'},
                                                  metadata['sha256'], product_id if typed_single_pdf else None, task_id)
             receipts.append({**receipt, **metadata})
-        result = receipts[0] if typed_single_pdf else {**archive, 'archiveOnly': True}
-        result = {**result, 'archive': {**archive, **evidence, 'issues': issues}, 'archiveMembers': receipts}
+        result = receipts[0] if typed_single_pdf else {'status': 'stored', 'archiveOnly': True}
+        result = {**result, 'archive': {**evidence, 'sha256': digest, 'issues': issues}, 'archiveMembers': receipts}
         if issues:
             reason = 'archive_incomplete'
-            message = '已留存原压缩包，成员核验未完成：' + ', '.join(issue['reason'] for issue in issues)
+            errors = ', '.join(issue['reason'] for issue in issues)
+            message = f'ZIP 成员核验未完成（原包 SHA-256 {digest}）：{errors}'
             failure_id = await asyncio.to_thread(
                 self._record_failure, company_id, product_id, task_id, candidate, reason, message,
             )
             return {**result, 'status': 'failed', 'reason': reason, 'message': message, 'failureId': failure_id}
         return result
 
-    async def _store_original(self, candidate, downloaded, digest, product_id, task_id, *, extension='pdf'):
-        key = f'documents/{digest}.{extension}'
+    async def _store_original(self, candidate, downloaded, digest, product_id, task_id):
+        key = f'documents/{digest}.pdf'
         lookup_product_id = product_id if product_id is not None else (candidate['productIds'][0] if candidate.get('shared') and candidate.get('productIds') else None)
         document = await asyncio.to_thread(self._find_document, digest, candidate['type'], lookup_product_id)
         if document is None:

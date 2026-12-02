@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -191,7 +192,7 @@ class CatalogAcceptanceTests(unittest.TestCase):
         _, offline_report = self.run_cli('read')
         self.assertEqual(offline_report['countsByKind']['rate_table']['verified'], 1)
 
-    def test_zip_original_and_members_are_read_back_and_repaired_together(self):
+    def test_zip_members_are_saved_as_pdfs_and_can_be_repaired(self):
         archive = BytesIO()
         with ZipFile(archive, 'w', ZIP_DEFLATED) as bundle:
             bundle.writestr('历史版本/', b'')
@@ -199,9 +200,11 @@ class CatalogAcceptanceTests(unittest.TestCase):
             bundle.writestr('历史版本/说明书.pdf', pdf(80))
         self.responses['/primary.pdf'] = archive.getvalue()
         self.assertEqual(self.run_cli()[0], 0)
-        receipt = next(item for item in self.receipts() if item.get('original', {}).get('format') == 'zip')
+        receipt = next(item for item in self.receipts() if item.get('original', {}).get('format') == 'zip_members')
         original = receipt['original']
-        self.assertEqual((self.output / original['path']).read_bytes(), archive.getvalue())
+        self.assertEqual(original['sha256'], sha256(archive.getvalue()).hexdigest())
+        self.assertNotIn('path', original)
+        self.assertTrue(all(file.suffix == '.pdf' for file in (self.output / 'originals').iterdir()))
         self.assertEqual([member['entryIndex'] for member in original['members']], [1, 2])
         broken = self.output / original['members'][1]['path']
         broken.write_bytes(b'corrupt')
@@ -211,7 +214,7 @@ class CatalogAcceptanceTests(unittest.TestCase):
         self.assertEqual(self.calls, ['/primary.pdf'])
         self.assertEqual(broken.read_bytes(), pdf(80))
 
-    def test_unsafe_zip_paths_retain_original_and_report_incomplete(self):
+    def test_unsafe_zip_paths_report_incomplete_without_saving_the_archive(self):
         archive = BytesIO()
         with ZipFile(archive, 'w', ZIP_DEFLATED) as bundle:
             bundle.writestr('../outside.pdf', pdf(72))
@@ -219,7 +222,9 @@ class CatalogAcceptanceTests(unittest.TestCase):
         self.assertEqual(self.run_cli()[0], 1)
         failed = next(item for item in self.receipts() if item.get('reason') == 'archive_incomplete')
         self.assertEqual(failed['archiveIssues'], [{'reason': 'unsafe_archive_paths'}])
-        self.assertEqual((self.output / failed['archive']['path']).read_bytes(), archive.getvalue())
+        self.assertEqual(failed['archive']['sha256'], sha256(archive.getvalue()).hexdigest())
+        self.assertNotIn('path', failed['archive'])
+        self.assertEqual(list((self.output / 'originals').glob('*.zip')), [])
 
 
 if __name__ == '__main__':
