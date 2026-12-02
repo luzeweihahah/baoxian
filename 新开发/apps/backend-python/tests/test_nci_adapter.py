@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
-from baoxian_api.official_catalog import CatalogQuery, CatalogEntry, RowRef
+from baoxian_api.official_catalog import CatalogQuery, CatalogEntry, CatalogReader, RowRef
+from baoxian_api.official_identity import resolve_catalog
 from baoxian_api.nci_adapter import NciAdapter
 
 
@@ -40,6 +41,40 @@ class NciTests(unittest.IsolatedAsyncioTestCase):
         adapter = NciAdapter(Detail())
         page = await adapter.read_page(CatalogQuery(CatalogEntry("detail", "条款", "https://www.newchinalife.com/node/670", params={"kind": "clause", "productName": "产品"}), parent=RowRef("all", "p", "v")))
         self.assertEqual(page.rows[0].version_status, "current")
+
+    async def test_current_materials_share_root_identity_and_keep_their_sources(self):
+        class VersionDirectory:
+            async def fetch_page(self, url):
+                if '/node/372' in url:
+                    html = ('<div class="basicInfo-productList"><table><tbody><tr>'
+                            '<td>1</td><td>产品A</td><td>寿险</td><td>在售</td><td>'
+                            '<a href="/node/670?riskCode=A">条款</a>'
+                            '<a href="/node/2430?riskCode=A">产品说明书</a>'
+                            '<a href="/rate.pdf">费率表</a></td></tr></tbody></table></div>')
+                else:
+                    document = 'terms' if '/node/670' in url else 'brochure'
+                    html = ('<div class="insuranceTable"><table><tbody><tr><td>1</td>'
+                            f'<td><a href="/{document}.pdf">产品A</a></td>'
+                            '<td></td></tr></tbody></table></div>')
+                return {'url': url, 'html': html}
+
+        async def filing(url):
+            self.assertTrue(url.endswith('/terms.pdf'))
+            return {'status': 'homepage_only', 'normalized': 'A2026', 'homepage': {'sha256': 'a' * 64}}
+
+        catalog = await CatalogReader(NciAdapter(VersionDirectory())).walk()
+        product = {'id': 1, 'name': '产品A', 'filingEvidence': [
+            {'filing': {'status': 'verified', 'normalized': 'A2026'}},
+        ]}
+        result = await resolve_catalog(catalog, [product], filing)
+        self.assertTrue(result['coverageComplete'])
+        candidates = {item['type']: item for item in result['candidates']}
+        self.assertEqual(set(candidates), {'clause', 'rate_table', 'prospectus'})
+        for kind, path in [('clause', '/node/670'), ('rate_table', '/node/372'), ('prospectus', '/node/2430')]:
+            self.assertIn(path, candidates[kind]['sourcePageUrl'])
+            self.assertEqual(candidates[kind]['matchEvidence']['reason'], 'exact_filing_match')
+            self.assertEqual(candidates[kind]['rowTerms']['sha256'], 'a' * 64)
+        self.assertTrue(all(item['matchStatus'] == 'matched' for item in result['materials']))
 
     async def test_public_directory_and_children(self):
         adapter = NciAdapter(Gateway())

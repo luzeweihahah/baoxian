@@ -8,11 +8,14 @@ from .chinalife_adapter import ChinaLifeAdapter
 from .company_adapter import CompanyAdapter
 from .company_gateway import CompanyHttpGateway
 from .cpic_adapter import CpicLifeAdapter
+from .nci_adapter import NciAdapter
 from .official_catalog import CatalogAdapter
 from .pa_adapter import PingAnLifeAdapter
 from .picc_adapter import PiccLifeCatalogAdapter
 from .post_adapter import PostLifeAdapter
 from .product_catalog import ProductCatalog
+from .sun_adapter import SunLifeAdapter
+from .taikang_adapter import TaikangAdapter
 
 
 def domain_matches(host, domain):
@@ -42,6 +45,9 @@ REGISTRATIONS = (
     CatalogRegistration('中邮人寿保险股份有限公司', ('chinapost-life.com',), PostLifeAdapter),
     CatalogRegistration('中国平安人寿保险股份有限公司', ('life.pingan.com',), PingAnLifeAdapter),
     CatalogRegistration('工银安盛人寿保险有限公司', ('icbc-axa.com',), IcbcAxaLifeAdapter),
+    CatalogRegistration('泰康人寿保险有限责任公司', ('taikanglife.com',), TaikangAdapter),
+    CatalogRegistration('新华人寿保险股份有限公司', ('newchinalife.com',), NciAdapter),
+    CatalogRegistration('阳光人寿保险股份有限公司', ('life.sinosig.com',), SunLifeAdapter),
 )
 
 

@@ -61,7 +61,8 @@ class CatalogRow:
     row_index: int | None = None
     raw: Mapping[str, object] | None = None
     receipt_key: str | None = None  # Stable key already used in persisted task proofs.
-    identity_role: Literal['product', 'navigation'] = 'product'
+    # A current material row can share the identity of its explicitly linked product row.
+    identity_role: Literal['product', 'navigation', 'material'] = 'product'
     equivalence_key: str | None = None  # Adapter-attested identity, never a content hash.
 
     def _content(self):

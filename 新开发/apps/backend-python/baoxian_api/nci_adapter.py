@@ -69,7 +69,8 @@ class NciAdapter:
             # Version subdirectories label the third column "停用时间".
             version = ('historical' if raw[2] else 'current') if query.parent is not None and len(raw) > 2 else 'unknown'
             rows.append(CatalogRow(ref, name, source, tuple(attachments), version,
-                                   {'columns': raw}, query.parent, index, {'columns': raw}))
+                                   {'columns': raw}, query.parent, index, {'columns': raw},
+                                   identity_role='material' if version == 'current' else 'product'))
         match = re.search(r'共\s*(\d+)\s*页[，,]\s*(\d+)\s*条', soup.get_text())
         pages, total = map(int, match.groups()) if match else (None, None)
         selected = soup.select_one('.selectPage')

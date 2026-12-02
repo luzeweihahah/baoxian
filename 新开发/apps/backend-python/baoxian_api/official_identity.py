@@ -374,6 +374,7 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
                    for row in catalog.rows]
 
     current, historical, materials = [], [], []
+    current_materials = []
     row_names = set()
     for row in catalog.rows:
         location = locations[id(row)]
@@ -387,8 +388,23 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
         row_names.add(identity_row['nameKey'])
         if row.version_status == 'historical':
             historical.append((identity_row, row.parent))
+        elif row.parent is not None and row.version_status == 'current' and row.identity_role == 'material':
+            current_materials.append((identity_row, row.parent.identity_key()))
         else:
             current.append(identity_row)
+
+    current_by_key = {row['rowKey']: row for row in current}
+    material_parents = {}
+    for row, parent_key in current_materials:
+        parent = current_by_key.get(parent_key)
+        if parent is None or parent['nameKey'] != row['nameKey']:
+            current.append(row)
+            continue
+        material_parents[row['rowKey']] = parent_key
+        parent['termsUrls'].extend(url for url in row['termsUrls'] if url not in parent['termsUrls'])
+        parent['termsUrl'] = next(iter(parent['termsUrls']), None)
+        parent['candidates'].extend(row['candidates'])
+        parent['attachmentFailures'].extend(row['attachmentFailures'])
 
     filing_cache = {}
 
@@ -414,7 +430,8 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
 
     official = project([*candidates, *history])
     for material in materials:
-        decision = decisions.get(material['sourceRef']['rowVersionRef'])
+        row_key = material['sourceRef']['rowVersionRef']
+        decision = decisions.get(material_parents.get(row_key, row_key))
         matched, ids, evidence, _ = decision if decision else (False, [], None, None)
         material.update(productIds=[product_id for product_id in ids if product_id in writable_ids],
                         matchStatus='matched' if matched else 'ambiguous' if ids else 'unmatched',
