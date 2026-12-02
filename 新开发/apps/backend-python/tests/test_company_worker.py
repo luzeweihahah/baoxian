@@ -4,9 +4,11 @@ import json
 import threading
 import unittest
 from dataclasses import replace
+from io import BytesIO
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from unittest.mock import AsyncMock, Mock, patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import httpx
 import redis.asyncio as redis
@@ -573,6 +575,52 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         result = detail['materials'][2]['officialResult']
         self.assertEqual((result['status'], result['taskId']), ('download_failed', self.task_id))
         self.assertTrue(result['reason'].startswith('too_large: '))
+
+    async def test_zip_ingestion_retains_original_and_links_only_a_typed_single_pdf(self):
+        from pypdf import PdfWriter
+        from baoxian_api.documents import DocumentService
+        from baoxian_api.downloader import download_official_material
+
+        writer = PdfWriter()
+        writer.add_blank_page(width=72, height=72)
+        file = BytesIO()
+        writer.write(file)
+        pdf = file.getvalue()
+
+        def archive(*names):
+            buffer = BytesIO()
+            with ZipFile(buffer, 'w', ZIP_DEFLATED) as bundle:
+                for name in names:
+                    bundle.writestr(name, pdf)
+            return buffer.getvalue()
+
+        single = archive('现金价值.pdf')
+        multiple = archive('旧版/条款.pdf', '旧版/现价.pdf')
+        responses = iter((single, multiple))
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, content=next(responses)))
+        processor = CompanyDocumentProcessor(test_crawl_url(), None, self.ingestion, self.review)
+        candidate = {**self.candidate, 'type': 'cash_value_table'}
+        async with httpx.AsyncClient(transport=transport) as client:
+            async def download(url, **kwargs):
+                return await download_official_material(url, client=client, **kwargs)
+            self.ingestion.download = download
+            linked = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+            pending = await processor.acquire_candidate(self.company_id, candidate, task_id=self.task_id)
+        self.assertEqual((linked['status'], linked['attributionStatus']), ('stored', 'linked'))
+        self.assertEqual((pending['status'], pending['attributionStatus']), ('stored', 'pending'))
+        self.assertTrue(pending['archiveOnly'])
+        self.assertEqual([member['entryIndex'] for member in pending['archiveMembers']], [0, 1])
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.ingestion.storage)
+        self.assertEqual((await documents.get_file(linked['documentId']))['body'], pdf)
+        for receipt, body in ((linked, single), (pending, multiple)):
+            original = await documents.get_file(receipt['archive']['documentId'])
+            self.assertEqual((original['body'], original['contentType']), (body, 'application/zip'))
+            for member in receipt['archiveMembers']:
+                snapshot = await documents.get_snapshot(member['sourceId'])
+                self.assertIn(receipt['archive']['sha256'], snapshot)
+                self.assertIn(member['sha256'], snapshot)
+        product = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+        self.assertEqual([source['documentId'] for source in product['sources']], [linked['documentId']])
 
     async def test_cancel_inflight_candidate_stops_download_before_persistence(self):
         started, stopped = asyncio.Event(), asyncio.Event()

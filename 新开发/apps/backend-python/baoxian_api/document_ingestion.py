@@ -4,13 +4,16 @@ import html
 import json
 
 import pymysql
+from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
 from .document_status import has_newer_task, lock_task_and_check_cancelled, write_official_result
 from .document_versions import ProductDocumentVersions
-from .downloader import download_material
+from .downloader import download_material, material_max_bytes
+from .material_archive import read_pdf_members
+from .official_identity import FORMAL_ATTACHMENT_TYPES
 from .products import company_owned_product_ids
 
 
@@ -31,7 +34,7 @@ class DocumentIngestionService:
                 return cursor.fetchone()
 
     def _insert_document(self, digest, storage_key, downloaded, candidate, product_id):
-        filename = urlsplit(candidate['downloadUrl']).path.rsplit('/', 1)[-1] or None
+        filename = candidate.get('originalFilename') or urlsplit(candidate['downloadUrl']).path.rsplit('/', 1)[-1] or None
         check_owner = product_id is not None and 'verifiedCompanyId' in candidate
         with self.product._connect() as connection:
             with connection.cursor() as cursor:
@@ -134,15 +137,63 @@ class DocumentIngestionService:
                     self._record_failure, company_id, product_id, task_id, candidate, downloaded['reason'], downloaded['message'],
                 )
             return failure
+        if downloaded.get('format') == 'zip':
+            return await self._ingest_archive(company_id, candidate, downloaded, product_id, task_id)
         digest = hashlib.sha256(downloaded['body']).hexdigest()
         if candidate.get('expectedSha256', digest) != digest:
-            reason, message = 'identity_changed', '下载条款的哈希与归属核验时不同'
+            return await self._identity_changed(company_id, candidate, product_id, task_id, digest)
+        return await self._store_original(candidate, downloaded, digest, product_id, task_id)
+
+    async def _identity_changed(self, company_id, candidate, product_id, task_id, digest):
+        reason, message = 'identity_changed', '下载条款的哈希与归属核验时不同'
+        failure_id = await asyncio.to_thread(
+            self._record_failure, company_id, product_id, task_id, candidate, reason, message,
+        )
+        return {'status': 'failed', 'reason': reason, 'message': message, 'failureId': failure_id,
+                'actualSha256': digest}
+
+    async def _ingest_archive(self, company_id, candidate, downloaded, product_id, task_id):
+        digest = hashlib.sha256(downloaded['body']).hexdigest()
+        members, issues = await asyncio.to_thread(read_pdf_members, downloaded['body'], material_max_bytes(candidate['type']))
+        typed_single_pdf = len(members) == 1 and not issues and candidate['type'] in FORMAL_ATTACHMENT_TYPES
+        source_members = [member.metadata() for member in members]
+        expected = candidate.get('expectedSha256')
+        actual = source_members[0]['sha256'] if typed_single_pdf else digest
+        if expected is not None and (not typed_single_pdf or actual != expected):
+            return await self._identity_changed(company_id, candidate, product_id, task_id, actual)
+
+        evidence = {'companyId': company_id, 'archiveSha256': digest, 'sizeBytes': len(downloaded['body']),
+                    'finalUrl': downloaded.get('finalUrl') or candidate['downloadUrl'],
+                    'disclosedType': candidate['type'], 'versionStatus': candidate.get('versionStatus'),
+                    'sourceRef': candidate.get('sourceRef'), 'attachmentRef': candidate.get('attachmentRef')}
+        archive_candidate = {**candidate, 'type': 'archive', 'shared': False, 'originalFilename': f'{digest}.zip',
+                             'archiveEvidence': {**evidence, 'members': source_members, 'issues': issues}}
+        archive = await self._store_original(archive_candidate, downloaded, digest, None, task_id, extension='zip')
+
+        receipts = []
+        for member, metadata in zip(members, source_members):
+            filename = PurePosixPath(member.name).name
+            member_candidate = {**candidate, 'type': candidate['type'] if typed_single_pdf else 'other_material',
+                                'shared': typed_single_pdf and candidate.get('shared'),
+                                'originalFilename': filename if len(filename) <= 512 else f"{metadata['sha256']}.pdf",
+                                'archiveEvidence': {**evidence, 'archiveDocumentId': archive['documentId'],
+                                                    'archiveSourceId': archive['sourceId'], 'member': metadata}}
+            receipt = await self._store_original(member_candidate, {'body': member.body, 'contentType': 'application/pdf'},
+                                                 metadata['sha256'], product_id if typed_single_pdf else None, task_id)
+            receipts.append({**receipt, **metadata})
+        result = receipts[0] if typed_single_pdf else {**archive, 'archiveOnly': True}
+        result = {**result, 'archive': {**archive, **evidence, 'issues': issues}, 'archiveMembers': receipts}
+        if issues:
+            reason = 'archive_incomplete'
+            message = '已留存原压缩包，成员核验未完成：' + ', '.join(issue['reason'] for issue in issues)
             failure_id = await asyncio.to_thread(
                 self._record_failure, company_id, product_id, task_id, candidate, reason, message,
             )
-            return {'status': 'failed', 'reason': reason, 'message': message, 'failureId': failure_id,
-                    'actualSha256': digest}
-        key = f'documents/{digest}.pdf'
+            return {**result, 'status': 'failed', 'reason': reason, 'message': message, 'failureId': failure_id}
+        return result
+
+    async def _store_original(self, candidate, downloaded, digest, product_id, task_id, *, extension='pdf'):
+        key = f'documents/{digest}.{extension}'
         lookup_product_id = product_id if product_id is not None else (candidate['productIds'][0] if candidate.get('shared') and candidate.get('productIds') else None)
         document = await asyncio.to_thread(self._find_document, digest, candidate['type'], lookup_product_id)
         if document is None:
@@ -166,6 +217,9 @@ class DocumentIngestionService:
         if candidate.get('matchEvidence'):
             evidence = json.dumps(candidate['matchEvidence'], ensure_ascii=False, sort_keys=True)
             snapshot_html += '\n<pre data-kind="identity-evidence">' + html.escape(evidence) + '</pre>'
+        if candidate.get('archiveEvidence'):
+            evidence = json.dumps(candidate['archiveEvidence'], ensure_ascii=False, sort_keys=True)
+            snapshot_html += '\n<pre data-kind="archive-evidence">' + html.escape(evidence) + '</pre>'
         snapshot_body = snapshot_html.encode('utf-8')
         snapshot_key = f"snapshots/{hashlib.sha256(snapshot_body).hexdigest()}.html"
         await self.storage.put(snapshot_key, snapshot_body, 'text/html; charset=utf-8')

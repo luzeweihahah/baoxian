@@ -2,6 +2,8 @@ import asyncio
 
 import httpx
 
+from .material_archive import ZIP_SIGNATURES
+
 
 PDF_MAX_BYTES = 20 * 1024 * 1024
 RATE_TABLE_MAX_BYTES = 32 * 1024 * 1024
@@ -25,8 +27,19 @@ def _size_failure(max_bytes, *, declared=None, received=None):
 
 
 async def download_pdf(url, *, client, timeout_ms=30000, max_bytes=PDF_MAX_BYTES):
+    return await _download(url, client, timeout_ms, max_bytes, allow_zip=False)
+
+
+async def download_official_material(url, *, client, timeout_ms=30000, max_bytes=PDF_MAX_BYTES):
+    return await _download(url, client, timeout_ms, max_bytes, allow_zip=True)
+
+
+async def _download(url, client, timeout_ms, max_bytes, *, allow_zip):
+    accept = 'application/pdf,application/octet-stream;q=0.9,*/*;q=0.1'
+    if allow_zip:
+        accept = 'application/zip,' + accept
     try:
-        async with client.stream('GET', url, follow_redirects=True, timeout=timeout_ms / 1000, headers={'accept': 'application/pdf,application/octet-stream;q=0.9,*/*;q=0.1'}) as response:
+        async with client.stream('GET', url, follow_redirects=True, timeout=timeout_ms / 1000, headers={'accept': accept}) as response:
             if not response.is_success:
                 return {'ok': False, 'reason': 'http', 'message': f'HTTP {response.status_code}'}
             content_type = response.headers.get('content-type', '')
@@ -46,6 +59,9 @@ async def download_pdf(url, *, client, timeout_ms=30000, max_bytes=PDF_MAX_BYTES
             body = b''.join(chunks)
             if not body:
                 return {'ok': False, 'reason': 'empty', 'message': '响应内容为空'}
+            if allow_zip and body.startswith(ZIP_SIGNATURES):
+                return {'ok': True, 'format': 'zip', 'body': body, 'contentType': 'application/zip',
+                        'finalUrl': str(response.url) or url}
             if not body.startswith(b'%PDF-'):
                 message = '响应缺少 PDF 魔数' if 'pdf' in content_type.lower() else f"响应不是 PDF：{content_type or '未知类型'}"
                 return {'ok': False, 'reason': 'format', 'message': message}

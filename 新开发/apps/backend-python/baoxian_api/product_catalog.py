@@ -9,7 +9,7 @@ from math import ceil
 from .company_adapter import normalize_text
 from .official_catalog import CatalogPage, CatalogQuery, CatalogReader, CatalogSource
 from .official_identity import (
-    FORMAL_ATTACHMENT_TYPES, catalog_page_row, project_catalog_candidate, read_official_filing, resolve_catalog,
+    catalog_page_row, is_acquirable_material, project_catalog_candidate, read_official_filing, resolve_catalog,
 )
 
 
@@ -104,7 +104,7 @@ class ProductCatalog:
                 unmatched.append(raw)
             matched.update(ids)
             candidates.extend({**item, 'productIds': ids, 'identityName': identity['nameKey'], 'matchStatus': 'unmatched'}
-                              for item in identity['candidates'] if item['type'] in FORMAL_ATTACHMENT_TYPES)
+                              for item in identity['candidates'] if is_acquirable_material(item))
             failures.extend({**item, 'productIds': ids} for item in identity['attachmentFailures'])
         for candidate in page.scoped_candidates:
             ids = candidate['productIds']

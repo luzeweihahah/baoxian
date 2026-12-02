@@ -13,7 +13,7 @@ from .company_registry import CompanyRegistry
 from .company_worker import CompanyDocumentProcessor
 from .disclosure import CompanyDisclosureGateway
 from .document_ingestion import DocumentIngestionService
-from .downloader import download_pdf
+from .downloader import download_official_material
 from .index_worker import IndexTaskProcessor
 from .index_refresh import IndexRefreshScheduler
 from .queue import BullMQTaskQueue
@@ -90,7 +90,7 @@ async def create_runtime(env, *, client=None, storage=None, download=None, enabl
             storage = MinioStorage(env.get('MINIO_ENDPOINT', '127.0.0.1'), int(env.get('MINIO_PORT', '9000')), env.get('MINIO_USE_SSL', 'false') == 'true', env.get('MINIO_ACCESS_KEY', 'baoxian'), env.get('MINIO_SECRET_KEY', 'baoxian_minio_dev'), env.get('MINIO_BUCKET', 'baoxian-documents'))
         if download is None:
             async def download(url, **kwargs):
-                return await download_pdf(url, client=client, **kwargs)
+                return await download_official_material(url, client=client, **kwargs)
         ingestion = DocumentIngestionService(product_url, crawl_url, storage, download)
         association = build_association(env, client, limiter, settings)
         async def wait_for_disclosure():

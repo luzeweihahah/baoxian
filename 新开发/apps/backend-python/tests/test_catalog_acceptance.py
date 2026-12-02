@@ -5,6 +5,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from io import BytesIO, StringIO
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import httpx
 from pypdf import PdfWriter
@@ -189,6 +190,36 @@ class CatalogAcceptanceTests(unittest.TestCase):
         self.assertEqual(reasons, {'cash': None, 'rate': None, 'terms': 'too_large', 'broken': 'unreadable_pdf'})
         _, offline_report = self.run_cli('read')
         self.assertEqual(offline_report['countsByKind']['rate_table']['verified'], 1)
+
+    def test_zip_original_and_members_are_read_back_and_repaired_together(self):
+        archive = BytesIO()
+        with ZipFile(archive, 'w', ZIP_DEFLATED) as bundle:
+            bundle.writestr('历史版本/', b'')
+            bundle.writestr('历史版本/条款.pdf', pdf(72))
+            bundle.writestr('历史版本/说明书.pdf', pdf(80))
+        self.responses['/primary.pdf'] = archive.getvalue()
+        self.assertEqual(self.run_cli()[0], 0)
+        receipt = next(item for item in self.receipts() if item.get('original', {}).get('format') == 'zip')
+        original = receipt['original']
+        self.assertEqual((self.output / original['path']).read_bytes(), archive.getvalue())
+        self.assertEqual([member['entryIndex'] for member in original['members']], [1, 2])
+        broken = self.output / original['members'][1]['path']
+        broken.write_bytes(b'corrupt')
+        self.assertEqual(self.run_cli('read')[0], 1)
+        self.calls.clear()
+        self.assertEqual(self.run_cli()[0], 0)
+        self.assertEqual(self.calls, ['/primary.pdf'])
+        self.assertEqual(broken.read_bytes(), pdf(80))
+
+    def test_unsafe_zip_paths_retain_original_and_report_incomplete(self):
+        archive = BytesIO()
+        with ZipFile(archive, 'w', ZIP_DEFLATED) as bundle:
+            bundle.writestr('../outside.pdf', pdf(72))
+        self.responses['/primary.pdf'] = archive.getvalue()
+        self.assertEqual(self.run_cli()[0], 1)
+        failed = next(item for item in self.receipts() if item.get('reason') == 'archive_incomplete')
+        self.assertEqual(failed['archiveIssues'], [{'reason': 'unsafe_archive_paths'}])
+        self.assertEqual((self.output / failed['archive']['path']).read_bytes(), archive.getvalue())
 
 
 if __name__ == '__main__':

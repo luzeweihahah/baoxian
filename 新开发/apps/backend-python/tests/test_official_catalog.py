@@ -7,6 +7,7 @@ from baoxian_api.official_catalog import (
     CatalogRow, CatalogSource, ChildCatalogRef, RowRef,
 )
 from baoxian_api.official_identity import resolve_catalog
+from baoxian_api.product_catalog import ProductCatalog
 
 
 SOURCE = CatalogSource('https://example.com/catalog', 'snapshot')
@@ -47,6 +48,18 @@ class FakeAdapter:
 
 
 class OfficialCatalogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_archive_reference_is_acquirable_when_the_site_leaves_its_type_unclassified(self):
+        entry = CatalogEntry('sale', '在售', SOURCE.url, sales_status='在售')
+        archive = attachment('history', '0', 'other_material', 'https://example.com/history.ZIP?file=1')
+        other = attachment('notice', '0', 'other_material', 'https://example.com/notice.pdf')
+        page = CatalogPage(SOURCE, (row('1', (archive, other)),))
+        products = [{'id': 1, 'name': '同名保险'}]
+        catalog = ProductCatalog(FakeAdapter((entry,), {('sale', None): page}), {'id': 1}, products)
+        full = await catalog.resolve()
+        queried = await catalog.query('在售', 0, 20, '', {1})
+        for receipt in (full, queried):
+            self.assertEqual([item['downloadUrl'] for item in receipt['candidates']], [archive.url])
+
     async def test_empty_main_library_still_traverses_both_origins_and_children(self):
         sale = CatalogEntry('sale', '在售', SOURCE.url, first_cursor=0)
         stopped = CatalogEntry('stop', '停售', SOURCE.url, first_cursor=1)

@@ -4,6 +4,7 @@ import asyncio
 from hashlib import sha256
 from collections import Counter, defaultdict
 from dataclasses import asdict
+from urllib.parse import urlsplit
 
 from .association_detail import inspect_terms_pdf
 from .official_catalog import CatalogResult
@@ -231,6 +232,12 @@ def candidate_terms_checks(candidate):
 FORMAL_ATTACHMENT_TYPES = frozenset(('clause', 'prospectus', 'rate_table', 'cash_value_table'))
 
 
+def is_acquirable_material(candidate):
+    return (candidate['type'] in FORMAL_ATTACHMENT_TYPES
+            or (candidate['type'] == 'other_material'
+                and urlsplit(candidate['downloadUrl']).path.lower().endswith('.zip')))
+
+
 def catalog_page_row(row, receipt_location, sales_status):
     query = receipt_location
     identity_key = row.ref.identity_key()
@@ -415,9 +422,9 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
     return {
         'coverageComplete': catalog.complete,
         'rowOccurrences': occurrences,
-        'candidates': [item for item in official if item['type'] in FORMAL_ATTACHMENT_TYPES],
+        'candidates': [item for item in official if is_acquirable_material(item)],
         'disclosureCandidates': official,
-        'identityCandidates': [item for item in (*candidates, *history) if item['type'] in FORMAL_ATTACHMENT_TYPES],
+        'identityCandidates': [item for item in (*candidates, *history) if is_acquirable_material(item)],
         'searchedPages': pages,
         'searchedSalesStatuses': statuses,
         'searchedProductIds': product_ids if catalog.coverage and pages else [],

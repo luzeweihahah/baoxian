@@ -8,8 +8,10 @@ from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
 from .document_ingestion import ProductCompanyChangedError
 from .document_status import has_newer_task, write_official_result
+from .downloader import PDF_MAX_BYTES
+from .material_archive import single_pdf_member
 from .official_identity import (
-    candidate_terms_checks, catalog_gap_marker, catalog_gap_proofs, expand_catalog_products,
+    FORMAL_ATTACHMENT_TYPES, candidate_terms_checks, catalog_gap_marker, catalog_gap_proofs, expand_catalog_products,
     project_catalog_candidate, row_terms_proof,
 )
 from .product_catalog import ProductCatalog
@@ -144,6 +146,13 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                     if not downloaded['ok']:
                         check.failure = {'reason': 'row_terms_unverified', 'message': '无法复核官网同行条款',
                                          'termsFailure': downloaded['reason']}
+                    elif downloaded.get('format') == 'zip':
+                        member = await asyncio.to_thread(single_pdf_member, downloaded['body'], PDF_MAX_BYTES)
+                        if member is None:
+                            check.failure = {'reason': 'row_terms_unverified', 'message': '压缩包未能确认唯一的条款 PDF',
+                                             'termsFailure': 'archive_pdf_unconfirmed'}
+                        else:
+                            check.downloaded, check.digest = downloaded, member.sha256
                     else:
                         check.downloaded = downloaded
                         check.digest = hashlib.sha256(downloaded['body']).hexdigest()
@@ -315,6 +324,14 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                         company_id=company_id,
                     )
             return result
+
+        if result.get('archiveOnly'):
+            if candidate['type'] in FORMAL_ATTACHMENT_TYPES:
+                for pending_id in ids:
+                    await self.ingestion.mark_attribution_pending(
+                        pending_id, candidate['type'], task_id, '压缩包成员类型或归属待确认', company_id=company_id,
+                    )
+            return {**result, 'attributionStatus': 'pending'}
 
         version = 'historical' if candidate.get('versionStatus') == 'historical' else 'current'
         if shared:

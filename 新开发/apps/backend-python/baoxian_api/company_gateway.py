@@ -1,7 +1,8 @@
 import asyncio
 from urllib.parse import urlsplit
 
-from .downloader import download_pdf
+from .downloader import PDF_MAX_BYTES, download_official_material
+from .material_archive import single_pdf_member
 
 
 class CompanyHttpError(RuntimeError):
@@ -19,7 +20,13 @@ class CompanyHttpGateway:
     async def fetch_pdf(self, url):
         settings = await asyncio.to_thread(self.settings)
         await self.wait_for_domain(urlsplit(url).netloc, settings['domainIntervalMs'])
-        return await download_pdf(url, client=self.client, timeout_ms=settings['requestTimeoutMs'])
+        result = await download_official_material(url, client=self.client, timeout_ms=settings['requestTimeoutMs'])
+        if result.get('format') != 'zip':
+            return result
+        member = await asyncio.to_thread(single_pdf_member, result['body'], PDF_MAX_BYTES)
+        if member is None:
+            return {'ok': False, 'reason': 'archive_pdf_unconfirmed', 'message': '压缩包未能确认唯一的条款 PDF'}
+        return {**result, 'format': 'pdf', 'body': member.body, 'contentType': 'application/pdf'}
 
     async def fetch_page(self, url, request=None):
         settings = await asyncio.to_thread(self.settings)

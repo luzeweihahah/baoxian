@@ -23,7 +23,8 @@ import httpx
 from pypdfium2 import PdfDocument, PdfiumError
 
 from .company_gateway import CompanyHttpGateway
-from .downloader import download_material, download_pdf, material_max_bytes
+from .downloader import CASH_VALUE_TABLE_MAX_BYTES, download_material, download_official_material, material_max_bytes
+from .material_archive import read_pdf_members
 from .official_catalog import CatalogReader
 from .settings import DEFAULTS
 
@@ -166,15 +167,37 @@ def _load_receipt(directory, reference):
 def _verified(directory, original, checked):
     if not isinstance(original, dict):
         return False
+    if original.get('format') == 'zip':
+        members = original.get('members')
+        if not (isinstance(members, list) and members and _verified_file(directory, original, checked, 'zip')
+                and original['sizeBytes'] <= CASH_VALUE_TABLE_MAX_BYTES
+                and all(_verified_file(directory, member, checked, 'pdf') for member in members)):
+            return False
+        key = 'archive_members', original['sha256']
+        if key not in checked:
+            unpacked, issues = read_pdf_members((directory / original['path']).read_bytes(), CASH_VALUE_TABLE_MAX_BYTES)
+            checked[key] = [member.metadata() for member in unpacked] if not issues else None
+        fields = ('entryIndex', 'name', 'sha256', 'sizeBytes', 'pages')
+        return checked[key] == [{field: member.get(field) for field in fields} for member in members]
+    return _verified_file(directory, original, checked, 'pdf')
+
+
+def _verified_file(directory, original, checked, extension):
+    if not isinstance(original, dict):
+        return False
     digest = original.get('sha256')
     size = original.get('sizeBytes')
     if (not isinstance(digest, str) or not _SHA256.fullmatch(digest)
-            or original.get('path') != f'originals/{digest}.pdf' or type(size) is not int or size <= 0):
+            or original.get('path') != f'originals/{digest}.{extension}' or type(size) is not int or size <= 0):
         return False
-    key = digest, size
+    key = digest, size, extension
     if key not in checked:
         checked[key] = _matches(directory / original['path'], digest, size)
     return checked[key]
+
+
+def _largest_original_size(original):
+    return max([original['sizeBytes'], *(member['sizeBytes'] for member in original.get('members', ()))])
 
 
 def _disposition(attachment):
@@ -207,7 +230,7 @@ def _report(directory, manifest):
             reason = 'receipt_source_mismatch'
         elif receipt and receipt['status'] == 'verified' and disposition == 'download':
             original = receipt.get('original')
-            if _verified(directory, original, checked) and original['sizeBytes'] <= material_max_bytes(attachment['kind']):
+            if _verified(directory, original, checked) and _largest_original_size(original) <= material_max_bytes(attachment['kind']):
                 counts['verified'] += 1
                 kind_counts['verified'] += 1
                 continue
@@ -238,7 +261,7 @@ def _report(directory, manifest):
 async def _download_original(gateway, url, kind, directory, checked, settings):
     async def download(source_url, **options):
         await gateway.wait_for_domain(httpx.URL(source_url).host, settings['domainIntervalMs'])
-        return await download_pdf(source_url, client=gateway.client, **options)
+        return await download_official_material(source_url, client=gateway.client, **options)
 
     downloaded = await download_material(
         download, url, material_type=kind, retry_attempts=settings['retryAttempts'],
@@ -247,22 +270,37 @@ async def _download_original(gateway, url, kind, directory, checked, settings):
     if not downloaded['ok']:
         return {key: value for key, value in downloaded.items() if key != 'ok'}
     body = downloaded['body']
+    if downloaded.get('format') == 'zip':
+        members, issues = await asyncio.to_thread(read_pdf_members, body, material_max_bytes(kind))
+        archive = _save_original(directory, checked, downloaded, 'zip')
+        archive.update(format='zip', members=[{
+            **_save_original(directory, checked, {**downloaded, 'body': member.body, 'contentType': 'application/pdf'}, 'pdf'),
+            **member.metadata(),
+        } for member in members])
+        if issues:
+            return {'reason': 'archive_incomplete', 'archive': archive, 'archiveIssues': issues}
+        return {'original': archive}
     try:
         with PdfDocument(body) as pdf:
             if not len(pdf):
                 return {'reason': 'unreadable_pdf', 'message': 'PDF 无可读页面'}
     except PdfiumError as error:
         return {'reason': 'unreadable_pdf', 'message': str(error)}
+    return {'original': _save_original(directory, checked, downloaded, 'pdf')}
+
+
+def _save_original(directory, checked, downloaded, extension):
+    body = downloaded['body']
     digest = sha256(body).hexdigest()
     original = {
-        'sha256': digest, 'sizeBytes': len(body), 'path': f'originals/{digest}.pdf',
+        'sha256': digest, 'sizeBytes': len(body), 'path': f'originals/{digest}.{extension}',
         'finalUrl': downloaded['finalUrl'], 'contentType': downloaded['contentType'],
         'downloadedAt': datetime.now(timezone.utc).isoformat(),
     }
-    if not _verified(directory, original, checked):
+    if not _verified_file(directory, original, checked, extension):
         _write(directory / original['path'], body)
-        checked[digest, len(body)] = True
-    return {'original': original}
+        checked[digest, len(body), extension] = True
+    return original
 
 
 def _save_receipt(directory, reference, result):
@@ -298,9 +336,9 @@ async def _acquire(directory, manifest, gateway, settings):
         for reference in references:
             maximum = material_max_bytes(reference['attachment']['kind'])
             original = result.get('original')
-            if original and original['sizeBytes'] > maximum:
+            if original and _largest_original_size(original) > maximum:
                 receipt = {'status': 'unresolved', 'reason': 'too_large', 'maxBytes': maximum,
-                           'receivedBytes': original['sizeBytes']}
+                           'receivedBytes': _largest_original_size(original)}
             else:
                 receipt = {'status': 'verified' if original else 'unresolved', **result}
                 if receipt.get('reason') == 'too_large':
