@@ -177,7 +177,8 @@ class CatalogAcceptanceTests(unittest.TestCase):
                 a = Attachment('cash', '0', 'cash_value_table', 'available', url='https://example.test/cash.pdf')
                 b = replace(a, field='terms', kind='clause')
                 c = self.attachment('broken', '0', '/broken.pdf')
-                return CatalogPage(self.sale_source, (CatalogRow(self.parent, '产品', self.sale_source, (b, a, c)),))
+                rate = replace(a, field='rate', kind='rate_table')
+                return CatalogPage(self.sale_source, (CatalogRow(self.parent, '产品', self.sale_source, (b, a, c, rate)),))
 
         self.responses['/cash.pdf'] = pdf(72, 21 * 1024 * 1024)
         self.responses['/broken.pdf'] = b'%PDF-1.7 fake'
@@ -185,7 +186,9 @@ class CatalogAcceptanceTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertCountEqual(self.calls, ['/cash.pdf', '/broken.pdf'])
         reasons = {r['reference']['field']: r.get('reason') for r in self.receipts()}
-        self.assertEqual(reasons, {'cash': None, 'terms': 'too_large', 'broken': 'unreadable_pdf'})
+        self.assertEqual(reasons, {'cash': None, 'rate': None, 'terms': 'too_large', 'broken': 'unreadable_pdf'})
+        _, offline_report = self.run_cli('read')
+        self.assertEqual(offline_report['countsByKind']['rate_table']['verified'], 1)
 
 
 if __name__ == '__main__':

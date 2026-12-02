@@ -7,19 +7,20 @@ from baoxian_api.document_ingestion import DocumentIngestionService
 
 
 class DocumentDownloaderTests(unittest.IsolatedAsyncioTestCase):
-    async def test_ingestion_applies_cash_value_limit_on_every_attempt(self):
+    async def test_ingestion_applies_material_limit_on_every_attempt(self):
         url = 'https://example.test/document.pdf'
         cancelled = {'ok': False, 'reason': 'cancelled', 'message': '已取消'}
         timeout = {'ok': False, 'reason': 'timeout', 'message': '超时'}
-        for kind in ('cash_value_table', 'rate_table', 'clause', 'prospectus'):
+        limits = {'cash_value_table': 100, 'rate_table': 32, 'clause': None, 'prospectus': None}
+        for kind, maximum_mib in limits.items():
             with self.subTest(kind=kind):
                 download = AsyncMock(side_effect=[timeout, cancelled])
                 db = 'mysql://test@localhost/test'
                 service = DocumentIngestionService(db, db, None, download)
                 await service.ingest_candidate(1, {'type': kind, 'downloadUrl': url}, retry_attempts=2)
                 options = {'timeout_ms': 30000}
-                if kind == 'cash_value_table':
-                    options['max_bytes'] = 100 * 1024 * 1024
+                if maximum_mib is not None:
+                    options['max_bytes'] = maximum_mib * 1024 * 1024
                 self.assertEqual(download.await_args_list, [call(url, **options)] * 2)
 
     async def test_oversized_content_length_closes_without_reading(self):

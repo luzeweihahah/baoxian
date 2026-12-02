@@ -4,7 +4,12 @@ import httpx
 
 
 PDF_MAX_BYTES = 20 * 1024 * 1024
+RATE_TABLE_MAX_BYTES = 32 * 1024 * 1024
 CASH_VALUE_TABLE_MAX_BYTES = 100 * 1024 * 1024
+MATERIAL_MAX_BYTES = {
+    'rate_table': RATE_TABLE_MAX_BYTES,
+    'cash_value_table': CASH_VALUE_TABLE_MAX_BYTES,
+}
 
 
 def _size_failure(max_bytes, *, declared=None, received=None):
@@ -54,13 +59,14 @@ async def download_pdf(url, *, client, timeout_ms=30000, max_bytes=PDF_MAX_BYTES
 
 
 def material_max_bytes(material_type):
-    return CASH_VALUE_TABLE_MAX_BYTES if material_type == 'cash_value_table' else PDF_MAX_BYTES
+    return MATERIAL_MAX_BYTES.get(material_type, PDF_MAX_BYTES)
 
 
 async def download_material(download, url, *, retry_attempts=1, request_timeout_ms=30000, material_type=None):
     options = {'timeout_ms': request_timeout_ms}
-    if material_type == 'cash_value_table':
-        options['max_bytes'] = material_max_bytes(material_type)
+    maximum = material_max_bytes(material_type)
+    if maximum != PDF_MAX_BYTES:
+        options['max_bytes'] = maximum
     for _ in range(max(1, retry_attempts)):
         result = await download(url, **options)
         if result['ok'] or result['reason'] in ('cancelled', 'format', 'empty', 'too_large'):
