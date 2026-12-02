@@ -1,0 +1,74 @@
+import unittest
+from pathlib import Path
+from baoxian_api.official_catalog import CatalogQuery, CatalogEntry, RowRef
+from baoxian_api.nci_adapter import NciAdapter
+
+
+class Gateway:
+    async def fetch_page(self, url):
+        return {'url': url, 'html': (Path(__file__).parent / 'fixtures/nci_catalog.html').read_text(encoding='utf-8')}
+
+
+class NciTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_no_materials_retains_empty_fields(self):
+        class Empty:
+            async def fetch_page(self, url):
+                return {'url': url, 'html': '<div class="basicInfo-productList"><table><tbody><tr><td>1</td><td>产品B</td><td>健康险</td><td>停售</td><td>暂无披露材料</td></tr></tbody></table></div>'}
+        adapter = NciAdapter(Empty())
+        page = await adapter.read_page(CatalogQuery(adapter.list_catalogs()[0]))
+        self.assertEqual(len(page.rows[0].attachments), 4)
+        self.assertEqual({a.status for a in page.rows[0].attachments}, {'empty'})
+
+    async def test_historical_subdirectory_keeps_parent_and_kind(self):
+        class Detail:
+            async def fetch_page(self, url):
+                return {'url': url, 'html': '<div class="insuranceTable"><table><tbody><tr><td>1</td><td><a href="/old.pdf"></a></td><td>2026-11-26</td></tr></tbody></table></div>'}
+        adapter = NciAdapter(Detail())
+        parent = RowRef('all', 'product', 'v1')
+        entry = CatalogEntry('detail', '条款', 'https://www.newchinalife.com/node/670?riskCode=A', params={'kind': 'clause', 'productName': '产品A'})
+        page = await adapter.read_page(CatalogQuery(entry, parent=parent))
+        self.assertEqual(page.rows[0].parent, parent)
+        self.assertEqual(page.rows[0].name, '产品A')
+        self.assertEqual(page.rows[0].version_status, 'historical')
+        self.assertEqual(page.rows[0].attachments[0].kind, 'clause')
+        self.assertEqual(page.rows[0].attachments[0].url, 'https://www.newchinalife.com/old.pdf')
+
+    async def test_current_subdirectory_version(self):
+        class Detail:
+            async def fetch_page(self, url):
+                return {"url": url, "html": '<div class="insuranceTable"><table><tbody><tr><td>1</td><td><a href="/new.pdf"></a></td><td></td></tr></tbody></table></div>'}
+        adapter = NciAdapter(Detail())
+        page = await adapter.read_page(CatalogQuery(CatalogEntry("detail", "条款", "https://www.newchinalife.com/node/670", params={"kind": "clause", "productName": "产品"}), parent=RowRef("all", "p", "v")))
+        self.assertEqual(page.rows[0].version_status, "current")
+
+    async def test_public_directory_and_children(self):
+        adapter = NciAdapter(Gateway())
+        page = await adapter.read_page(CatalogQuery(adapter.list_catalogs()[0], 1))
+        self.assertEqual(page.reported_total, 852)
+        self.assertEqual(page.next_cursor, 2)
+        self.assertEqual(page.rows[0].name, '新华人寿保险股份有限公司宏安世家锦泰版终身寿险（分红型）')
+        self.assertEqual(page.rows[0].attachments[1].kind, 'cash_value_table')
+        self.assertEqual(len(page.child_queries), 2)
+        self.assertIn('riskCode=00S52000', page.child_queries[0].entry.url)
+
+    async def test_child_pagination_preserves_query(self):
+        class Paging:
+            async def fetch_page(self, url):
+                self.url = url
+                return {"url": url, "html": '<div class="insuranceTable"><table><tbody></tbody></table></div><div class="selectPage">2</div><span>共2页，0条</span>'}
+        gateway = Paging()
+        adapter = NciAdapter(gateway)
+        entry = CatalogEntry("detail", "条款", "https://www.newchinalife.com/node/670?riskCode=A&status=2")
+        page = await adapter.read_page(CatalogQuery(entry, 2, parent=RowRef("all", "p", "v")))
+        self.assertEqual(gateway.url, "https://www.newchinalife.com/node/670_2?riskCode=A&status=2")
+        self.assertEqual(page.observed_cursor, 2)
+        self.assertIsNone(page.next_cursor)
+
+    async def test_request_failure_is_not_empty_catalog(self):
+        class Broken:
+            async def fetch_page(self, url):
+                raise RuntimeError('HTTP 403')
+        adapter = NciAdapter(Broken())
+        page = await adapter.read_page(CatalogQuery(adapter.list_catalogs()[0], 1))
+        self.assertEqual(page.failures[0].code, 'request_error')
+        self.assertIn('403', page.failures[0].message)
