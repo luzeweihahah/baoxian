@@ -9,7 +9,8 @@ from .database_helpers import qualified_database
 from .document_ingestion import ProductCompanyChangedError
 from .document_status import has_newer_task, write_official_result
 from .official_identity import (
-    catalog_gap_marker, catalog_gap_proofs, expand_catalog_products, project_catalog_candidate, row_terms_proof,
+    candidate_terms_checks, catalog_gap_marker, catalog_gap_proofs, expand_catalog_products,
+    project_catalog_candidate, row_terms_proof,
 )
 from .product_catalog import ProductCatalog
 from .products import MATERIAL_LABELS, company_owned_product_ids, list_company_catalog_products
@@ -130,26 +131,32 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             )
 
     async def _verify_row_terms(self, row_checks, company_id, candidate, task_id, interval_ms, download_config):
-        identity = candidate['rowTerms']
-        row_key = (company_id, *row_terms_proof(candidate))
-        check = row_checks.setdefault(row_key, _RowCheck())
-        async with check.lock:
-            if check.failure is None and check.downloaded is None:
-                await self._wait_for_download(identity['url'], task_id, interval_ms)
-                downloaded = await self._await_with_cancellation(
-                    task_id, self.ingestion.download_candidate(identity['url'], **download_config),
-                )
-                if not downloaded['ok']:
-                    check.failure = {'reason': 'row_terms_unverified', 'message': '无法复核官网同行条款',
-                                     'termsFailure': downloaded['reason']}
-                else:
-                    check.downloaded = downloaded
-                    check.digest = hashlib.sha256(downloaded['body']).hexdigest()
-            if check.failure is None and check.digest != identity['sha256']:
-                check.failure = {'reason': 'identity_changed', 'message': '下载条款的哈希与归属核验时不同',
-                                 'actualSha256': check.digest}
-                check.downloaded = None
-            return check.downloaded, check.failure
+        target_terms = None
+        for identity in candidate_terms_checks(candidate):
+            key = (company_id, identity['url'], identity['sha256'])
+            check = row_checks.setdefault(key, _RowCheck())
+            async with check.lock:
+                if check.failure is None and check.downloaded is None:
+                    await self._wait_for_download(identity['url'], task_id, interval_ms)
+                    downloaded = await self._await_with_cancellation(
+                        task_id, self.ingestion.download_candidate(identity['url'], **download_config),
+                    )
+                    if not downloaded['ok']:
+                        check.failure = {'reason': 'row_terms_unverified', 'message': '无法复核官网同行条款',
+                                         'termsFailure': downloaded['reason']}
+                    else:
+                        check.downloaded = downloaded
+                        check.digest = hashlib.sha256(downloaded['body']).hexdigest()
+                if check.failure is None and check.digest != identity['sha256']:
+                    check.failure = {'reason': 'identity_changed', 'message': '下载条款的哈希与归属核验时不同',
+                                     'actualSha256': check.digest}
+                    check.downloaded = None
+                if check.failure:
+                    return None, {**check.failure, 'termsUrl': identity['url'],
+                                  'expectedSha256': identity['sha256']}
+                if identity['url'] == candidate['downloadUrl']:
+                    target_terms = check.downloaded
+        return target_terms, None
 
     def _record_changed_row(self, company_id, candidate, task_id, evidence, gaps, *, worker, run_marker):
         product_database = qualified_database(self, self.ingestion.product)
@@ -206,7 +213,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
 
     async def _pending_row_failure(self, company_id, candidate, ids, task_id, failure, gaps, *, worker, run_marker):
         evidence = {**candidate['matchEvidence'], **failure,
-                    'expectedSha256': (candidate.get('rowTerms') or {}).get('sha256') or candidate['expectedSha256']}
+                    'expectedSha256': (failure.get('expectedSha256') or
+                                       (candidate.get('rowTerms') or {}).get('sha256') or candidate['expectedSha256'])}
         invalidated = []
         if failure['reason'] == 'identity_changed' and candidate.get('rowTerms'):
             invalidated = await asyncio.to_thread(
@@ -249,7 +257,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         if ids and await self._owned_product_ids(company_id, ids) != set(ids):
             return scope_failure
         downloaded = None
-        if candidate.get('rowTerms'):
+        if candidate_terms_checks(candidate):
             downloaded_terms, failure = await self._verify_row_terms(
                 row_checks if row_checks is not None else {}, company_id, candidate, task_id, interval_ms,
                 download_config,
