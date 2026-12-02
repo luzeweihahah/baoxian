@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import html
 import json
@@ -9,7 +8,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from .association_detail import inspect_terms_pdf
 from .company_adapter import normalize_text
 from .company_gateway import CompanyHttpError
-from .official_identity import resolve_official_rows
+from .official_identity import read_official_filing, resolve_official_rows
 
 ENDPOINT = 'https://cws.aia.com.cn/mypage/productpublish/list'
 DISCLOSURE = 'https://www.aia.com.cn/zh-cn/gongkaixinxipilou/jibenxinxi/chanpinjibenxinxi/'
@@ -224,11 +223,7 @@ class AiaAdapter:
         return receipt
 
     async def _read_filing(self, url):
-        result = await self.gateway.fetch_pdf(url)
-        if not result['ok']:
-            return {'status': 'failed', 'homepage': {'source_url': url, 'page': 1,
-                                                     'reason': result['reason'], 'message': result['message']}}
-        return await asyncio.to_thread(inspect_terms_pdf, result['body'], result['finalUrl'])
+        return await read_official_filing(self.gateway, url, inspect=inspect_terms_pdf)
 
     async def discover_documents(self, company, products, *, read_filing=None, page_size=100, page_reader=None,
                                  name_key=None):
