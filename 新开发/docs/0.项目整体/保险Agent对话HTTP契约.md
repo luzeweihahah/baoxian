@@ -48,14 +48,14 @@ Gateway 对同会话的不同请求按原生队列顺序执行。后端暂时失
 
 ### 采集任务工具
 
-为 Gateway 进程设置与业务 API 相同的 `INTERNAL_API_TOKEN`，端口由 `API_PORT` 指定，默认 `3001`。采集工具走同机回环 HTTP，业务 API 使用 `::1` 时两侧均设置 `API_HOST=::1`。使用现有 `insurance_read` 配置即可加载工具。WorkBuddy 通过 `insurance_chat` 使用这些会话工具。
+为 API 和需要采集的租户 Gateway 设置 `INSURANCE_CRAWL_ENABLED=1`，并指向同一 `INSURANCE_IDENTITY_DB`、运行库及 Redis 队列。`INSURANCE_CRAWL_WRITERS` 使用租户到可写客户端 ID 列表的 JSON，例如 `{"local":["web"]}`。仅名单内的有效客户端可提交。同租户、同主体的其他有效客户端可以读取任务回执。租户 Gateway 在执行工具时会再次核对发起回合的客户端状态。
 
 | 工具 | 输入与回执 |
 | --- | --- |
-| `submit_company_document_task` | 可选 `product_ids`，缺省用当前选中的产品。显式列表须为同一保司的一个或多个正整数 ID。公司由主库产品记录确定。调用 `POST /api/crawl-tasks` 并返回 `task_id`、状态及实际提交范围 |
-| `get_crawl_task` | 必填 `task_id`，调用 `GET /api/crawl-tasks/{task_id}`，返回任务状态、已处理数、各状态单元计数和最多十条单元失败摘要 |
+| `submit_company_document_task` | 可选 `product_ids`，默认使用当前产品。显式列表须为同一保司的一个或多个正整数 ID。公司由主库产品记录确定。返回 `task_id`、状态及实际提交范围 |
+| `get_crawl_task` | 必填 `task_id`，返回任务状态、已处理数、各状态单元计数和最多十条单元失败摘要 |
 
-Worker 独立处理已提交任务。回合的 `crawl_tasks` 字段在产生提交回执时出现，同回合相同范围复用原回执。回合失败或中断时，已记录的提交回执仍可读。若无法确认任务已创建，回执为 `submission_unconfirmed`，通过任务列表核对后再决定是否重新提交。
+Worker 处理原任务队列中的作业。回合产生提交回执时填充 `crawl_tasks`，同一回合内按采集范围复用请求键。回合失败或中断后，已记录的提交回执仍可读。旧单用户会话启用同一开关后，继续通过本机 API 的管理端 `/api/crawl-tasks` 提交和查询，需要设置相同的 `INTERNAL_API_TOKEN`。旧入口遇到 `submission_unconfirmed` 时可先在中台核对任务。
 
 ### 产品资料核查工具
 
@@ -219,6 +219,15 @@ python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --
 ```
 
 `INSURANCE_MCP_BASE_URL` 默认是 `http://127.0.0.1:3001`。两个连接器都使用回环 IP、固定 HTTP API 路径和 MCP 标准输出，禁用代理和重定向。
+
+业务连接器需要采集工具时，在其进程环境中额外设置 `INSURANCE_CRAWL_ENABLED=1`，同时启用 API 的[采集配置](#采集任务工具)。两个工具直接经租户 HTTP 入口调用任务服务，无需创建 Hermes 会话。
+
+| 可选 MCP 工具 | 输入与结构化输出 | HTTP 入口 |
+| --- | --- | --- |
+| `submit_company_document_task` | 必填 `product_ids`、`request_id`。接纳后返回 `task_id`、状态及范围。同一客户端用原请求号重试可读回原任务，更换产品范围返回 `409 request_conflict`。队列状态不能确认时返回 `503 submission_unconfirmed` |
+| `get_crawl_task` | 必填 `task_id`。同租户、同主体可读回状态、计数和失败摘要。其他主体与不存在的任务统一返回 `404 task_not_found` |
+
+采集提交对应 `POST /api/insurance/crawl-tasks`，回执查询对应 `GET /api/insurance/crawl-tasks/{task_id}`。缺少采集写权限的租户客户端提交时返回 `403 crawl_write_forbidden`。
 
 | MCP 工具 | 输入与结构化输出 | HTTP 入口 |
 | --- | --- | --- |
