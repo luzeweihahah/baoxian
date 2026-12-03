@@ -1,13 +1,20 @@
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from threading import Lock
+from uuid import uuid4
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 from fastapi.testclient import TestClient
 
 from baoxian_api.app import create_app
-from baoxian_api.conversation_crawl import ConversationCrawlTasks
+from baoxian_api.client_credentials import ClientCredentials
+from baoxian_api.conversation_crawl import ConversationCrawlTasks, TenantCrawlAccess
+from baoxian_api.tasks import MySQLTaskService
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
 from test_insurance_conversation import ControlledRunner, Products, lookup, read
 
@@ -97,3 +104,151 @@ class ConversationCrawlTests(unittest.TestCase):
         self.assertEqual(client.submit(7, [382])['code'], 'company_site_missing')
         self.assertEqual(client.submit(7, [382])['code'], 'submission_unconfirmed')
         self.assertEqual(transport.call_count, 2)
+
+
+class TenantCrawlTests(unittest.TestCase):
+    def test_authorized_tenant_uses_restricted_collection_endpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            credentials = ClientCredentials(Path(directory) / 'credentials.sqlite3')
+            token = credentials.issue('a', 'owner', 'web')
+            access = Mock()
+            access.submit = AsyncMock(
+                return_value={'task_id': 56, 'status': 'queued', 'product_ids': [382]})
+            app = create_app(internal_api_token='admin', client_credentials=credentials, crawl_access=access)
+            with TestClient(app, headers={'Authorization': f'Bearer {token}'}) as api:
+                response = api.post('/api/insurance/crawl-tasks',
+                                    json={'product_ids': [382], 'request_id': 'fixture-1'})
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertEqual(response.json()['task_id'], 56)
+            principal, products, request = access.submit.await_args.args
+            self.assertEqual((principal.tenant_id, principal.principal_id, principal.client_id),
+                             ('a', 'owner', 'web'))
+            self.assertEqual((products, request), ([382], 'fixture-1'))
+
+
+class CrawlCompanies:
+    def list(self):
+        return [{'id': company_id, 'name': f'Fixture {company_id}', 'officialSiteUrl': 'https://fixture.invalid'}
+                for company_id in (7, 8)]
+
+
+class ScopedCrawlProducts(CrawlProducts):
+    def list(self, *, company_id=None, **search):
+        if company_id is None:
+            return super().list(**search)
+        return [self.get(value) for value in (382, 383) if self.get(value)['companyId'] == company_id]
+
+
+def fixture_task_service(database, queue):
+    if '/baoxian_mt06_' not in database:
+        raise ValueError('must use a dedicated fixture database')
+    settings = Mock()
+    settings.get.return_value = dict(globalConcurrency=1, domainIntervalMs=100, requestTimeoutMs=100,
+                                     retryAttempts=0, associationCrawlEnabled=False)
+    return MySQLTaskService(database, settings=settings, queue=queue)
+
+
+class SimulatedCrawlQueue:
+    def __init__(self):
+        self.jobs = set()
+        self.lock = Lock()
+        self.unavailable = False
+        self.probe_unavailable = False
+
+    async def enqueue_once(self, task_id):
+        with self.lock:
+            if self.unavailable:
+                raise ConnectionError('fixture queue is unavailable')
+            self.jobs.add(task_id)
+
+    async def enqueue(self, task_id):
+        await self.enqueue_once(task_id)
+
+    async def contains_task(self, task_id):
+        if self.probe_unavailable:
+            raise ConnectionError('fixture queue cannot confirm task')
+        return task_id in self.jobs
+
+
+@unittest.skipUnless(os.environ.get('BAOXIAN_TEST_OWNED_CRAWL_DB'), 'requires an isolated MT06 crawl database')
+class OwnedCrawlStorageTests(unittest.TestCase):
+    def test_task_counts_recovery_and_private_receipts(self):
+        database = os.environ['BAOXIAN_TEST_OWNED_CRAWL_DB']
+        queue = SimulatedCrawlQueue()
+        tasks = fixture_task_service(database, queue)
+        companies, products = CrawlCompanies(), ScopedCrawlProducts()
+        access = TenantCrawlAccess(tasks, companies, products, {'a': {'web'}, 'b': {'mcp'}})
+        initial = len(tasks.list())
+        with tempfile.TemporaryDirectory() as directory:
+            credentials = ClientCredentials(Path(directory) / 'credentials.sqlite3')
+            a = credentials.issue('a', 'owner', 'web')
+            same_owner = credentials.issue('a', 'owner', 'mcp')
+            same_tenant = credentials.issue('a', 'different-owner', 'other')
+            b = credentials.issue('b', 'owner', 'mcp')
+            app = create_app(internal_api_token='admin', client_credentials=credentials, crawl_access=access,
+                             task_service=tasks, company_service=companies, product_service=products)
+
+            def auth(token):
+                return {'Authorization': f'Bearer {token}'}
+
+            route = '/api/insurance/crawl-tasks'
+            with TestClient(app) as client:
+                body = {'product_ids': [382, 382], 'request_id': 'race-' + uuid4().hex}
+                denied = client.post(route, headers=auth(same_owner), json=body)
+                self.assertEqual((denied.status_code, denied.json()['code']), (403, 'crawl_write_forbidden'))
+                self.assertEqual(len(tasks.list()), initial)
+                self.assertEqual(client.post(route, headers=auth(a), json={**body, 'product_ids': [True]}).status_code, 400)
+                spoofed = client.post(route, headers=auth(a), json={**body, 'tenant_id': 'b'})
+                self.assertEqual(spoofed.status_code, 400)
+                self.assertEqual(client.post(route, headers=auth(a),
+                                             json={**body, 'product_ids': [382, 383]}).status_code, 400)
+
+                with ThreadPoolExecutor(max_workers=4) as executor:
+                    responses = list(executor.map(lambda _: client.post(route, headers=auth(a), json=body), range(4)))
+                self.assertEqual([item.status_code for item in responses], [202] * 4)
+                ids = {item.json()['task_id'] for item in responses}
+                self.assertEqual(len(ids), 1)
+                task_id, = ids
+                self.assertEqual(len(tasks.list()), initial + 1)
+                self.assertEqual(queue.jobs, {task_id})
+                status_url = f'{route}/{task_id}'
+                owned = client.get(status_url, headers=auth(same_owner))
+                self.assertEqual((owned.status_code, owned.json()['product_ids']), (200, [382]))
+                self.assertEqual(owned.json()['unit_counts'], {'pending': 1})
+                missing = client.get(f'{route}/{task_id + 100000}', headers=auth(b))
+                for token in (b, same_tenant):
+                    response = client.get(status_url, headers=auth(token))
+                    self.assertEqual((response.status_code, response.json()), (404, missing.json()))
+                self.assertEqual(client.get(f'/api/crawl-tasks/{task_id}', headers=auth(b)).status_code, 403)
+                conflict = client.post(route, headers=auth(a), json={**body, 'product_ids': [383]})
+                self.assertEqual((conflict.status_code, conflict.json()['code']), (409, 'request_conflict'))
+
+                queue.unavailable = True
+                queue.probe_unavailable = True
+                lost = {'product_ids': [382], 'request_id': 'uncertain-' + uuid4().hex}
+                failure = client.post(route, headers=auth(a), json=lost)
+                self.assertEqual((failure.status_code, failure.json()['code']), (503, 'submission_unconfirmed'))
+                self.assertEqual(len(tasks.list()), initial + 2)
+                queue.probe_unavailable = False
+                unavailable = client.post(route, headers=auth(a), json=lost)
+                self.assertEqual(unavailable.status_code, 503)
+                self.assertEqual(len(tasks.list()), initial + 2)
+                queue.unavailable = False
+                retry = client.post(route, headers=auth(a), json=lost)
+                retry_id = retry.json()['task_id']
+                self.assertEqual((retry.status_code, retry.json()['status'], len(tasks.list()), queue.jobs),
+                                 (202, 'queued', initial + 2, {task_id, retry_id}))
+                other = client.post(route, headers=auth(b), json=body)
+                self.assertEqual(other.status_code, 202)
+                self.assertEqual(queue.jobs, {task_id, retry_id, other.json()['task_id']})
+                self.assertEqual(len(tasks.list()), initial + 3)
+
+                admin = client.get(f'/api/crawl-tasks/{task_id}', headers=auth('admin'))
+                self.assertEqual((admin.status_code, admin.json()['scope']['products'][0]['id']), (200, 382))
+                self.assertNotIn('_insuranceSubmission', admin.json()['scope'])
+                public = client.post('/api/crawl-tasks', headers=auth('admin'), json={
+                    'type': 'company_documents', 'companyId': 7, 'productIds': [382],
+                })
+                public_id = public.json()['id']
+                self.assertEqual(client.get(f'{route}/{public_id}', headers=auth(a)).status_code, 404)
+                self.assertEqual(len(tasks.list()), initial + 4)

@@ -4,6 +4,7 @@ from contextlib import closing, contextmanager
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -128,8 +129,10 @@ import os
 from pathlib import Path
 import httpx
 from baoxian_api.agent_runtime.insurance_plugin import InsurancePlugin
-from baoxian_api.conversation_crawl import ConversationCrawlTasks
+from baoxian_api.client_credentials import ClientCredentials
+from baoxian_api.conversation_crawl import ConversationCrawlTasks, TenantCrawlAccess
 from baoxian_api.insurance_gateway import GatewayReceipts
+from test_conversation_crawl import CrawlCompanies, ScopedCrawlProducts, SimulatedCrawlQueue, fixture_task_service
 from test_conversation_materials import MaterialDocuments, MaterialProducts
 from test_insurance_conversation import lookup, read
 
@@ -146,9 +149,16 @@ def register(ctx):
     tenant = os.environ.get('BAOXIAN_GATEWAY_TENANT')
     tasks = ConversationCrawlTasks('http://127.0.0.1:3001', 'fixture-crawl', transport=httpx.MockTransport(task_api))
     store = GatewayReceipts(home.parent, tenant_id=tenant, runtime_id=os.environ.get('BAOXIAN_GATEWAY_RUNTIME'))
+    access = None
+    if tenant and 'BAOXIAN_TEST_OWNED_CRAWL_DB' in os.environ:
+        db = os.environ['BAOXIAN_TEST_OWNED_CRAWL_DB']
+        queue = SimulatedCrawlQueue()
+        credentials = ClientCredentials(Path(os.environ['BAOXIAN_TEST_CRAWL_IDENTITY_DB']))
+        access = TenantCrawlAccess(fixture_task_service(db, queue), CrawlCompanies(), ScopedCrawlProducts(),
+                                   {'a': {'web', 'revoked'}}, credentials=credentials)
     InsurancePlugin(store, home, MaterialProducts(),
                     lambda product_id: asyncio.run(read(product_id)), lookup, crawl_tasks=tasks if not tenant else None,
-                    documents=MaterialDocuments()).register(ctx)
+                    documents=MaterialDocuments(), crawl_access=access).register(ctx)
 """
 
 
@@ -162,7 +172,7 @@ class InsuranceModel(_PROBE.ModelRequest):
         users = [str(m['content']) for m in messages if m['role'] == 'user']
         latest = users[-1] if users else ''
         marks = ('first', 'follow', 'hold-a', 'hold-b', 'hold-cancel', 'fail', 'queued', 'other', 'fresh',
-                 'submit-documents', 'task-status', 'read-materials')
+                 'submit-documents', 'revoked-documents', 'task-status', 'read-materials')
         mark = next((m for m in marks if 'fixture-' + m in latest), 'filler')
         if body['model'] == 'probe-summary':
             mark = 'summary'
@@ -184,10 +194,13 @@ class InsuranceModel(_PROBE.ModelRequest):
                         function=dict(name='query_insurance_years', arguments=json.dumps(args)))
             result.update(content=None, tool_calls=[call])
             finish = 'tool_calls'
-        elif mark in {'submit-documents', 'task-status'}:
+        elif mark in {'submit-documents', 'revoked-documents', 'task-status'}:
             if messages[-1]['role'] != 'tool':
-                name, args = ('submit_company_document_task', {}) if mark == 'submit-documents' else (
-                    'get_crawl_task', {'task_id': 56})
+                if mark == 'task-status':
+                    requested = re.search(r'fixture-task-status (\d+)', latest)
+                    name, args = 'get_crawl_task', {'task_id': int(requested[1]) if requested else 56}
+                else:
+                    name, args = 'submit_company_document_task', {}
                 call = dict(id='call-' + mark, type='function', function=dict(name=name, arguments=json.dumps(args)))
                 result.update(content=None, tool_calls=[call])
                 finish = 'tool_calls'
@@ -522,6 +535,75 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
             self.assert_completed(checked)
             status = json.loads(checked['answer'])
             self.assertEqual((status['task_id'], status['status'], status['read_count']), (56, 'completed', 4))
+
+    @unittest.skipUnless(os.environ.get('BAOXIAN_TEST_OWNED_CRAWL_DB'), 'requires an isolated MT06 crawl database')
+    def test_native_crawl_uses_admitted_tenant_client_and_private_receipt(self):
+        from test_conversation_crawl import SimulatedCrawlQueue, fixture_task_service
+
+        database = os.environ['BAOXIAN_TEST_OWNED_CRAWL_DB']
+        tasks = fixture_task_service(database, SimulatedCrawlQueue())
+        initial = len(tasks.list())
+        other_dir = self.directory.parent / 'profile-b'
+        other_probe, other_gateway = self.make_profile(other_dir)
+        for probe, tenant in ((self.probe, 'a'), (other_probe, 'b')):
+            probe.env.update(BAOXIAN_GATEWAY_TENANT=tenant, BAOXIAN_GATEWAY_RUNTIME=f'profile-{tenant}',
+                             BAOXIAN_TEST_OWNED_CRAWL_DB=database)
+        services = {
+            tenant: GatewayConversationService(directory, gateway, wait_seconds=0.25,
+                                                tenant_id=tenant, runtime_id=f'profile-{tenant}')
+            for tenant, directory, gateway in (('a', self.directory, self.native),
+                                                ('b', other_dir, other_gateway))
+        }
+        credentials = ClientCredentials(self.directory / 'crawl-clients.sqlite3')
+        for probe in (self.probe, other_probe):
+            probe.env['BAOXIAN_TEST_CRAWL_IDENTITY_DB'] = str(credentials.path)
+        tokens = {
+            'writer': credentials.issue('a', 'owner', 'web'),
+            'revoked': credentials.issue('a', 'owner', 'revoked'),
+            'reader': credentials.issue('a', 'owner', 'mcp'),
+            'foreign': credentials.issue('b', 'owner', 'web'),
+        }
+        app = create_app(internal_api_token='test', product_service=Products(), illustration_reader=read,
+                         illustration_lookup=lookup, client_credentials=credentials,
+                         tenant_conversations=lambda principal: services[principal.tenant_id].for_principal(principal))
+
+        def api_for(name):
+            return TestClient(app, headers={'Authorization': 'Bearer ' + tokens[name]})
+
+        with self.probe.gateway('tenant-crawl'), api_for('writer') as writer, api_for('reader') as reader:
+            denied = self.finished(reader, self.submit(reader, 'deny', 'submit-documents', product_id=382))
+            self.assertEqual(json.loads(denied['answer'])['code'], 'crawl_write_forbidden')
+            self.assertEqual(len(tasks.list()), initial)
+            first = self.finished(writer, self.submit(writer, 'submit', 'submit-documents', product_id=382))
+            self.assert_completed(first)
+            task, = first['crawl_tasks']
+            task_id = task['task_id']
+            self.assertEqual((task['status'], task['product_ids']), ('queued', [382]))
+            self.assertEqual(self.submit(writer, 'submit', 'submit-documents', product_id=382), first)
+            self.assertEqual(len(tasks.list()), initial + 1)
+            held = threading.Event()
+            self.model.release['revoked-documents'] = held
+            self.addCleanup(held.set)
+            try:
+                with api_for('revoked') as revoking:
+                    pending = self.submit(revoking, 'revoke', 'revoked-documents', product_id=382)
+                    _PROBE.wait_for(lambda: self.model.observed('revoked-documents'), 'admitted revoked client')
+                    credentials.revoke('a', 'revoked')
+            finally:
+                held.set()
+            revoked = self.finished(writer, pending)
+            self.assertEqual(json.loads(revoked['answer'])['code'], 'crawl_write_forbidden')
+            self.assertEqual(len(tasks.list()), initial + 1)
+
+        marker = f'task-status {task_id}'
+        with self.probe.gateway('tenant-crawl-restart'), other_probe.gateway('tenant-b-crawl'), \
+                api_for('reader') as reader, api_for('foreign') as foreign:
+            checked = self.finished(reader, self.submit(reader, 'check', marker, first['conversation_id']))
+            self.assertEqual(json.loads(checked['answer']).get('task_id'), task_id, checked['answer'])
+            blocked = self.finished(foreign, self.submit(foreign, 'check', marker))
+            self.assertEqual(json.loads(blocked['answer'])['code'], 'task_not_found')
+            self.assertEqual(foreign.get('/api/insurance/conversations/' + first['conversation_id']).status_code, 404)
+            self.assertEqual(len(tasks.list()), initial + 1)
 
     def test_native_tools_diagnose_and_read_formal_document_with_citation(self):
         with self.probe.gateway('materials-tools'), self.api() as api:

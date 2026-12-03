@@ -29,6 +29,7 @@
 - 试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`，接受显式产品与条件或指定方案版本。
 - 方案工具为 `create_insurance_case`、`list_insurance_cases`、`read_insurance_case` 和 `update_insurance_case`。
 - 结果工具为 `save_insurance_result` 和 `read_insurance_result`。服务端按指定修订计算，记录输入、计算数据摘要及来源。方案及结果按租户和主体授权，同一主体可用各自的客户端凭证跨入口读取。
+- 可选采集工具为 `submit_company_document_task` 和 `get_crawl_task`。API、租户 Gateway 和业务 MCP 进程可通过 `INSURANCE_CRAWL_ENABLED=1` 启用。API 与 Gateway 的 `INSURANCE_CRAWL_WRITERS` 为租户到可写客户端 ID 列表的 JSON，如 `{"个人租户":["网页客户端"]}`。Gateway 复核 `INSURANCE_IDENTITY_DB` 中的客户端有效性，并使用与 API 相同的运行库及 Redis 队列配置。提交只接受同一保司的明确产品 ID 和请求 ID，同键重试沿用原任务。任务可由同租户同主体的客户端读取。独立工具对应 `POST /api/insurance/crawl-tasks` 与 `GET /api/insurance/crawl-tasks/{task_id}`。
 - 可选助手以 `--assistant` 启动，提供 `insurance_chat`、`list_insurance_conversations` 和 `read_insurance_conversation`。网页与该入口使用同一个 Hermes 原生 `conversation_id`。`insurance_chat` 可显式选择试算方案并沿用实际修订。
 
 使用方式、HTTP 路径及输出见[配置与验证](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)。

@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Lock
 from weakref import WeakValueDictionary
 
-from ..conversation_crawl import ConversationCrawlTasks
+from ..conversation_crawl import ConversationCrawlTasks, TenantCrawlAccess
 from ..illustration import prepare_reader, read_external
 from ..insurance_conversation import ConversationTools, _json
 from ..insurance_gateway import GatewayReceipts, _PREFIX
@@ -53,11 +53,12 @@ def _native_claim(session_id):
 
 class InsurancePlugin:
     def __init__(self, store, home, products, read, lookup, *, read_rates=None, crawl_tasks=None, documents=None,
-                 claim=_native_claim):
+                 claim=_native_claim, crawl_access=None):
         self.store, self.home = store, Path(home).resolve()
         self.products, self.read, self.lookup = products, read, lookup
         self.read_rates = read_rates
         self.crawl_tasks = crawl_tasks
+        self.crawl_access = crawl_access
         self.documents = documents
         self.claim = claim
         self.locks = WeakValueDictionary()
@@ -82,6 +83,12 @@ class InsurancePlugin:
         if context is None:
             return None
         return saved, root, adapter, admission.request_id, context, selection
+
+    def _crawl_tools(self, turn_id, binding):
+        if self.crawl_access is None:
+            return self.crawl_tasks
+        principal = self.store.crawl_principal(turn_id, binding)
+        return self.crawl_access.for_turn(principal, turn_id)
 
     def before_model(self, *, session_id, conversation_history, **fields):
         from gateway.platforms.api_server_authority_runs import run_projection
@@ -109,7 +116,7 @@ class InsurancePlugin:
                     case_context = json.loads(row['case_context'])
                 product_id, conditions = row['product_id'], json.loads(row['conditions'])
             tools = ConversationTools(self.products, self.read, self.lookup, product_id, conditions,
-                                      crawl_tasks=self.crawl_tasks, documents=self.documents,
+                                      crawl_tasks=self._crawl_tools(turn_id, row), documents=self.documents,
                                       case_context=case_context)
             if run['product_id'] is not None:
                 tools.select(run['product_id'])
@@ -135,7 +142,7 @@ class InsurancePlugin:
                 or conversation_id != binding[1] or session_id != call.get('session_id')
                 or fields.get('turn_origin') is not None):
             return _json({'error': '保险工具仅用于已登记的当前回合'})
-        run, _, _, run_id, _, _ = binding
+        run, _, _, run_id, context, _ = binding
         turn_id = run['turn_id']
         with self.lock:
             lock = self.locks.get(turn_id)
@@ -151,7 +158,7 @@ class InsurancePlugin:
                 return _json({'error': '保险工具回合关联不一致'})
             tools = ConversationTools(self.products, self.read, self.lookup,
                                       candidate['product_id'], candidate['conditions'], read_rates=self.read_rates,
-                                      crawl_tasks=self.crawl_tasks, documents=self.documents,
+                                      crawl_tasks=self._crawl_tools(turn_id, context), documents=self.documents,
                                       case_context={field: candidate[field] for field in ('case_id', 'revision')}
                                       if candidate.get('case_id') else None)
             tools.candidates = candidate['candidates']
@@ -167,7 +174,8 @@ class InsurancePlugin:
             return _json(value)
 
     def register(self, ctx):
-        definitions = ConversationTools(None, None, None, None, {}, crawl_tasks=self.crawl_tasks,
+        definitions = ConversationTools(None, None, None, None, {},
+                                        crawl_tasks=self.crawl_access or self.crawl_tasks,
                                         documents=self.documents).definitions()
         self.names = {item['schema']['name'] for item in definitions}
         ctx.register_hook('pre_llm_call', self.before_model)
@@ -200,9 +208,24 @@ def register(ctx):
     rates = prepare_reader(documents, product_url, include_formulas=False)
     tenant = os.environ.get('BAOXIAN_GATEWAY_TENANT')
     store = GatewayReceipts(directory, tenant_id=tenant, runtime_id=os.environ.get('BAOXIAN_GATEWAY_RUNTIME'))
+    crawl_access = None
+    if tenant is not None and os.environ.get('INSURANCE_CRAWL_ENABLED') == '1':
+        from ..client_credentials import ClientCredentials
+        from ..companies import MySQLCompanyService
+        from ..queue import OnDemandBullMQTaskQueue
+        from ..settings import MySQLSettingsService
+        from ..tasks import MySQLTaskService
+
+        queue = OnDemandBullMQTaskQueue(os.environ['REDIS_URL'],
+                                       os.environ.get('CRAWL_QUEUE_NAME', '').strip() or 'crawl')
+        tasks = MySQLTaskService(crawl_url, settings=MySQLSettingsService(crawl_url), queue=queue)
+        credentials = ClientCredentials(Path(os.environ['INSURANCE_IDENTITY_DB']))
+        crawl_access = TenantCrawlAccess.from_env(
+            os.environ, tasks, MySQLCompanyService(product_url), products, credentials=credentials,
+        )
     plugin = InsurancePlugin(store, directory / 'hermes-home', products,
                              lambda product_id: asyncio.run(reader(product_id)), read_external,
                              read_rates=lambda product_id: asyncio.run(rates(product_id)),
                              crawl_tasks=ConversationCrawlTasks.from_env(os.environ) if tenant is None else None,
-                             documents=documents)
+                             documents=documents, crawl_access=crawl_access)
     plugin.register(ctx)
