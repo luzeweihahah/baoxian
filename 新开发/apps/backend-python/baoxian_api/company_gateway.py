@@ -38,7 +38,11 @@ class CompanyHttpGateway:
                     headers = {'user-agent': 'Mozilla/5.0 (compatible; baoxian-doc-crawler/0.1)'}
                     if request:
                         headers.update(request.get('headers', {}))
-                    response = await self.client.request(request.get('method', 'GET') if request else 'GET', url, content=request.get('body') if request else None, headers=headers, follow_redirects=True)
+                    response = await self.client.request(
+                        request.get('method', 'GET') if request else 'GET', url,
+                        content=request.get('body') if request else None, headers=headers,
+                        follow_redirects=request.get('followRedirects', True) if request else True,
+                    )
                 if not response.is_success:
                     raise CompanyHttpError(response.status_code)
                 return {'url': str(response.url) or url, 'html': response.text, 'contentType': response.headers.get('content-type', '')}

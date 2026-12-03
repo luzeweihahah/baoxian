@@ -34,6 +34,7 @@ class _AiaPage:
     rows: tuple[object, ...] = ()
     failure: CatalogFailure | None = None
     observed_cursor: int | None = None
+    reported_total: int | None = None
 
 
 def _read_page(body, page_index, page_size):
@@ -44,13 +45,17 @@ def _read_page(body, page_index, page_size):
         raise ValueError('友邦资料目录响应无效')
     rows = published['records']
     total = published.get('totalPage')
+    records_total = published.get('total')
     index = published.get('index', page_index)
     size = published.get('pageSize', page_size)
     if not re.fullmatch(r'[0-9]+', str(total)) or str(index) != str(page_index) or str(size) != str(page_size):
         raise ValueError('友邦资料目录返回的分页参数无效')
     if len(rows) > page_size:
         raise ValueError('友邦资料目录返回的记录数超过请求页大小')
-    return int(total), rows, int(index) if 'index' in published else None
+    if records_total is not None and not re.fullmatch(r'[0-9]+', str(records_total)):
+        raise ValueError('友邦资料目录返回的记录总数无效')
+    return (int(total), rows, int(index) if 'index' in published else None,
+            int(records_total) if records_total is not None else None)
 
 
 def _page_failure(receipt, code, message, **details):
@@ -190,6 +195,7 @@ class AiaAdapter:
             failures.append(_invalid_row_failure(invalid))
         next_cursor = index + 1 if page.total_pages is not None and index + 1 < page.total_pages else None
         return CatalogPage(source, tuple(rows), next_cursor=next_cursor, reported_pages=page.total_pages,
+                           reported_total=page.reported_total,
                            failures=tuple(replace(failure, entry_key=entry.key, cursor=index, url=source.url)
                                           for failure in failures),
                            observed_count=len(page.rows), observed_cursor=page.observed_cursor,
@@ -220,7 +226,7 @@ class AiaAdapter:
                 'invalid_response', '友邦资料目录未返回可解析的响应正文'))
         snapshot = '<pre>' + html.escape(page['html'], quote=False) + '</pre>'
         try:
-            total_pages, rows, observed_cursor = _read_page(page['html'], page_index, page_size)
+            total_pages, rows, observed_cursor, reported_total = _read_page(page['html'], page_index, page_size)
         except ValueError as error:
             return _AiaPage(url, content_type, snapshot, failure=CatalogFailure('invalid_response', str(error)))
         failure = None
@@ -228,7 +234,11 @@ class AiaAdapter:
             failure = CatalogFailure('incomplete_page', '页面为空，但目录显示仍有结果')
         elif page_index >= max(1, total_pages) or (total_pages == 0 and rows):
             failure = CatalogFailure('invalid_response', '友邦资料目录返回的页码或总页数与记录不符')
-        return _AiaPage(url, content_type, snapshot, total_pages, tuple(rows), failure, observed_cursor)
+        elif reported_total is not None and (len(rows) > reported_total
+                                              or (total_pages <= 1 and len(rows) != reported_total)):
+            failure = CatalogFailure('pagination_mismatch', '友邦资料目录记录数与报告总量不符',
+                                     details={'reportedTotal': reported_total, 'observedCount': len(rows)})
+        return _AiaPage(url, content_type, snapshot, total_pages, tuple(rows), failure, observed_cursor, reported_total)
 
     async def query_catalog(self, company, products, *, sales_status, page_index=0, page_size=100, keyword='',
                             cross_directory=False):
@@ -274,7 +284,7 @@ class AiaAdapter:
         if page.total_pages is None:
             return failed(page.failure.code, page.failure.message, **page.failure.details)
         total_pages, rows = page.total_pages, list(page.rows)
-        receipt.update(totalPages=total_pages, rows=rows,
+        receipt.update(totalPages=total_pages, reportedTotal=page.reported_total, rows=rows,
                        nextPageIndex=page_index + 1 if page_index + 1 < total_pages else None)
         if page.failure and page.failure.code == 'incomplete_page':
             return failed(page.failure.code, page.failure.message)
@@ -335,6 +345,8 @@ class AiaAdapter:
         for sales_status in STATUS_QUERIES:
             page_index = 0
             expected_total_pages = None
+            reported_totals = set()
+            observed_count = 0
             while page_index is not None:
                 receipt = await read_page(company, products, sales_status=sales_status, page_index=page_index,
                                           page_size=page_size, cross_directory=True)
@@ -349,6 +361,9 @@ class AiaAdapter:
                         searched_statuses.append(sales_status)
                 rows.extend(receipt['identityRows'])
                 found_ids.update(receipt['matchedProductIds'])
+                observed_count += len(receipt['rows'])
+                if receipt.get('reportedTotal') is not None:
+                    reported_totals.add(receipt['reportedTotal'])
                 if page_index == 0:
                     expected_total_pages = total_pages
                 elif total_pages is not None and total_pages != expected_total_pages:
@@ -361,6 +376,15 @@ class AiaAdapter:
                     page_failures.append(receipt['failure'])
                     break
                 page_index = receipt['nextPageIndex']
+                changed_total = len(reported_totals) > 1
+                short_walk = page_index is None and reported_totals and observed_count not in reported_totals
+                if changed_total or short_walk:
+                    page_failures.append(_page_failure(
+                        receipt, 'pagination_mismatch' if changed_total else 'terminal_count_mismatch',
+                        '官网报告总量与已读取完整目录的记录数不符',
+                        reportedTotals=sorted(reported_totals), observedCount=observed_count,
+                    ))
+                    break
         relevant_rows = [row for row in rows if name_key is None or row['nameKey'] == name_key]
         candidates, attachment_failures, unconfirmed = await resolve_official_rows(
             products, relevant_rows, page_failures, read_filing or self._read_filing,

@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from baoxian_api.chinalife_adapter import ChinaLifeAdapter
 from baoxian_api.official_catalog import CatalogQuery, CatalogReader
+from baoxian_api.product_catalog import ProductCatalog
 
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'chinalife_catalog.json'
@@ -108,3 +109,44 @@ class ChinaLifeCatalogTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(row.version_evidence['stop_sell_time'])
         self.assertEqual([item.status for item in row.attachments], ['available', 'empty', 'empty'])
         self.assertEqual(row.attachments[0].raw, json.loads(page.source.snapshot)['list'][0]['clause'])
+
+    async def test_public_query_lists_disclosed_materials_and_field_statuses(self):
+        gateway = FixtureGateway()
+        product = {'id': 1, 'name': gateway.responses['sale']['list'][0]['productname']}
+        catalog = ProductCatalog(ChinaLifeAdapter(gateway), {'id': 1}, [product])
+        receipt = await catalog.query('在售', 0, 1, '', {1})
+        statuses = {item['attachmentRef']['field']: item['status'] for item in receipt['materials']}
+        self.assertEqual(statuses, {
+            'clause': 'available', 'productdescription': 'invalid', 'ratestable': 'empty',
+            'cashvalue': 'empty', 'othermessage': 'available',
+        })
+        following = await catalog.query('在售', 1, 1, '', {1})
+        self.assertEqual(next(item['status'] for item in following['materials']
+                              if item['attachmentRef']['field'] == 'cashvalue'), 'missing')
+
+    async def test_public_history_query_preserves_observed_standard_table_and_parent_scope(self):
+        gateway = FixtureGateway()
+        history = gateway.responses['observed_standard_table']['list'][0]
+        parent = gateway.responses['stopped']['list'][0]
+        parent.update(id='bb9511dd-3917-4472-8a27-619391a3eea8', productname=history['productname'], historyflag='Y')
+        gateway.responses['history'] = gateway.responses['observed_standard_table']
+        products = [{'id': 1, 'name': parent['productname']}, {'id': 2, 'name': '其他产品'}]
+        catalog = ProductCatalog(ChinaLifeAdapter(gateway), {'id': 1}, products)
+        receipt = await catalog.query('停售', 0, 15, '', {1, 2})
+        child, = receipt['childCatalogs']
+        result = await catalog.query('停售', 0, 15, '', {1, 2}, child['catalogRef'])
+
+        self.assertEqual(result['status'], 'complete')
+        self.assertEqual(result['queryScope']['productIds'], [1])
+        self.assertEqual(result['matchedProductIds'], [1])
+        self.assertEqual(result['notFoundProductIds'], [])
+        self.assertEqual(result['unsearchedProductIds'], [2])
+        self.assertEqual([item['type'] for item in result['candidates']], ['clause', 'prospectus'])
+        self.assertEqual([item['type'] for item in result['materials']], ['clause', 'prospectus', 'other_material'])
+        table = result['materials'][-1]
+        self.assertEqual((table['status'], table['versionStatus'], table['sourceCategory']),
+                         ('available', 'historical', '其他材料'))
+        self.assertEqual(table['downloadUrl'], 'https://www.e-chinalife.com' + history['othermessage'])
+        self.assertEqual(table['sourcePageUrl'], result['sourcePageUrl'])
+        self.assertEqual(table['sourceRef']['parentRef'], child['parentRef'])
+        self.assertEqual(table['attachmentRef']['row']['row_key'], history['id'])

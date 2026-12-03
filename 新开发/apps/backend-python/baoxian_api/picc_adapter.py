@@ -3,7 +3,7 @@
 from hashlib import sha256
 import json
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -16,6 +16,8 @@ from .official_catalog import (
 
 
 BASE = 'https://www.picclife.com/picclifewebsite/webfile/'
+HISTORY_PATH = '/picclifewebsite/picclife/channel/history_productPayment.html'
+LATEST_VERSION_NOTICE = '说明：本页面产品材料为最新版本的材料'
 KINDS = {'1': 'clause', '2': 'prospectus', '3': 'prospectus',
          '4': 'rate_table', '5': 'cash_value_table'}
 PRODUCT = re.compile(r"^\s*product\(\s*(['\"])([1-5])\1\s*,\s*(['\"])(.*?)\3\s*\)\s*;?\s*$")
@@ -27,6 +29,19 @@ def _official_url(raw, source):
     if (parsed.scheme in ('http', 'https') and parsed.hostname in ('www.picclife.com', 'picclife.com')
             and not parsed.username and not parsed.password and parsed.port in (None, 80, 443)
             and not any(ord(c) < 32 for c in url)):
+        return url
+    return None
+
+
+def _history_url(raw, source):
+    url = _official_url(raw, source)
+    if not url:
+        return None
+    parts = urlsplit(url)
+    params = parse_qs(parts.query, keep_blank_values=True)
+    if (parts.path == HISTORY_PATH and set(params) == {'id', 'contentId'}
+            and all(len(values) == 1 and re.fullmatch(r'[0-9a-fA-F]{32}', values[0])
+                    for values in params.values())):
         return url
     return None
 
@@ -65,10 +80,11 @@ class PiccLifeCatalogAdapter:
         if query.parent is None:
             if entry != roots.get(entry.key):
                 raise ValueError('unknown_picc_catalog')
-        elif not _official_url(entry.url, BASE) or not entry.params.get('historical'):
+        elif (query.parent.catalog_key not in roots or not _history_url(entry.url, BASE)
+              or not entry.params.get('historical')):
             raise ValueError('unknown_picc_history_catalog')
         index = entry.first_cursor if query.cursor is None else query.cursor
-        if type(index) is not int or index < 1:
+        if type(index) is not int or index < 1 or (query.parent is not None and index != 1):
             raise ValueError('invalid_picc_page')
         url = entry.url if index == 1 else entry.url.removesuffix('.html') + f'_{index}.html'
         try:
@@ -78,6 +94,7 @@ class PiccLifeCatalogAdapter:
                 'http_error', str(error), details={'httpStatus': error.status}),), requested_url=url)
         source = CatalogSource(response['url'], response['html'], 'html')
         soup = BeautifulSoup(response['html'], 'html.parser')
+        latest = query.parent is None and normalize_text(LATEST_VERSION_NOTICE) in normalize_text(soup.get_text())
         table = soup.select_one('#ttable')
         pagination = soup.select_one('#fye')
         failures, rows, children = [], [], []
@@ -120,11 +137,15 @@ class PiccLifeCatalogAdapter:
             ref = RowRef(entry.key, key, 'historical' if historical else 'unspecified')
             raw = {'name': name, 'serial': cells[0].get_text(strip=True),
                    'cells': [c.get_text(' ', strip=True) for c in cells]}
+            version_evidence = None
+            if historical and len(cells) > 3:
+                version_evidence = {'sourcePageUrl': source.url,
+                                    'sourceText': '停用时间：' + cells[3].get_text(' ', strip=True)}
+            elif latest:
+                version_evidence = {'sourcePageUrl': entry.url, 'sourceText': LATEST_VERSION_NOTICE}
             rows.append(CatalogRow(ref, name, source, attachments,
-                                   version_status='historical' if historical else 'unknown',
-                                   version_evidence={'sourcePageUrl': source.url,
-                                                     'sourceText': '停用时间：' + cells[3].get_text(' ', strip=True)}
-                                   if historical and len(cells) > 3 else None,
+                                   version_status='historical' if historical else 'current' if latest else 'unknown',
+                                   version_evidence=version_evidence,
                                    parent=query.parent, row_index=row_index, raw=raw))
             if history_index is not None and history_index < len(cells):
                 history = cells[history_index]
@@ -135,11 +156,12 @@ class PiccLifeCatalogAdapter:
                                            version_evidence={'sourcePageUrl': source.url, 'sourceText': '历史版本'}))
                 for link in history.select('a[href]'):
                     href = link.get('href', '')
-                    target = _official_url(href, source.url)
-                    if target and urlsplit(target).path.endswith('.html'):
+                    target = _history_url(href, source.url)
+                    if target:
                         child = CatalogEntry('picc_history_' + sha256(target.encode()).hexdigest(),
                                              name + ' 历史版本', target, first_cursor=1,
-                                             sales_status=entry.sales_status, params={'historical': True})
+                                             sales_status=entry.sales_status, sequential_pages=False,
+                                             params={'historical': True})
                         children.append(ChildCatalogRef(child, ref))
                     elif not old:
                         failures.append(CatalogFailure('unresolved_history', '历史版本入口无法解析', details={'raw': str(link)}))

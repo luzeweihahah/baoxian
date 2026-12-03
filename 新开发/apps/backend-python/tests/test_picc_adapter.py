@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 
@@ -23,6 +24,15 @@ class Gateway:
 
 
 class PiccTests(unittest.IsolatedAsyncioTestCase):
+    async def test_latest_version_statement_is_separate_from_sales_status(self):
+        text = '说明：本页面产品材料为最新版本的材料'
+        body = FIXTURES.joinpath('stopped.html').read_text(encoding='utf8') + f'<p>{text}。</p>'
+        adapter = PiccLifeCatalogAdapter(Gateway(body))
+        page = await adapter.read_page(CatalogQuery(adapter.list_catalogs()[1]))
+        self.assertEqual(page.rows[0].version_status, 'current')
+        self.assertEqual(page.rows[0].version_evidence['sourceText'], text)
+        self.assertEqual(adapter.list_catalogs()[1].sales_status, '停售')
+
     async def test_public_catalogs_parse_real_onclick_and_source_paging(self):
         gateway = Gateway(*(FIXTURES.joinpath(name + '.html').read_text(encoding='utf8')
                             for name in ('on-sale', 'stopped')))
@@ -88,7 +98,8 @@ class PiccTests(unittest.IsolatedAsyncioTestCase):
         other = body.replace('2026-07-01', '2025-07-01')
         adapter = PiccLifeCatalogAdapter(Gateway(body, other))
         entry = CatalogEntry('picc_history_test', '历史版本',
-                             'https://www.picclife.com/picclifewebsite/picclife/channel/history_productPayment.html',
+                             'https://www.picclife.com/picclifewebsite/picclife/channel/history_productPayment.html'
+                             '?id=8a07e6956c83bb6f016c94f6548e09fe&contentId=ff8080819933941901993d9e3fc200ae',
                              first_cursor=1, params={'historical': True})
         query = CatalogQuery(entry, parent=RowRef('picc_on_sale', 'parent', 'unspecified'))
         first, second = await adapter.read_page(query), await adapter.read_page(query)
@@ -108,6 +119,29 @@ class PiccTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(child.parent, {row.ref for row in linked.rows})
             self.assertIn('/channel/history_productPayment.html?', child.entry.url)
             self.assertTrue(child.entry.params['historical'])
+
+    async def test_history_scope_rejects_non_history_pages_and_synthetic_second_page(self):
+        from baoxian_api.product_catalog import ProductCatalog
+
+        html = FIXTURES.joinpath('history-link.html').read_text(encoding='utf8')
+        history = FIXTURES.joinpath('history.html').read_text(encoding='utf8')
+        gateway = Gateway(html, history)
+        adapter = PiccLifeCatalogAdapter(gateway)
+        catalog = ProductCatalog(adapter, {'id': 1}, [{'id': 1, 'name': '样本'}])
+        root = await catalog.query('在售', 0, 10, '', {1})
+        child = root['childCatalogs'][0]
+        receipt = await catalog.query(child['salesStatus'], 0, 10, '', {1}, child['catalogRef'])
+        self.assertIsNone(receipt['nextPageIndex'])
+        with self.assertRaises(ValueError):
+            await catalog.query(child['salesStatus'], 1, 10, '', {1}, child['catalogRef'])
+        self.assertEqual(len(gateway.urls), 2)
+
+        outside = 'https://www.picclife.com/picclifewebsite/webfile/company/index.html'
+        mismatch = re.sub(r'(?<=href=")[^"]*history_productPayment\.html[^"]*', outside, html)
+        adapter = PiccLifeCatalogAdapter(Gateway(mismatch))
+        page = await adapter.read_page(CatalogQuery(adapter.list_catalogs()[0]))
+        self.assertEqual(page.child_queries, ())
+        self.assertIn('unresolved_history', {f.code for f in page.failures})
 
 
 if __name__ == '__main__':

@@ -59,6 +59,10 @@ async def _download(url, client, timeout_ms, max_bytes, *, allow_zip):
             body = b''.join(chunks)
             if not body:
                 return {'ok': False, 'reason': 'empty', 'message': '响应内容为空'}
+            if body.startswith(ZIP_SIGNATURES) and content_type.partition(';')[0].strip().lower() == (
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'):
+                return {'ok': False, 'reason': 'format', 'contentType': content_type,
+                        'message': '官网返回 XLSX 电子表格，当前原件链路支持 PDF 与包含 PDF 的压缩包'}
             if allow_zip and body.startswith(ZIP_SIGNATURES):
                 return {'ok': True, 'format': 'zip', 'body': body, 'contentType': 'application/zip',
                         'finalUrl': str(response.url) or url}

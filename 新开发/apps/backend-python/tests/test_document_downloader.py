@@ -1,12 +1,28 @@
 import unittest
+from io import BytesIO
 from unittest.mock import AsyncMock, call
+from zipfile import ZipFile
 
 import httpx
-from baoxian_api.downloader import download_pdf
+from baoxian_api.downloader import download_official_material, download_pdf
 from baoxian_api.document_ingestion import DocumentIngestionService
 
 
 class DocumentDownloaderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_workbook_is_reported_as_spreadsheet_instead_of_a_pdf_archive(self):
+        body = BytesIO()
+        with ZipFile(body, 'w') as archive:
+            archive.writestr('[Content_Types].xml', '<Types/>')
+            archive.writestr('xl/workbook.xml', '<workbook/>')
+        content_type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        transport = httpx.MockTransport(lambda request: httpx.Response(
+            200, content=body.getvalue(), headers={'Content-Type': content_type}))
+        async with httpx.AsyncClient(transport=transport) as client:
+            result = await download_official_material('https://example.test/rates.xlsx', client=client)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['reason'], 'format')
+        self.assertIn('电子表格', result['message'])
+
     async def test_ingestion_applies_material_limit_on_every_attempt(self):
         url = 'https://example.test/document.pdf'
         cancelled = {'ok': False, 'reason': 'cancelled', 'message': '已取消'}

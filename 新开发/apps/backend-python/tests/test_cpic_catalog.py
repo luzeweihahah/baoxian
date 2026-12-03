@@ -16,7 +16,7 @@ class Gateway:
         self.name = name
         self.requests = []
 
-    async def fetch_page(self, url):
+    async def fetch_page(self, url, request=None):
         self.requests.append(url)
         name = 'prospectus' if '/c/2023-06-15/' in url else self.name
         return {'url': url, 'html': (FIXTURES / (name + '.html')).read_text(encoding='utf8')}
@@ -27,7 +27,7 @@ class BrokenDetailGateway(Gateway):
         super().__init__()
         self.broken_id = broken_id
 
-    async def fetch_page(self, url):
+    async def fetch_page(self, url, request=None):
         if '/c/' in url:
             return {'url': url, 'html': '<html>历史版本信息<table id="example"></table></html>'}
         page = await super().fetch_page(url)
@@ -47,6 +47,22 @@ class OneRootAdapter(CpicLifeAdapter):
 
 
 class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_attachment_intermediate_requires_the_official_file_template(self):
+        class HistoryWithRedirect(BrokenDetailGateway):
+            async def fetch_page(self, url, request=None):
+                if '/c/' in url:
+                    return {'url': url, 'html': '<title>历史版本信息</title>'
+                            '<script>window.location.href="/upload/another-product.pdf"</script>'}
+                return await super().fetch_page(url)
+
+        adapter = OneRootAdapter(HistoryWithRedirect())
+        result = await CatalogReader(adapter).walk()
+        self.assertTrue(result.complete)
+        prospectus = next(a for a in result.rows[0].attachments if a.kind == 'prospectus')
+        self.assertEqual(prospectus.status, 'invalid')
+        self.assertIsNone(prospectus.url)
+        self.assertEqual(prospectus.raw['diagnostic']['code'], 'attachment_resolution_error')
+
     async def test_public_roots_and_site_pagination(self):
         adapter = CpicLifeAdapter(Gateway())
         roots = adapter.list_catalogs()
@@ -75,8 +91,10 @@ class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
         # use the observed 2023 redirect to independently check resolution.
         source = (FIXTURES / 'history.html').read_text(encoding='utf8')
         class RedirectGateway(Gateway):
-            async def fetch_page(self, url):
+            async def fetch_page(self, url, request=None):
                 if '/c/2023-06-15/' in url:
+                    self_request = {'followRedirects': False}
+                    assert request == self_request
                     return await super().fetch_page(url)
                 return {'url': url, 'html': source.replace('/c/2024-02-27/1859379.shtml',
                                                           '/c/2023-06-15/1639826.shtml')}
@@ -94,7 +112,7 @@ class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failure_is_not_empty_catalog(self):
         class BadGateway:
-            async def fetch_page(self, url):
+            async def fetch_page(self, url, request=None):
                 return {'url': url, 'html': '<html>Access denied</html>'}
         adapter = CpicLifeAdapter(BadGateway())
         page = await adapter.read_page(CatalogQuery(adapter.list_catalogs()[0]))
@@ -102,7 +120,7 @@ class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_untruncated_name_and_request_failure_receipt(self):
         class TruncatedTitleGateway(Gateway):
-            async def fetch_page(self, url):
+            async def fetch_page(self, url, request=None):
                 page = await super().fetch_page(url)
                 page['html'] = page['html'].replace(
                     'title="太保鑫福相伴（优享26A）终身寿险（分红型）"', 'title="太保鑫福相伴"')
@@ -111,7 +129,7 @@ class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
         page = await adapter.read_page(CatalogQuery(adapter.list_catalogs()[0]))
         self.assertEqual(page.rows[0].name, '太保鑫福相伴（优享26A）终身寿险（分红型）')
         class RejectedGateway:
-            async def fetch_page(self, url):
+            async def fetch_page(self, url, request=None):
                 raise RuntimeError('官网页面读取失败 HTTP 403')
         rejected = CpicLifeAdapter(RejectedGateway())
         result = await CatalogReader(rejected).walk()
@@ -121,7 +139,7 @@ class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_site_legacy_filename_parameter_and_failed_detail(self):
         class LegacyGateway(Gateway):
-            async def fetch_page(self, url):
+            async def fetch_page(self, url, request=None):
                 if '/c/' in url:
                     raise RuntimeError('HTTP 403')
                 page = await super().fetch_page(url)
@@ -141,7 +159,7 @@ class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_public_walk_retains_parent_links_and_detects_repeated_pages(self):
         class HistoryGateway(Gateway):
-            async def fetch_page(self, url):
+            async def fetch_page(self, url, request=None):
                 name = 'history' if '/c/' in url else 'zbcp-ywx'
                 text = (FIXTURES / (name + '.html')).read_text(encoding='utf8')
                 if name == 'history':
@@ -163,7 +181,7 @@ class CpicCatalogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unresolved_detail_retains_actual_response(self):
         class HtmlDetailGateway(Gateway):
-            async def fetch_page(self, url):
+            async def fetch_page(self, url, request=None):
                 if '/c/' in url:
                     return {'url': url, 'html': '<html>历史版本信息<table id="example"></table></html>'}
                 page = await super().fetch_page(url)

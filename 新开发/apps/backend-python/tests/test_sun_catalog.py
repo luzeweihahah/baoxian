@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from gmssl import sm4
 from baoxian_api.sun_adapter import SunLifeAdapter
-from baoxian_api.official_catalog import CatalogQuery, CatalogReader
+from baoxian_api.official_catalog import CatalogEntry, CatalogQuery, CatalogReader
 from baoxian_api.company_registry import CatalogRegistration, CompanyRegistry
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'sun_catalog.json'
@@ -26,22 +26,18 @@ class Gateway:
             raise self.error
         if self.raw_response is not None:
             return {'url': url, 'html': self.raw_response}
-        if request:
-            key = request['headers']['nonce'].encode()
-            cipher = sm4.CryptSM4()
-            cipher.set_key(key, sm4.SM4_DECRYPT)
-            params = json.loads(cipher.crypt_ecb(bytes.fromhex(request['body'])))
-            data = copy.deepcopy(self.data['internet' if 'internetProducts' in url else 'main'])
-            if 'internetProducts' not in url:
-                data['data']['records'] = data['data']['records'][params['current']-1:params['current']]
-                data['data']['current'] = params['current']
-                for row in data['data']['records']:
-                    row['saleStatus'] = params['saleStatus']
-            self.params = params
-            cipher.set_key(key, sm4.SM4_ENCRYPT)
-            body = json.dumps(base64.b64encode(cipher.crypt_ecb(json.dumps(data, ensure_ascii=False).encode())).decode())
-        else:
-            body = json.dumps(self.data['terms' if url.endswith('10002_75') else 'telephone'], ensure_ascii=False)
+        key = request['headers']['nonce'].encode()
+        cipher = sm4.CryptSM4()
+        cipher.set_key(key, sm4.SM4_DECRYPT)
+        params = json.loads(cipher.crypt_ecb(bytes.fromhex(request['body'])))
+        data = copy.deepcopy(self.data['main'])
+        data['data']['records'] = data['data']['records'][params['current']-1:params['current']]
+        data['data']['current'] = params['current']
+        for row in data['data']['records']:
+            row['saleStatus'] = params['saleStatus']
+        self.params = params
+        cipher.set_key(key, sm4.SM4_ENCRYPT)
+        body = json.dumps(base64.b64encode(cipher.crypt_ecb(json.dumps(data, ensure_ascii=False).encode())).decode())
         return {'url': url, 'html': body, 'contentType': 'application/json'}
 
 
@@ -79,19 +75,15 @@ class SunCatalogTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(c.complete for c in result.coverage), result.failures)
         self.assertEqual(len({r.ref for r in result.rows if r.parent is None}), 2)
 
-    async def test_static_channels_preserve_file_lists_and_history(self):
-        adapter = SunLifeAdapter(Gateway())
-        entries = {e.key:e for e in adapter.list_catalogs()}
-        terms = await adapter.read_page(CatalogQuery(entries['internet_history']))
-        self.assertEqual(len(terms.rows), 2)
-        self.assertTrue(all(r.version_status == 'historical' for r in terms.rows))
-        self.assertTrue(all(r.attachments[0].kind == 'clause' for r in terms.rows))
-        self.assertEqual(terms.rows[0].raw['reportNumber'], '阳光人寿[2014]486号')
-        tel = await adapter.read_page(CatalogQuery(entries['telephone']))
-        self.assertEqual(len(tel.rows), 3)
-        self.assertTrue(all(r.attachments[0].kind == 'other_material' for r in tel.rows))
-        self.assertIn('停售', tel.rows[1].name)
-        self.assertTrue(all(r.version_status == 'unknown' for r in tel.rows))
+    async def test_special_disclosures_are_rejected_before_fetch(self):
+        gateway = Gateway()
+        adapter = SunLifeAdapter(gateway)
+        self.assertEqual([entry.key for entry in adapter.list_catalogs()], ['on_sale', 'off_sale'])
+        for url in ('https://www.sinosig.com/app/internetProducts/list',
+                    'https://www.sinosig.com/c/pageconfig_v2/10002_97'):
+            with self.assertRaisesRegex(ValueError, '产品基本信息'):
+                await adapter.read_page(CatalogQuery(CatalogEntry('special', '专项', url)))
+        self.assertEqual(gateway.requests, [])
 
     async def test_rejections_and_invalid_responses_are_not_empty_catalogs(self):
         gateway = Gateway()

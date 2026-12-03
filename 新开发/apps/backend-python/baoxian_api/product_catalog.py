@@ -59,7 +59,7 @@ class ProductCatalog:
             raise ValueError('invalid_catalog_pagination')
         if not isinstance(keyword, str):
             raise ValueError('catalog_keyword_must_be_a_string')
-        child = self.children.get(catalog_ref)
+        child, parent_name = self.children.get(catalog_ref, (None, None))
         entry = child.entry if child else self.entries[sales_status]
         if child and sales_status != (entry.sales_status or entry.label):
             raise ValueError('child_catalog_sales_status_mismatch')
@@ -85,9 +85,10 @@ class ProductCatalog:
             self.cursors.pop(next_key, None)
 
         children = []
+        names_by_row = {row.ref: normalize_text(row.name) for row in page.rows}
         for reference in page.child_queries:
             digest = sha256(dumps(asdict(reference), sort_keys=True).encode()).hexdigest()
-            self.children[digest] = reference
+            self.children[digest] = reference, names_by_row.get(reference.parent)
             children.append({'catalogRef': digest, 'label': reference.entry.label,
                              'salesStatus': reference.entry.sales_status or reference.entry.label,
                              'parentRef': asdict(reference.parent)})
@@ -95,6 +96,7 @@ class ProductCatalog:
         for product in self.products:
             products_by_name.setdefault(normalize_text(product['name']), []).append(product['id'])
         rows, unmatched, candidates, failures, matched = [], [], [], [], set()
+        materials = []
         for row in page.rows:
             raw = dict(row.raw) if row.raw is not None else asdict(row)
             rows.append(raw)
@@ -105,6 +107,7 @@ class ProductCatalog:
             matched.update(ids)
             candidates.extend({**item, 'productIds': ids, 'identityName': identity['nameKey'], 'matchStatus': 'unmatched'}
                               for item in identity['candidates'] if is_acquirable_material(item))
+            materials.extend(identity['materials'])
             failures.extend({**item, 'productIds': ids} for item in identity['attachmentFailures'])
         for candidate in page.scoped_candidates:
             ids = candidate['productIds']
@@ -113,7 +116,8 @@ class ProductCatalog:
             matched.update(ids)
             candidates.append(candidate)
 
-        covered_ids = [p['id'] for p in self.products if p['id'] in writable_ids and keyword in p['name']]
+        covered_ids = [p['id'] for p in self.products if p['id'] in writable_ids and keyword in p['name']
+                       and (child is None or normalize_text(p['name']) == parent_name)]
         total = page.reported_pages
         if total is None and page.reported_total is not None:
             total = ceil(page.reported_total / page_size)
@@ -130,9 +134,11 @@ class ProductCatalog:
             'entryUrl': entry.url, 'requestedUrl': page.requested_url or page.source.url,
             'sourcePageUrl': page.source.url, 'contentType': page.content_type, 'totalPages': total,
             'nextPageIndex': page_index + 1 if page.next_cursor is not None else None,
-            'rows': rows, 'unmatchedRows': unmatched, 'candidates': candidates, 'attachmentFailures': failures,
+            'rows': rows, 'unmatchedRows': unmatched, 'candidates': candidates,
+            'materials': materials, 'attachmentFailures': failures,
             'matchedProductIds': [p['id'] for p in self.products if p['id'] in writable_ids & matched],
-            'notFoundProductIds': [pid for pid in covered_ids if pid not in matched] if complete and not entry.scoped else [],
+            'notFoundProductIds': [pid for pid in covered_ids if pid not in matched]
+                                  if complete and child is None and not entry.scoped else [],
             'unsearchedProductIds': [p['id'] for p in self.products if p['id'] in writable_ids
                                      and p['id'] not in covered_ids and p['id'] not in matched],
             'failure': None, 'keywordMode': page.keyword_mode, 'catalogKey': entry.key,

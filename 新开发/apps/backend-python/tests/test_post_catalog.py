@@ -119,6 +119,24 @@ class PostCatalogTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('appendix="true"', row.source.snapshot)
         self.assertEqual(len({a.ref_for(row.ref) for a in row.attachments}), 4)
 
+    async def test_product_description_pdf_is_a_prospectus(self):
+        from baoxian_api.official_catalog import CatalogEntry
+
+        class DescriptionGateway:
+            async def fetch_page(self, url):
+                body = ('<div class="side02"><h1>在售产品</h1><div class="txt">'
+                        '<a href="./产品说明.pdf">产品说明.pdf</a></div></div>')
+                return {'url': url, 'html': body}
+
+        entry = CatalogEntry('on_sale:detail', '在售产品',
+                             'https://www.chinapost-life.com/sample/index.html',
+                             params={'detail': True})
+        page = await PostLifeAdapter(DescriptionGateway()).read_page(CatalogQuery(entry))
+        description, = [a for a in page.rows[0].attachments if a.kind == 'prospectus']
+        self.assertEqual((description.status, description.source_category), ('available', '产品说明.pdf'))
+        value, = [a for a in page.rows[0].attachments if a.kind == 'cash_value_table']
+        self.assertEqual(value.status, 'missing')
+
     async def test_rejected_or_changed_html_is_a_gap(self):
         gateway = Gateway()
         adapter = PostLifeAdapter(gateway)

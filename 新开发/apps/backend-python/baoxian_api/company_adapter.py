@@ -42,12 +42,35 @@ class CompanyAdapter:
         return _CompanyHtmlCatalog(self, company, products)
 
     async def discover_documents(self, company, products):
-        entry_url = company.get('documentEntryUrl') or company.get('officialSiteUrl')
+        configured_entry = company.get('documentEntryUrl')
+        entry_url = configured_entry or company.get('officialSiteUrl')
         if not entry_url:
             raise ValueError('公司未配置官网')
         entry = await self.gateway.fetch_page(entry_url)
         searched, candidates, failures = [entry['url']], [], []
         visited, candidate_keys, product_pages = set(), set(), {}
+
+        def directory_links(page, labels):
+            links = []
+            host = urlsplit(page['url']).hostname
+            for element in BeautifulSoup(page['html'], 'html.parser').select('a[href]'):
+                if normalize_text(element.get_text()) not in labels:
+                    continue
+                target = urljoin(page['url'], element['href'])
+                link = urlsplit(target)
+                if (link.scheme in ('http', 'https') and link.hostname == host
+                        and target != page['url'] and target not in links):
+                    links.append(target)
+            return links
+
+        async def fetch_link(url):
+            try:
+                page = await self.gateway.fetch_page(url)
+            except Exception as error:
+                failures.append({'url': url, 'message': str(error)})
+                return None
+            searched.append(page['url'])
+            return page
 
         def candidate(page, title, href, kind, matches, official=None, shared=False):
             url = urljoin(page['url'], href)
@@ -78,7 +101,7 @@ class CompanyAdapter:
                 text = element.get_text()
                 row = element.find_parent('tr')
                 row_text = row.get_text() if row else ''
-                context = text + ' ' + (row_text or element.parent.get_text())
+                context = text + ' ' + row_text
                 if re.search(r'下一页|下页|next|›|»', text, re.I) and url != page['url']:
                     next_url = url
                     continue
@@ -101,21 +124,23 @@ class CompanyAdapter:
                 except Exception as error:
                     failures.append({'url': next_url, 'message': str(error)})
 
-        await scan_list(entry)
-        nav = []
-        for element in BeautifulSoup(entry['html'], 'html.parser').select('a[href]'):
-            url = urljoin(entry['url'], element.get('href'))
-            text = element.get_text()
-            if url == entry['url'] or url in visited or url.lower().endswith('.pdf') or not re.search(r'信息披露|公开信息|产品信息|产品目录|产品中心|资料下载|保险产品|产品列表|条款', text + ' ' + url):
-                continue
-            if url not in nav: nav.append(url)
-        for url in nav:
-            try:
-                page = await self.gateway.fetch_page(url)
-                searched.append(page['url'])
-                await scan_list(page)
-            except Exception as error:
-                failures.append({'url': url, 'message': str(error)})
+        directory_labels = {'产品基本信息', '保险产品基本信息'}
+        headings = BeautifulSoup(entry['html'], 'html.parser').select('title, h1, h2, h3')
+        if configured_entry or any(normalize_text(heading.get_text()) in directory_labels for heading in headings):
+            await scan_list(entry)
+        else:
+            urls = directory_links(entry, directory_labels)
+            if not urls:
+                for url in directory_links(entry, {'公开信息披露', '信息披露'}):
+                    disclosure = await fetch_link(url)
+                    if disclosure:
+                        urls.extend(directory_links(disclosure, directory_labels))
+            for url in dict.fromkeys(urls):
+                page = await fetch_link(url)
+                if page is not None:
+                    await scan_list(page)
+            if not urls:
+                failures.append({'url': entry['url'], 'message': '未找到可确认的产品基本信息资料目录'})
         for url, product in list(product_pages.items()):
             try:
                 page = await self.gateway.fetch_page(url)
@@ -125,11 +150,12 @@ class CompanyAdapter:
             searched.append(page['url'])
             for element in BeautifulSoup(page['html'], 'html.parser').select('a[href]'):
                 title = element.get_text()
+                href = element['href']
                 kind = detect_type(title)
+                if not kind and urlsplit(href).path.lower().endswith('.pdf'):
+                    kind = detect_type(element.parent.get_text())
                 if kind:
-                    candidate(page, title, element.get('href'), kind, [product], page['url'] if looks_like_product_page(page['url']) else None)
-        if not company.get('documentEntryUrl') and urlsplit(entry['url']).path == '/' and len(searched) == 1 and not candidates and not failures:
-            failures.append({'url': entry['url'], 'message': '未找到可确认的产品资料目录，搜索范围未确认'})
+                    candidate(page, title, href, kind, [product], page['url'] if looks_like_product_page(page['url']) else None)
         return {'candidates': candidates, 'searchedPages': searched, 'pageFailures': failures}
 
 
@@ -147,7 +173,7 @@ class _CompanyHtmlCatalog:
         url = self.company.get('documentEntryUrl') or self.company.get('officialSiteUrl')
         if not url:
             raise ValueError('公司未配置官网')
-        return (CatalogEntry('product_documents', '产品资料', url, scoped=True),)
+        return (CatalogEntry('product_documents', '产品基本信息', url, scoped=True),)
 
     async def read_page(self, query):
         result = await self.scanner.discover_documents(self.company, self.products)

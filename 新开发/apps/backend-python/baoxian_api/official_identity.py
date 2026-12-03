@@ -240,6 +240,7 @@ def is_acquirable_material(candidate):
 
 def catalog_page_row(row, receipt_location, sales_status):
     query = receipt_location
+    sales_status = row.sales_status or sales_status
     identity_key = row.ref.identity_key()
     source_ref = {
         'entryUrl': query.entry.url, 'catalogKey': row.ref.catalog_key,
@@ -289,8 +290,14 @@ def catalog_page_row(row, receipt_location, sales_status):
 async def _resolve_historical(historical, current, decisions, products, read_filing, complete):
     resolved, failures, pending = [], [], []
     products_by_name, ancestry = defaultdict(list), {}
+    products_by_filing = defaultdict(list)
     for product in products:
-        products_by_name[normalize_text(product['name'])].append(product['id'])
+        name = normalize_text(product['name'])
+        product_id = product['id']
+        products_by_name[name].append(product_id)
+        code, _ = _association_code(product)
+        if code:
+            products_by_filing[name, code].append(product_id)
     for row, parent_ref in historical:
         parent_key = parent_ref.identity_key() if parent_ref else None
         parent = decisions.get(parent_key)
@@ -299,7 +306,15 @@ async def _resolve_historical(historical, current, decisions, products, read_fil
         parent_filing = parent[3] if parent else {}
         parent_verified = bool(complete and parent and parent[0] and _verified_terms(parent_filing))
         filing = await _probe_terms(row['termsUrls'], read_filing, {}) if parent_verified else {'status': 'not_read'}
-        verified = bool(parent_verified and _verified_terms(filing) and parent_filing['normalized'] == filing['normalized'])
+        verified = False
+        if parent_verified and _verified_terms(filing):
+            if parent_filing['normalized'] == filing['normalized']:
+                verified = True
+            elif current[parent_key]['nameKey'] == row['nameKey']:
+                previous_ids = products_by_filing[row['nameKey'], filing['normalized']]
+                if previous_ids:
+                    ids = previous_ids
+                    verified = len(previous_ids) == 1
         reason = 'historical_parent_unconfirmed'
         related_checks = []
         if parent_verified:
@@ -345,6 +360,8 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
                     statuses.append(query.entry.sales_status)
             for row in page.rows:
                 locations.setdefault(id(row), query)
+                if row.parent is None and row.sales_status and row.sales_status not in statuses:
+                    statuses.append(row.sales_status)
         for failure in coverage.failures:
             failures.append({'url': failure.url, 'code': failure.code, 'message': failure.message,
                              'catalogKey': failure.entry_key, 'pageIndex': failure.cursor,

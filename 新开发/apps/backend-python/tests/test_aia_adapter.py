@@ -28,6 +28,37 @@ def catalog_page(records=(), total=1, index=0):
 
 
 class AiaAdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reported_record_total_prevents_false_not_found(self):
+        from baoxian_api.product_catalog import ProductCatalog
+
+        bad = catalog_page([], total=1)
+        bad['product_publish']['total'] = 1
+        adapter = AiaAdapter(CatalogGateway(bad, bad))
+        products = [{'id': 1, 'name': '臻裕人生', 'salesStatus': 'on_sale'}]
+        catalog = ProductCatalog(adapter, {'id': 1}, products)
+        current = await catalog.query('在售', 0, 10, '臻裕人生', {1})
+        legacy = await adapter.query_catalog({'id': 1}, products, sales_status='在售', page_size=10,
+                                             keyword='臻裕人生')
+        for reply in (current, legacy):
+            self.assertEqual(reply['status'], 'failed')
+            self.assertEqual(reply['notFoundProductIds'], [])
+
+    async def test_full_walk_does_not_report_absence_when_record_total_is_short(self):
+        from baoxian_api.product_catalog import ProductCatalog
+
+        first = catalog_page([{'productName': '产品甲'}], total=2)
+        second = catalog_page([{'productName': '产品乙'}], total=2, index=1)
+        stopped = catalog_page([], total=0)
+        for reply, count in [(first, 3), (second, 3), (stopped, 0)]:
+            reply['product_publish']['total'] = str(count)
+        adapter = AiaAdapter(CatalogGateway(first, second, stopped, first, second, stopped))
+        products = [{'id': 1, 'name': '产品丙', 'salesStatus': 'on_sale'}]
+        current = await ProductCatalog(adapter, {'id': 1}, products).resolve(page_size=2)
+        legacy = await adapter.discover_documents({'id': 1}, products, page_size=2)
+        for result in (current, legacy):
+            self.assertTrue(any(f['code'] == 'terminal_count_mismatch' for f in result['pageFailures']))
+            self.assertEqual(result['notFoundProductIds'], [])
+
     async def test_common_page_uses_site_protocol_and_keeps_attachment_evidence(self):
         row = {'productName': '友邦示例（分红型）', 'productStatus': '停售及其他',
                'productItem': 'terms/v1?download=1', 'productInstruction': None,

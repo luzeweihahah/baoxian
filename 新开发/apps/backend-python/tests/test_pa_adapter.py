@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from baoxian_api.pa_adapter import PingAnLifeAdapter
-from baoxian_api.official_catalog import CatalogQuery, CatalogReader
+from baoxian_api.official_catalog import CatalogEntry, CatalogQuery, CatalogReader
 
 
 ROW = {'planCode': '1859/1859H', 'actualPlanCode': '1859', 'versionNo': '1859-2',
@@ -27,67 +27,72 @@ class Gateway:
 
 
 class PaTests(unittest.IsolatedAsyncioTestCase):
-    async def test_equivalence_cannot_hide_status_url_or_historical_competitors(self):
-        from dataclasses import replace
+    async def test_keyword_search_uses_the_official_code_and_name_parameters(self):
         from baoxian_api.product_catalog import ProductCatalog
-        from baoxian_api.official_catalog import CatalogPage, CatalogSource
-        for difference in ('sales', 'url', 'history', 'no_attestation'):
-            with self.subTest(difference=difference):
-                class Adapter(PingAnLifeAdapter):
-                    async def read_page(self, query):
-                        if query.entry.key not in ('products_Y', 'new_Y', 'products_N'):
-                            return CatalogPage(CatalogSource(query.entry.url))
-                        if (query.entry.key == 'products_N') != (difference == 'sales'):
-                            return CatalogPage(CatalogSource(query.entry.url))
-                        page = await super().read_page(query)
-                        row = replace(page.rows[0], equivalence_key='same')
-                        if query.entry.key == 'new_Y':
-                            if difference == 'url':
-                                row = replace(row, attachments=tuple(replace(a, url=a.url + '&different=1')
-                                              if a.kind == 'clause' else a for a in row.attachments))
-                            elif difference == 'history':
-                                row = replace(row, equivalence_key=None)  # history current echo is not attested
-                            elif difference == 'no_attestation':
-                                row = replace(row, equivalence_key=None)
-                        return replace(page, rows=(row,), child_queries=())
-                # Always retain at least two competitors; sales spans Y and N.
-                class Both(Adapter):
-                    async def read_page(self, query):
-                        if difference == 'sales' and query.entry.key == 'products_Y':
-                            page = await PingAnLifeAdapter.read_page(self, query)
-                            return replace(page, rows=(replace(page.rows[0], equivalence_key='same'),), child_queries=())
-                        return await super().read_page(query)
-                adapter = Both(Gateway())
-                async def filing(url):
-                    return {'status': 'homepage_only', 'normalized': 'TEST', 'homepage': {'sha256': 'same'}}
-                adapter.read_filing = filing
-                products = [{'id': 1, 'name': ROW['clauseName'], 'filingEvidence': [{'filing': {'status': 'verified', 'normalized': 'TEST'}}]}]
-                result = await ProductCatalog(adapter, {'id': 1}, products).resolve()
-                self.assertEqual({c['matchEvidence']['reason'] for c in result['candidates']}, {'multiple_filing_matches'})
 
-    async def test_equivalent_current_directories_resolve_without_losing_materials(self):
+        gateway = Gateway({'CODE': '00', 'DATA': [{**ROW, 'versionCount': '1'}]})
+        catalog = ProductCatalog(PingAnLifeAdapter(gateway), {'id': 3},
+                                 [{'id': 1, 'name': ROW['clauseName']}])
+        for keyword, field in [('1859/1859H', 'planCode'), ('御享禧越', 'planDesc')]:
+            receipt = await catalog.query('在售', 0, 20, keyword, {1})
+            params = json.loads(gateway.calls[-1][1]['body'])
+            self.assertEqual(params[field], keyword)
+            self.assertEqual(receipt['keywordMode'], 'server')
+            self.assertEqual(receipt['matchedProductIds'], [1])
+        await catalog.resolve()
+        self.assertTrue(all(not json.loads(c[1]['body'])['planCode'] and not json.loads(c[1]['body'])['planDesc']
+                            for c in gateway.calls[2:]))
+
+    async def test_current_echo_shares_filing_decision_and_keeps_both_sources(self):
         from baoxian_api.product_catalog import ProductCatalog
-        class ScopedGateway(Gateway):
-            async def fetch_page(self, url, request=None):
+
+        fixture = Path(__file__).parent / 'fixtures/pa/history.json'
+        history = json.loads(fixture.read_text(encoding='utf-8'))
+        old, current = history['DATA']
+        class LiveShapeGateway(Gateway):
+            async def fetch_page(self, url, request):
                 params = json.loads(request['body'])
-                rows = [{**ROW, 'versionCount': '1'}] if params.get('isOrNotSale') == 'Y' else []
-                return {'url': url, 'html': json.dumps({'CODE': '00', 'DATA': rows})}
-        adapter = PingAnLifeAdapter(ScopedGateway())
-        async def filing(url):
-            return {'status': 'homepage_only', 'normalized': 'TEST', 'homepage': {'sha256': 'same'}}
-        adapter.read_filing = filing
-        products = [{'id': 1, 'name': ROW['clauseName'], 'filingEvidence': [{'filing': {'status': 'verified', 'normalized': 'TEST'}}]}]
-        result = await ProductCatalog(adapter, {'id': 1}, products).resolve()
-        self.assertTrue(result['coverageComplete'])
-        self.assertEqual(len(result['candidates']), 9)
-        self.assertEqual({c['matchEvidence']['reason'] for c in result['candidates']}, {'exact_filing_match'})
-        self.assertEqual({c['sourceRef']['catalogKey'] for c in result['candidates']}, {'products_Y', 'new_Y', 'internet_Y'})
+                data = history if url.endswith('getOldProductInfo') else {
+                    'CODE': '00', 'DATA': [{**current, 'versionCount': '2'}]
+                    if params['isOrNotSale'] == 'Y' else [],
+                }
+                return {'url': url, 'html': json.dumps(data, ensure_ascii=False)}
+
+        adapter = PingAnLifeAdapter(LiveShapeGateway())
+        async def read_filing(url):
+            previous = old['versionNo'] in url
+            return {'status': 'homepage_only', 'normalized': 'OLD' if previous else 'CURRENT',
+                    'homepage': {'sha256': ('b' if previous else 'a') * 64}}
+
+        adapter.read_filing = read_filing
+        product = {'id': 1, 'name': current['clauseName'], 'filingEvidence': [
+            {'filing': {'status': 'verified', 'normalized': 'CURRENT'}},
+        ]}
+        result = await ProductCatalog(adapter, {'id': 1}, [product]).resolve()
+        clauses = [item for item in result['candidates'] if item['type'] == 'clause']
+        versions = [item for item in clauses if item['versionStatus'] == 'current']
+        self.assertEqual({item['sourceRef']['catalogKey'] for item in versions},
+                         {'products_Y', 'history_products_Y'})
+        self.assertEqual({item['matchEvidence']['reason'] for item in versions}, {'exact_filing_match'})
+        previous, = [item for item in clauses if item['versionStatus'] == 'historical']
+        self.assertEqual(previous['salesStatus'], '停售')
+        self.assertEqual(previous['matchEvidence']['reason'], 'historical_filing_unconfirmed')
+
+    async def test_special_disclosure_is_rejected_before_fetch(self):
+        gateway = Gateway()
+        adapter = PingAnLifeAdapter(gateway)
+        basic = adapter.list_catalogs()[0]
+        for params in ({'productType': 'noTraditional'}, {'planSalesChannel': '8'}):
+            excluded = CatalogEntry('special', '专项信息', basic.url, params=params)
+            with self.assertRaisesRegex(ValueError, '产品基本信息'):
+                await adapter.read_page(CatalogQuery(excluded))
+        self.assertEqual(gateway.calls, [])
 
     async def test_public_catalog_and_history(self):
         gateway = Gateway()
         adapter = PingAnLifeAdapter(gateway)
         entries = adapter.list_catalogs()
-        self.assertEqual(len(entries), 6)
+        self.assertEqual([e.key for e in entries], ['products_Y', 'products_N'])
         page = await adapter.read_page(CatalogQuery(entries[0], page_size=1))
         self.assertEqual(page.observed_count, 1)
         self.assertIsNone(page.reported_total)  # API returns a complete array, no count.
@@ -109,7 +114,7 @@ class PaTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(history.rows[0].equivalence_key)
         self.assertEqual(json.loads(gateway.calls[-1][1]['body']), {'planCode': ROW['planCode'], 'isOnlyNew': 'N'})
 
-    async def test_channels_and_status_are_sent_to_site(self):
+    async def test_only_basic_product_filters_are_sent_to_site(self):
         gateway = Gateway({'CODE': '00', 'DATA': []})
         adapter = PingAnLifeAdapter(gateway)
         for entry in adapter.list_catalogs():
@@ -118,7 +123,11 @@ class PaTests(unittest.IsolatedAsyncioTestCase):
             params = json.loads(gateway.calls[-1][1]['body'])
             self.assertEqual(params['isOrNotSale'], 'N' if entry.sales_status == '停售' else 'Y')
             self.assertEqual(params['planSalesStatus'], params['isOrNotSale'])
-        self.assertEqual(json.loads(gateway.calls[-1][1]['body'])['planSalesChannel'], '8')
+            self.assertEqual(params['isOnlyNew'], 'Y')
+            self.assertEqual(params['planCode'], '')
+            self.assertEqual(params['planDesc'], '')
+            self.assertNotIn('planSalesChannel', params)
+            self.assertNotIn('productType', params)
 
     async def test_denial_and_bad_rows_remain_failures(self):
         entry = PingAnLifeAdapter(Gateway()).list_catalogs()[0]
@@ -132,7 +141,7 @@ class PaTests(unittest.IsolatedAsyncioTestCase):
     async def test_reader_walk_empty_arrays_is_complete(self):
         result = await CatalogReader(PingAnLifeAdapter(Gateway({'CODE': '00', 'DATA': []}))).walk()
         self.assertTrue(result.complete)
-        self.assertEqual(len(result.coverage), 6)
+        self.assertEqual(len(result.coverage), 2)
 
     async def test_older_version_and_missing_flags_are_preserved(self):
         adapter = PingAnLifeAdapter(Gateway())

@@ -14,6 +14,7 @@ from .official_catalog import (
 
 ORIGIN = 'https://www.cpic.com.cn'
 DIRECTORY = ORIGIN + '/xrsbx/gkxxpl/jbxx/gsgk/jydbxcpmljtk/'
+CONTENT_PAGE = re.compile(r'/c/[\d-]+/\d+\.shtml')
 FIELDS = (('产品名称及条款', 'clause'), ('费率表', 'rate_table'),
           ('产品现金价值表', 'cash_value_table'), ('产品说明/产品说明书', 'prospectus'))
 
@@ -60,16 +61,22 @@ class CpicLifeAdapter:
             status = 'available' if target else 'invalid'
             if target and not urlsplit(target).path.lower().endswith('.pdf'):
                 try:
-                    response = await self.gateway.fetch_page(target)
+                    if not CONTENT_PAGE.fullmatch(urlsplit(target).path):
+                        raise ValueError('资料地址不属于已核实的文件中转路径')
+                    response = await self.gateway.fetch_page(target, {'followRedirects': False})
                     detail = response['html']
                     raw = {'href': raw, 'detailUrl': response['url'], 'snapshot': detail}
-                    # Official /c/... pages expose the file via location.href.
+                    title = BeautifulSoup(detail, 'html.parser').title
+                    if title is None or title.get_text(strip=True) != '文件详情模板':
+                        raise ValueError('资料中转页不符合官网文件详情模板')
+                    # Desktop and mobile script branches must refer to one file.
                     redirects = re.findall(r'window\.location\.href\s*=\s*[\'"]([^\'"]+)', detail)
-                    direct = next((url for href in redirects
-                                   if (url := _file_url(response['url'], href))
-                                   and urlsplit(url).path.lower().endswith('.pdf')), None)
-                    if not direct:
-                        raise ValueError('资料中转页未披露 PDF 跳转')
+                    targets = {_file_url(response['url'], href) for href in redirects}
+                    if len(targets) != 1:
+                        raise ValueError('资料中转页没有唯一的 PDF 跳转')
+                    direct, = targets
+                    if not direct or not urlsplit(direct).path.lower().endswith('.pdf'):
+                        raise ValueError('资料中转页未披露官方 PDF 跳转')
                     target = direct
                     # Retain redirect evidence without replacing the original cell href.
                 except Exception as error:
@@ -145,7 +152,7 @@ class CpicLifeAdapter:
             if not historical and '历史版本' in columns:
                 for link in columns['历史版本'].select('a[href]'):
                     child_url = _file_url(source.url, link['href'])
-                    if child_url and re.fullmatch(r'/c/[\d-]+/\d+\.shtml', urlsplit(child_url).path):
+                    if child_url and CONTENT_PAGE.fullmatch(urlsplit(child_url).path):
                         children.append(ChildCatalogRef(CatalogEntry(
                             entry.key + '_history', '历史停用材料', child_url, first_cursor=1,
                             sales_status=entry.sales_status), ref))

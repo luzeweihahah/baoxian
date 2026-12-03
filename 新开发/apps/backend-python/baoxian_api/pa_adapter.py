@@ -1,5 +1,6 @@
 """Public Ping An Life product arrays; requests use the shared HTTP gateway."""
 import json
+import re
 from dataclasses import replace
 from urllib.parse import urlencode
 
@@ -48,20 +49,34 @@ class PingAnLifeAdapter:
 
     def list_catalogs(self):
         return tuple(
-            CatalogEntry(f'{scope}_{sale}', f'{label}·{status}', API + 'getProductList',
-                         sales_status=status, params={**params, 'isOrNotSale': sale,
-                                                     'planSalesStatus': sale, 'sourceCode': 'ilife-core'})
-            for scope, label, params in (
-                ('products', '产品基本信息', {'isOnlyNew': 'Y', 'planCode': '', 'planDesc': ''}),
-                ('new', '新型产品', {'productType': 'noTraditional'}),
-                ('internet', '互联网保险', {'planSalesChannel': '8'}),
-            ) for sale, status in (('Y', '在售'), ('N', '停售'))
+            CatalogEntry(f'products_{sale}', f'产品基本信息·{status}', API + 'getProductList',
+                         sales_status=status, supports_keyword=True,
+                         params={'isOnlyNew': 'Y', 'planCode': '', 'planDesc': '',
+                                                     'isOrNotSale': sale, 'planSalesStatus': sale,
+                                                     'sourceCode': 'ilife-core'})
+            for sale, status in (('Y', '在售'), ('N', '停售'))
         )
 
     async def read_page(self, query):
         entry = query.entry
+        if query.parent is None:
+            in_scope = entry in self.list_catalogs()
+        else:
+            in_scope = (
+                query.parent.catalog_key in {root.key for root in self.list_catalogs()}
+                and entry.key == 'history_' + query.parent.catalog_key
+                and entry.url == API + 'getOldProductInfo'
+                and entry.params == {'planCode': query.parent.row_key, 'isOnlyNew': 'N'}
+            )
+        if not in_scope:
+            raise ValueError('平安目录须来自产品基本信息或其产品行内历史版本')
+        params = dict(entry.params)
+        keyword = query.keyword.strip()
+        if query.parent is None and keyword:
+            field = 'planDesc' if re.search(r'[\u4e00-\u9fa5]', keyword) else 'planCode'
+            params[field] = keyword
         request = {'method': 'POST', 'headers': {'Content-Type': 'application/json'},
-                   'body': json.dumps(dict(entry.params), ensure_ascii=False)}
+                   'body': json.dumps(params, ensure_ascii=False)}
         try:
             response = await self.gateway.fetch_page(entry.url, request)
         except Exception as error:
@@ -91,14 +106,21 @@ class PingAnLifeAdapter:
                 version_status = 'current' if raw['versionNo'] == query.parent.version_key else 'historical'
             else:
                 version_status = 'current'
+            sales_status = raw.get('planSalesStatus')
+            if sales_status not in ('在售', '停售'):
+                sales_status = None
             row = CatalogRow(ref, raw['clauseName'], source,
                              tuple(_attachment(raw, *field) for field in FIELDS),
-                             version_status, evidence, query.parent, index, raw)
-            if not history:
+                             version_status, evidence, query.parent, index, raw, sales_status=sales_status)
+            current_echo = (
+                history and version_status == 'current' and raw['planCode'] == query.parent.row_key
+                and sales_status is not None and sales_status == entry.sales_status
+            )
+            if not history or current_echo:
                 row = replace(row, equivalence_key=json.dumps(
-                    ['pa', raw['planCode'], raw['versionNo'], entry.sales_status], ensure_ascii=False))
+                    ['pa', raw['planCode'], raw['versionNo'], sales_status or entry.sales_status], ensure_ascii=False))
             rows.append(row)
-            if not history and entry.key.startswith('products_'):
+            if not history:
                 count = str(raw.get('versionCount', ''))
                 if count.isdecimal() and int(count) > 1:
                     child = CatalogEntry('history_' + entry.key, '历史版本', API + 'getOldProductInfo',

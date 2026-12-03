@@ -64,10 +64,12 @@ class CatalogRow:
     # A current material row can share the identity of its explicitly linked product row.
     identity_role: Literal['product', 'navigation', 'material'] = 'product'
     equivalence_key: str | None = None  # Adapter-attested identity, never a content hash.
+    sales_status: str | None = None
 
     def _content(self):
         # All fields that identify or describe the disclosure, excluding its page location.
-        return self.name, self.attachments, self.version_status, self.version_evidence, self.parent, self.identity_role, self.equivalence_key
+        return (self.name, self.attachments, self.version_status, self.version_evidence, self.parent,
+                self.identity_role, self.equivalence_key, self.sales_status)
 
 
 @dataclass(frozen=True)

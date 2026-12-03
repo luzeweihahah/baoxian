@@ -47,6 +47,9 @@ class NciAdapter:
                 continue
             name = cells[1].get_text(' ', strip=True) or query.entry.params.get('productName', '')
             raw = [cell.get_text(' ', strip=True) for cell in cells]
+            sales_status = raw[3] if query.parent is None else query.entry.params.get('salesStatus')
+            if sales_status not in ('在售', '停售'):
+                sales_status = None
             key = sha256(str(tr).encode()).hexdigest()
             ref = RowRef(query.entry.key, key, key)
             attachments = []
@@ -57,7 +60,8 @@ class NciAdapter:
                 path = urlsplit(target).path
                 if path in ('/node/670', '/node/2430'):
                     child = CatalogEntry('detail-' + sha256(target.encode()).hexdigest(), label, target,
-                                         first_cursor=1, params={'kind': kind, 'productName': name})
+                                         first_cursor=1, params={'kind': kind, 'productName': name,
+                                                                 'salesStatus': sales_status})
                     children.append(ChildCatalogRef(child, ref))
                 else:
                     valid = urlsplit(target).scheme in ('http', 'https')
@@ -70,7 +74,8 @@ class NciAdapter:
             version = ('historical' if raw[2] else 'current') if query.parent is not None and len(raw) > 2 else 'unknown'
             rows.append(CatalogRow(ref, name, source, tuple(attachments), version,
                                    {'columns': raw}, query.parent, index, {'columns': raw},
-                                   identity_role='material' if version == 'current' else 'product'))
+                                   identity_role='material' if version == 'current' else 'product',
+                                   sales_status=sales_status))
         match = re.search(r'共\s*(\d+)\s*页[，,]\s*(\d+)\s*条', soup.get_text())
         pages, total = map(int, match.groups()) if match else (None, None)
         selected = soup.select_one('.selectPage')

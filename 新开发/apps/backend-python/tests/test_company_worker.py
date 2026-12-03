@@ -661,6 +661,8 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_api_to_worker_company_document_flow_for_aia_and_chinalife(self):
         from baoxian_api.app import create_app
+        from baoxian_api.conversation_crawl import ConversationCrawlTasks
+        from baoxian_api.insurance_conversation import ConversationTools
         from baoxian_api.queue import BullMQTaskQueue
         from baoxian_api.settings import MySQLSettingsService
         aia_payload = {'success': True, 'product_publish': {'totalPage': 1, 'records': [
@@ -706,9 +708,21 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                             runtime = await create_runtime({'DATABASE_URL': test_database_url(), 'CRAWL_DATABASE_URL': test_crawl_url(), 'REDIS_URL': test_redis_url(), 'CRAWL_QUEUE_NAME': queue_name}, client=source_client, storage=MemoryStorage(), download=self.ingestion.download, enable_refresh=False, enable_recovery=False)
                         try:
                             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as api:
-                                created = await api.post('/api/crawl-tasks', headers=headers, json={'type': 'company_documents', 'companyId': self.company_id, 'productIds': [self.product_id]})
-                                self.assertEqual(created.status_code, 202)
-                                created_id = created.json()['id']
+                                loop = asyncio.get_running_loop()
+
+                                def task_api(request):
+                                    response = api.request(request.method, request.url.path, content=request.content,
+                                                           headers=request.headers)
+                                    reply = asyncio.run_coroutine_threadsafe(response, loop).result(5)
+                                    return httpx.Response(reply.status_code, headers=reply.headers, content=reply.content)
+
+                                crawl = ConversationCrawlTasks('http://127.0.0.1:3001', 'token',
+                                                              transport=httpx.MockTransport(task_api))
+                                tools = ConversationTools(products, None, None, self.product_id, {}, crawl_tasks=crawl)
+                                handlers = {tool['schema']['name']: tool['handler'] for tool in tools.definitions()}
+                                created = await asyncio.to_thread(handlers['submit_company_document_task'], {})
+                                self.assertIn('task_id', created, created)
+                                created_id = created['task_id']
                                 async def wait_done():
                                     while True:
                                         response = await api.get(f'/api/crawl-tasks/{created_id}', headers=headers)
@@ -717,6 +731,8 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
                                         await asyncio.sleep(.05)
                                 task = await asyncio.wait_for(wait_done(), 12)
                                 self.assertEqual((task['status'], task['readCount']), ('completed', 1))
+                                readback = await asyncio.to_thread(handlers['get_crawl_task'], {'task_id': created_id})
+                                self.assertEqual((readback['status'], readback['read_count']), ('completed', 1))
                                 self.assertEqual(hosts, [expected_host] * 2)
                                 if ambiguous:
                                     self.assertEqual(task['scope']['searchedProductIds'], [self.product_id])

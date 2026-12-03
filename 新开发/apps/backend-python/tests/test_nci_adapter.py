@@ -11,6 +11,52 @@ class Gateway:
 
 
 class NciTests(unittest.IsolatedAsyncioTestCase):
+    async def test_historical_terms_match_their_own_filing_record_and_preserve_status(self):
+        from baoxian_api.product_catalog import ProductCatalog
+        from baoxian_api.official_identity import candidate_terms_checks
+
+        class VersionDirectory:
+            async def fetch_page(self, url):
+                if '/node/372' in url:
+                    body = ('<div class="basicInfo-productList"><table><tbody><tr>'
+                            '<td>1</td><td>产品A</td><td>寿险</td><td>在售</td><td>'
+                            '<a href="/node/670?riskCode=A&status=1">条款</a>'
+                            '</td></tr></tbody></table></div>')
+                else:
+                    body = ('<div class="insuranceTable"><table><tbody>'
+                            '<tr><td>1</td><td><a href="/new.pdf">产品A</a></td><td></td></tr>'
+                            '<tr><td>2</td><td><a href="/old.pdf">产品A</a></td><td>2026-11-26</td></tr>'
+                            '</tbody></table></div>')
+                return {'url': url, 'html': body}
+
+        adapter = NciAdapter(VersionDirectory())
+        async def read_filing(url):
+            old = url.endswith('/old.pdf')
+            return {'status': 'homepage_only', 'normalized': '080' if old else '134',
+                    'homepage': {'sha256': ('b' if old else 'a') * 64}}
+
+        adapter.read_filing = read_filing
+        products = [
+            {'id': number, 'name': '产品A', 'filingEvidence': [
+                {'filing': {'status': 'verified', 'normalized': code}},
+            ]}
+            for number, code in [(1, '134'), (2, '080')]
+        ]
+        result = await ProductCatalog(adapter, {'id': 3}, products).resolve(writable_ids={2})
+        self.assertEqual(len(result['candidates']), 1)
+        historic, = result['candidates']
+        self.assertEqual(historic['productIds'], [2])
+        self.assertEqual(historic['matchStatus'], 'matched')
+        self.assertEqual(historic['versionStatus'], 'historical')
+        self.assertEqual(historic['salesStatus'], '在售')
+        self.assertEqual({proof['sha256'] for proof in candidate_terms_checks(historic)},
+                         {'a' * 64, 'b' * 64})
+        duplicate = {**products[1], 'id': 4}
+        disputed = await ProductCatalog(adapter, {'id': 3}, [*products, duplicate]).resolve(writable_ids={2})
+        historic, = disputed['candidates']
+        self.assertEqual(historic['matchStatus'], 'ambiguous')
+        self.assertFalse(candidate_terms_checks(historic))
+
     async def test_explicit_no_materials_retains_empty_fields(self):
         class Empty:
             async def fetch_page(self, url):

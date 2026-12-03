@@ -12,7 +12,7 @@ from .official_catalog import (
 ORIGIN = 'https://www.chinapost-life.com'
 BASE = ORIGIN + '/publish/publish1/publish1_3/'
 KINDS = (('现金价值', 'cash_value_table'), ('费率', 'rate_table'),
-         ('说明书', 'prospectus'), ('条款', 'clause'))
+         ('说明书', 'prospectus'), ('产品说明', 'prospectus'), ('条款', 'clause'))
 PAGE = re.compile(r'createPageHTML\(\s*(\d+)\s*,\s*(\d+)\s*,\s*[\'"]index[\'"]\s*,\s*[\'"]html[\'"]')
 
 
