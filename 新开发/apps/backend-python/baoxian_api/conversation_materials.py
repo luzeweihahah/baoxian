@@ -1,4 +1,4 @@
-"""Read-only material evidence for the selected insurance product."""
+"""Material evidence for a resolved product and its linked document versions."""
 
 from unicodedata import normalize
 
