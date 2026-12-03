@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import runpy
 import sys
+from urllib.parse import urlsplit
 
 
 PINNED_FILES = {
@@ -58,22 +59,48 @@ def _install(profile):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True, help='Hermes 04be1bc06ba9fb3a7326679b0036bb65daaeda85')
+    parser.add_argument('--tenant', help='tenant entry in INSURANCE_HERMES_PROFILES')
     args = parser.parse_args()
     source = args.source.resolve()
     for path, digest in PINNED_FILES.items():
         if hashlib.sha256((source / path).read_bytes()).hexdigest() != digest:
             raise SystemExit(f'Hermes source differs from the pinned build at {path}')
-    directory = Path(os.environ['INSURANCE_CONVERSATION_DIR']).expanduser().resolve()
-    profile = directory / 'hermes-home'
-    key = os.environ['INSURANCE_GATEWAY_API_KEY']
-    host = os.environ.get('API_SERVER_HOST', '127.0.0.1')
+    sys.path[:0] = [str(source), str(Path(__file__).resolve().parents[1] / 'apps/backend-python')]
+    from baoxian_api.insurance_gateway import GatewayReceipts
+
+    port = os.environ.get('API_SERVER_PORT', '8642')
+    runtime_id = None
+    if args.tenant:
+        from baoxian_api.insurance_profiles import load_profiles
+
+        profiles = load_profiles(os.environ['INSURANCE_HERMES_PROFILES'],
+                                 legacy_directory=os.environ.get('INSURANCE_CONVERSATION_DIR'),
+                                 legacy_gateway_url=os.environ.get('INSURANCE_GATEWAY_URL'))
+        if args.tenant not in profiles:
+            parser.error('tenant is missing from INSURANCE_HERMES_PROFILES')
+        runtime = profiles[args.tenant]
+        directory, profile, key = runtime.directory, runtime.home, runtime.gateway_key(os.environ)
+        address = urlsplit(runtime.gateway_url)
+        host, port = address.hostname, str(address.port)
+        runtime_id = runtime.runtime_id
+        os.environ.update(BAOXIAN_GATEWAY_TENANT=args.tenant, BAOXIAN_GATEWAY_RUNTIME=runtime_id)
+    else:
+        directory = Path(os.environ['INSURANCE_CONVERSATION_DIR']).expanduser().resolve()
+        profile = directory / 'hermes-home'
+        key = os.environ['INSURANCE_GATEWAY_API_KEY']
+        host = os.environ.get('API_SERVER_HOST', '127.0.0.1')
+        os.environ.pop('BAOXIAN_GATEWAY_TENANT', None)
+        os.environ.pop('BAOXIAN_GATEWAY_RUNTIME', None)
+    if host == 'localhost':
+        host = '127.0.0.1'
     if not ipaddress.ip_address(host).is_loopback or not key or not all(33 <= ord(c) <= 126 for c in key):
         raise SystemExit('Insurance Gateway requires a loopback IP and a visible ASCII API key')
-    sys.path[:0] = [str(source), str(Path(__file__).resolve().parents[1] / 'apps/backend-python')]
+    GatewayReceipts(directory, tenant_id=args.tenant, runtime_id=runtime_id)
     _install(profile)
     os.environ.update(
+        INSURANCE_CONVERSATION_DIR=str(directory),
         HERMES_HOME=str(profile), API_SERVER_HOST=host, API_SERVER_ENABLED='true', API_SERVER_KEY=key,
-        API_SERVER_PORT=os.environ.get('API_SERVER_PORT', '8642'),
+        API_SERVER_PORT=port,
         BAOXIAN_ENABLE_INSURANCE_GATEWAY_PLUGIN='1', HERMES_DISABLE_LAZY_INSTALLS='1',
     )
     sys.argv = ['hermes', 'gateway', 'run', '--no-supervise']

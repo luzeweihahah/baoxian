@@ -9,13 +9,16 @@ from threading import Thread
 from time import monotonic, sleep
 from uuid import uuid4
 
+from fastapi.responses import JSONResponse, StreamingResponse
+
 from .agent_runtime.gateway_client import (
     GatewayError, GatewayProtocolError, GatewayReattachRequired, GatewayRefusal,
 )
 from .illustration import Conditions
 from .insurance_conversation import (
-    ConversationStore, TurnInput, _OWNER, _json, _now, _response, _turn_response,
+    ConversationStore, TurnInput, _OWNER, _json, _now, _response, _turn_payload, _turn_response,
 )
+from .quote_cases import CaseError
 
 _LOG = logging.getLogger(__name__)
 _TERMINAL = {'completed', 'failed', 'cancelled', 'interrupted'}
@@ -27,8 +30,11 @@ def _digest(text):
 
 
 class GatewayReceipts(ConversationStore):
-    def __init__(self, directory):
-        super().__init__(directory)
+    def __init__(self, directory, *, tenant_id=None, runtime_id=None, cases=None):
+        if (tenant_id is None) != (runtime_id is None):
+            raise ValueError('Tenant and runtime must be configured together')
+        profile = (tenant_id, runtime_id) if tenant_id is not None else None
+        super().__init__(directory, profile=profile, cases=cases)
         with closing(self._connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS gateway_runs (
@@ -48,7 +54,17 @@ class GatewayReceipts(ConversationStore):
                     UNIQUE (conversation_id, request_id),
                     FOREIGN KEY (conversation_id, request_id) REFERENCES turns(conversation_id, request_id)
                 );
+                CREATE TABLE IF NOT EXISTS gateway_run_cases (
+                    turn_id TEXT PRIMARY KEY REFERENCES gateway_runs(turn_id),
+                    selection TEXT NOT NULL
+                );
             """)
+        with self.write() as db:
+            saved = db.execute('SELECT tenant_id, runtime_id FROM conversation_profile').fetchone()
+            if saved is None and self.profile:
+                db.execute('INSERT INTO conversation_profile VALUES (1, ?, ?)', self.profile)
+            elif saved is not None and tuple(saved) != self.profile:
+                raise ValueError('Conversation directory belongs to another tenant or runtime')
 
     @contextmanager
     def write(self):
@@ -68,6 +84,18 @@ class GatewayReceipts(ConversationStore):
         with closing(self._connect()) as db:
             return db.execute("""SELECT g.*, t.status, t.receipt FROM gateway_runs g
                 JOIN turns t USING (conversation_id, request_id) WHERE g.turn_id=?""", (turn_id,)).fetchone()
+
+    def binding(self, db, key):
+        return db.execute("""SELECT b.*, c.owner, c.product_id, c.conditions
+            FROM conversation_bindings b JOIN conversations c ON c.id=b.conversation_id
+            WHERE b.conversation_id=? AND b.tenant_id=? AND b.runtime_id=?""",
+                          (key, *self.profile)).fetchone()
+
+    def plugin_context(self, key, turn_id):
+        with closing(self._connect()) as db:
+            row = self.binding(db, key) if self.profile else self._conversation(db, key)
+            selection = db.execute('SELECT selection FROM gateway_run_cases WHERE turn_id=?', (turn_id,)).fetchone()
+        return row, json.loads(selection['selection']) if selection is not None else None
 
     def pending(self, key):
         with closing(self._connect()) as db:
@@ -121,6 +149,7 @@ class GatewayReceipts(ConversationStore):
                 if not newer:
                     db.execute('UPDATE conversations SET product_id=?, conditions=? WHERE id=?',
                                (receipt['product_id'], _json(receipt['conditions']), key))
+                    self._save_case_context(db, key, receipt)
             else:
                 status = 'interrupted' if native_status in {'cancelled', 'interrupted'} else 'failed'
                 receipt.update(status=status, error={'code': f'turn_{status}', 'message': '保险 Agent 未完成当前回合'})
@@ -143,23 +172,42 @@ class _StopRun:
 
 
 class GatewayConversationService(GatewayReceipts):
-    def __init__(self, directory, gateway, *, legacy=None, wait_seconds=240, retention_seconds=86400):
-        super().__init__(directory)
+    def __init__(self, directory, gateway, *, legacy=None, wait_seconds=240, retention_seconds=86400,
+                 tenant_id=None, runtime_id=None, cases=None):
+        super().__init__(directory, tenant_id=tenant_id, runtime_id=runtime_id, cases=cases)
         self.gateway = gateway
         self.legacy = legacy
         self.wait_seconds = wait_seconds
         self.retention_seconds = retention_seconds
 
+    def for_principal(self, principal):
+        service = super().for_principal(principal)
+        if self.legacy is not None:
+            service.legacy = self.legacy.for_principal(principal)
+        return service
+
     def _existing(self, db, data):
         if data.conversation_id:
             return self._public_conversation(db, data.conversation_id)
-        initial = db.execute('SELECT conversation_id FROM initial_requests WHERE request_id=?',
-                             (data.request_id,)).fetchone()
+        if self.profile:
+            initial = db.execute('SELECT conversation_id FROM tenant_initial_requests WHERE owner=? AND request_id=?',
+                                 (self.principal.principal_id, data.request_id)).fetchone()
+        else:
+            initial = db.execute('SELECT conversation_id FROM initial_requests WHERE request_id=?',
+                                 (data.request_id,)).fetchone()
         return self._conversation(db, initial['conversation_id']) if initial else None
 
     def _remember(self, data, fingerprint):
         with self.write() as db:
             row = self._existing(db, data)
+            if row:
+                prior = db.execute('SELECT * FROM turns WHERE conversation_id=? AND request_id=?',
+                                   (row['id'], data.request_id)).fetchone()
+                if prior:
+                    if prior['input'] not in (fingerprint, _turn_payload(data)):
+                        return None, None, _response('request_conflict', '此请求号已用于不同的输入', 409)
+                    return row['id'], json.loads(prior['receipt'])['turn_id'], None
+            selection = self.case_selection(data) if data.case_id is not None else None
             if row is None:
                 if data.conversation_id:
                     return None, None, _response('conversation_not_found', '会话不存在', 404)
@@ -167,18 +215,16 @@ class GatewayConversationService(GatewayReceipts):
                 if not isinstance(key, str) or not key:
                     raise GatewayProtocolError('Missing native session ID')
                 conditions = Conditions().model_dump(mode='json')
+                owner = self.principal.principal_id if self.profile else _OWNER
                 db.execute('INSERT INTO conversations VALUES(?, ?, ?, ?, ?, ?)',
-                           (key, _OWNER, _now(), None, _json(conditions), 0))
-                db.execute('INSERT INTO initial_requests VALUES(?, ?)', (data.request_id, key))
+                           (key, owner, _now(), None, _json(conditions), 0))
+                if self.profile:
+                    db.execute('INSERT INTO conversation_bindings VALUES (?, ?, ?, NULL)', (key, *self.profile))
+                    db.execute('INSERT INTO tenant_initial_requests VALUES (?, ?, ?)', (owner, data.request_id, key))
+                else:
+                    db.execute('INSERT INTO initial_requests VALUES(?, ?)', (data.request_id, key))
                 row = self._conversation(db, key)
             key = row['id']
-            prior = db.execute('SELECT * FROM turns WHERE conversation_id=? AND request_id=?',
-                               (key, data.request_id)).fetchone()
-            if prior:
-                old_payload = _json(data.model_dump(exclude={'conversation_id'}))
-                if prior['input'] not in (fingerprint, old_payload):
-                    return None, None, _response('request_conflict', '此请求号已用于不同的输入', 409)
-                return key, json.loads(prior['receipt'])['turn_id'], None
             turn_id = uuid4().hex
             receipt = dict(conversation_id=self._native_id(key), request_id=data.request_id, turn_id=turn_id,
                            status='running', product_id=row['product_id'], conditions=json.loads(row['conditions']),
@@ -188,6 +234,8 @@ class GatewayConversationService(GatewayReceipts):
                        (key, data.request_id, fingerprint, _json(receipt), 'running'))
             db.execute('INSERT INTO gateway_runs(turn_id, conversation_id, request_id, message, product_id) '
                        'VALUES(?, ?, ?, ?, ?)', (turn_id, key, data.request_id, data.message, data.product_id))
+            if selection is not None:
+                db.execute('INSERT INTO gateway_run_cases VALUES (?, ?)', (turn_id, _json(selection)))
             return key, turn_id, None
 
     def _start(self, run):
@@ -247,6 +295,42 @@ class GatewayConversationService(GatewayReceipts):
             self._refresh(self.run(turn_id))
         except GatewayError:
             _LOG.warning('Gateway cancellation pending for insurance turn %s', turn_id)
+
+    def _owned_run(self, conversation_id, turn_id):
+        with closing(self._connect()) as db:
+            row = self._public_conversation(db, conversation_id)
+        run = self.run(turn_id) if row is not None else None
+        return run if run is not None and run['conversation_id'] == row['id'] else None
+
+    def cancel(self, conversation_id, turn_id):
+        run = self._owned_run(conversation_id, turn_id)
+        if run is None:
+            return _response('turn_not_found', '会话回合不存在', 404)
+        if run['status'] == 'running':
+            self.stop(turn_id)
+        current = self.run(turn_id)
+        return JSONResponse(status_code=202 if current['status'] == 'running' else 200,
+                            content=dict(turn_id=turn_id, status=current['status']))
+
+    def events(self, conversation_id, turn_id, last_event_id):
+        run = self._owned_run(conversation_id, turn_id)
+        if run is None:
+            return _response('turn_not_found', '会话回合不存在', 404)
+        native_id = run['run_id']
+        if not native_id:
+            return _response('events_unavailable', '原生回合尚未绑定，请重试', 409)
+
+        def frames():
+            try:
+                for event in self.gateway.run_events(native_id, last_event_id=last_event_id):
+                    if event.get('run_id') == native_id:
+                        seq = event.get('seq')
+                        cursor = f'id: {seq}\n' if type(seq) is int else ''
+                        yield f'{cursor}data: {_json(event)}\n\n'
+            except GatewayError:
+                yield 'event: error\ndata: {"code":"events_unavailable"}\n\n'
+
+        return StreamingResponse(frames(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
 
     def _native_turns(self, key, rows):
         timestamps = {row['user_timestamp'] for row in rows if row['user_timestamp'] is not None}
@@ -320,13 +404,17 @@ class GatewayConversationService(GatewayReceipts):
             if embedded:
                 if self.legacy is None:
                     return _response('conversation_unavailable', '已有会话需要原 Hermes 对话配置', 503)
+                if self.profile:
+                    data = data.model_copy(update={'conversation_id': self._native_id(existing['id'])})
                 return self.legacy.submit(data, products, read, lookup, stream=stream, read_rates=read_rates)
             if data.product_id is not None:
                 products.get(data.product_id)
-            fingerprint = sha256(_json(data.model_dump(exclude={'conversation_id'})).encode('utf8')).hexdigest()
+            fingerprint = _digest(_turn_payload(data))
             key, turn_id, error = self._remember(data, fingerprint)
             if error is not None:
                 return error
+        except CaseError as error:
+            return JSONResponse(status_code=error.status, content=error.payload)
         except (GatewayError, RuntimeError, ValueError):
             _LOG.exception('Gateway insurance request could not be prepared')
             return _response('conversation_unavailable', '保险对话服务暂不可用', 503)
@@ -389,8 +477,7 @@ class GatewayConversationService(GatewayReceipts):
 
     def list(self, limit, offset):
         with closing(self._connect()) as db:
-            owned = {self._native_id(row['id']): row for row in
-                     db.execute('SELECT * FROM conversations WHERE owner=?', (_OWNER,))}
+            owned = {self._native_id(row['id']): row for row in self._owned_rows(db)}
         if not owned:
             return {'items': []}
         ids = []

@@ -6,7 +6,7 @@
 
 ## 启用与身份
 
-设置可写的 `INSURANCE_CONVERSATION_DIR`，使用绝对路径并在重启后保留同一位置。新部署按下文配置 Gateway。进程内对话和产品详情对话由 `ILLUSTRATION_PROVIDER_CONFIG` 启用，其 Python 环境需能导入[固定 Hermes 源码及依赖](Hermes-Agent接入规格.md)。服务默认监听 `127.0.0.1:3001`。所有下列请求均携带 `Authorization: Bearer <INTERNAL_API_TOKEN>`，同一服务访问令牌映射到首轮本机用户。客户端保存会话与请求 ID。
+本机双入口使用[租户 Gateway 配置](#本机租户-gateway)和签发的客户端凭证。旧单用户对话可设置可写的 `INSURANCE_CONVERSATION_DIR` 并使用 `Authorization: Bearer <INTERNAL_API_TOKEN>`。各配置在重启后指向原目录。进程内对话和产品详情对话由 `ILLUSTRATION_PROVIDER_CONFIG` 启用，其 Python 环境需能导入[固定 Hermes 源码及依赖](Hermes-Agent接入规格.md)。服务默认监听 `127.0.0.1:3001`。客户端保存会话与请求 ID。
 
 Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保存产品、条件、结构化结果、证据、请求指纹和回合状态。目录包含应用 `conversations.sqlite3`、应用会话锁及隔离的 `hermes-home/state.db`。首次启动写入专用 Hermes 配置，使业务工具直接可见，并关闭额外的自动标题模型调用。回合可读取业务数据，也可按用户要求提交指定产品的采集任务。重启后按最后一次完成回合的原生消息边界续接，保持助手调用及工具结果配对。模型失败或进程中止的原生后缀会在下一次调用前归档退出活动历史。首轮固定活动历史并关闭压缩，超出模型可用上下文时可开启独立新会话。这些活动历史边界适用于进程内对话。
 
@@ -141,6 +141,48 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 
 网页为同一个 POST 对话接口发送 Accept: text/event-stream。Hermes 模型文本增量由 delta 事件返回，字段为 text。result 事件承载 status 与 body，其中 status 是等价 JSON 请求的 HTTP 状态，body 是已保存回执或错误。连接存活期间发送 SSE 注释作为心跳。网页停止生成或连接断开后，服务用 Hermes 原生硬中断尝试结束该回合。回合最终状态以历史或相同请求键读回为准。
 
+## 本机租户 Gateway
+
+API 与 Gateway 启动进程读取同一份本机 JSON，由 `INSURANCE_HERMES_PROFILES` 指定路径。业务 API 还需要已初始化的 `INSURANCE_IDENTITY_DB`。JSON 的键是已签发客户端凭证关联的租户。每个租户使用独立运行目录、运行标识和回环端口。相对目录按 JSON 文件位置解析，Hermes home 为该目录的 `hermes-home/`。
+
+```json
+{
+  "tenant-a": {
+    "runtime_id": "insurance-a",
+    "directory": "profiles/a",
+    "gateway_url": "http://127.0.0.1:18642",
+    "key_env": "INSURANCE_A_GATEWAY_KEY"
+  },
+  "tenant-b": {
+    "runtime_id": "insurance-b",
+    "directory": "profiles/b",
+    "gateway_url": "http://127.0.0.1:18643",
+    "key_env": "INSURANCE_B_GATEWAY_KEY"
+  }
+}
+```
+
+各 home 安装本契约中的专用 Gateway `config.yaml`，各自进程和 API 配置对应的 Gateway 密钥。在 `新开发/` 运行 `python scripts/hermes-insurance-gateway.py --source HERMES_SOURCE --tenant tenant-a`，同样方式启动另一租户。进程绑定的端口、状态目录和密钥由运行表确定。首轮按本机可信进程部署。已有管理端单用户会话支持用独立的 `INSURANCE_CONVERSATION_DIR` 配置。
+
+网页对话请求和可选助手 MCP 使用已签发的租户客户端凭证。会话绑定租户、主体、运行标识与原生 ID。同租户同主体的不同客户端可继续会话。同租户的其他主体也无法读取、继续、订阅或取消该会话。配置租户助手时，给 `--assistant` 设置 `INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN` 和 `INSURANCE_ASSISTANT_MCP_BASE_URL`。
+
+在 `POST /api/insurance/chat` 提供 `case_id` 可选择本人创建的方案。省略 `revision` 时获取受理时实际最新版本，也可明确指定已保存的修订。选择方案时省略 `product_id`。回合完成后返回实际 `case_id` 和 `revision`，下一回合从本会话已保存的业务状态续接。聊天中的条件调整只写会话业务状态。显式切换产品会清除旧方案及条件关联。
+
+- `GET /api/insurance/conversations/{conversation_id}/turns/{turn_id}/events` 订阅已绑定的原生 run SSE。可用 `Last-Event-ID` 恢复。原生 run 尚未绑定时返回 409。
+- `POST /api/insurance/conversations/{conversation_id}/turns/{turn_id}/cancel` 请求取消已登记的回合。正在结算时返回 202，回合已结算时返回 200 及当前状态。
+- 对外部主体的会话或回合返回 404。回合事件地址使用保险回执中的 `turn_id`。聊天 POST 的已有流式响应与断开时取消行为继续可用。
+
+### 迁移旧会话
+
+先停止旧 API 与 Gateway，将原运行目录完整复制到隔离目录，并把运行表的指定租户指向该副本。旧回合应已结算。迁移命令在后端环境运行，`--owner` 使用目标凭证的 `principal_id`。
+
+```powershell
+python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --tenant tenant-a --owner alice
+python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --tenant tenant-a --owner alice --backup-dir verify/backup-a
+```
+
+第一条命令只读核对 `owner=local` 的原生 ID、原生会话数和消息摘要。第二条命令在新建的外部备份目录核对 SQLite 备份，再事务性回填归属和首轮幂等索引。两个备份分别为 `conversations.sqlite3` 和 `state.db`。恢复完整运行目录使用停机复制的目录。原生数据库继续留在原 home，既有文件及 ID 保留。对同一目标重跑返回已有迁移回执。使用租户凭证重启 API 与 Gateway，验证原会话读回和续接。旧嵌入式会话继续使用原检查点和进程内运行器，需要 `ILLUSTRATION_PROVIDER_CONFIG` 以及可导入固定 Hermes 的 API 环境。原生 run 的订阅和取消适用于 Gateway 回合。
+
 ## 本机 MCP 与 WorkBuddy
 
 从 `新开发/` 用将供 WorkBuddy 启动的 Python 安装官方 SDK 可选依赖。
@@ -211,7 +253,7 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 
 ### 可选助手连接器
 
-需要延续本机网页对话时，另外添加下列 stdio 配置。设定 `INSURANCE_ASSISTANT_MCP_BASE_URL` 为本机原对话 API，并注入该 API 的 `INTERNAL_API_TOKEN`。这个入口在租户会话路由接通前沿用本机原对话归属及管理端凭证。
+需要延续本机网页对话时，添加下列 stdio 配置并注入对应主体的客户端凭证。已有明确配置的旧对话入口仍可使用原 `INTERNAL_API_TOKEN` 配置。
 
 ```json
 {
@@ -222,7 +264,7 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
       "args": ["-m", "baoxian_api.insurance_mcp", "--assistant"],
       "env": {
         "INSURANCE_ASSISTANT_MCP_BASE_URL": "http://127.0.0.1:3001",
-        "INTERNAL_API_TOKEN": "${INTERNAL_API_TOKEN}"
+        "INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN": "${INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN}"
       },
       "timeout": 300000
     }
@@ -232,7 +274,7 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 
 | MCP 工具 | 输入与用途 |
 | --- | --- |
-| `insurance_chat` | `request_id`、`message`，可选 `conversation_id`、`product_id`。提交新回合或按原输入重试 |
+| `insurance_chat` | `request_id`、`message`，可选 `conversation_id`、`product_id` 或 `case_id` 与 `revision`。提交新回合或按原输入重试 |
 | `list_insurance_conversations` | 可选 `limit`、`offset`。列出最近会话及当前产品和条件 |
 | `read_insurance_conversation` | `conversation_id`。读回会话回合与证据 |
 

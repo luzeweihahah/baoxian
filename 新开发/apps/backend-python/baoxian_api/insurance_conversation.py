@@ -8,33 +8,65 @@ import logging
 import os
 import sqlite3
 from contextlib import ExitStack, closing, contextmanager
+from copy import copy
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from .conversation_materials import ProductDocumentRead
 from .illustration import Conditions, RateConditions
 from .illustration_tools import CALCULATION_REPLY, calculation_definitions, calculation_inputs
+from .identity import TenantPrincipal
 from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
 from .products import ProductNotFoundError
+from .quote_cases import CaseError, Revision
 
 
 _OWNER = 'local'
 _ID = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 _LOG = logging.getLogger(__name__)
 
+_BINDING_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS conversation_profile (
+        slot INTEGER PRIMARY KEY CHECK (slot=1),
+        tenant_id TEXT NOT NULL, runtime_id TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS conversation_bindings (
+        conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
+        tenant_id TEXT NOT NULL, runtime_id TEXT NOT NULL,
+        case_context TEXT
+    )""",
+    """CREATE TABLE IF NOT EXISTS tenant_initial_requests (
+        owner TEXT NOT NULL, request_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL REFERENCES conversation_bindings(conversation_id),
+        PRIMARY KEY(owner, request_id)
+    )""",
+)
+
 
 class TurnInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
     request_id: _ID
     conversation_id: _ID | None = None
     product_id: int | None = Field(default=None, strict=True, gt=0)
+    case_id: UUID | None = None
+    revision: Revision | None = None
+
+    @model_validator(mode='after')
+    def validate_selection(self):
+        if self.case_id is None and self.revision is not None:
+            raise ValueError('指定方案版本时必须提供方案 ID')
+        if self.case_id is not None and self.product_id is not None:
+            raise ValueError('请分别选择方案或产品')
+        return self
 
 
 def _now():
@@ -43,6 +75,14 @@ def _now():
 
 def _json(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
+
+
+def _turn_payload(data):
+    # Preserve the fingerprint used by requests saved before case selection existed.
+    excluded = {'conversation_id'}
+    if data.case_id is None:
+        excluded.update(('case_id', 'revision'))
+    return _json(data.model_dump(mode='json', exclude=excluded))
 
 
 def _response(code, message, status):
@@ -79,7 +119,10 @@ def _execution_lock(path):
 
 
 class ConversationStore:
-    def __init__(self, directory):
+    def __init__(self, directory, *, profile=None, cases=None):
+        self.profile = profile
+        self.cases = cases
+        self.principal = None
         directory = Path(directory)
         self.lock_dir = directory / 'locks'
         self.lock_dir.mkdir(parents=True, exist_ok=True)
@@ -100,6 +143,8 @@ class ConversationStore:
                     status TEXT NOT NULL, PRIMARY KEY(conversation_id, request_id)
                 );
             """)
+            for statement in _BINDING_SCHEMA:
+                db.execute(statement)
 
     def _connect(self):
         db = sqlite3.connect(self.path)
@@ -108,8 +153,41 @@ class ConversationStore:
         return db
 
     def _public(self, row):
-        return dict(conversation_id=self._native_id(row['id']), updated_at=row['updated_at'],
-                    product_id=row['product_id'], conditions=json.loads(row['conditions']))
+        result = dict(conversation_id=self._native_id(row['id']), updated_at=row['updated_at'],
+                      product_id=row['product_id'], conditions=json.loads(row['conditions']))
+        if self.profile and row['case_context'] is not None:
+            result.update(json.loads(row['case_context']))
+        return result
+
+    def for_principal(self, principal):
+        if self.profile is None or principal.tenant_id != self.profile[0]:
+            raise ValueError('Principal does not belong to this conversation profile')
+        service = copy(self)
+        service.principal = principal
+        return service
+
+    def _owned_rows(self, db, *, key=None):
+        if not self.profile:
+            sql = """SELECT * FROM conversations WHERE owner=? AND NOT EXISTS
+                     (SELECT 1 FROM conversation_bindings WHERE conversation_id=id)"""
+            params = (_OWNER,)
+        else:
+            sql = """SELECT c.*, b.case_context FROM conversations c JOIN conversation_bindings b
+                     ON c.id=b.conversation_id WHERE c.owner=? AND b.tenant_id=? AND b.runtime_id=?"""
+            params = (self.principal.principal_id, *self.profile)
+        return db.execute(sql + (' AND id=?' if key is not None else ''),
+                          (*params, key) if key is not None else params)
+
+    def case_selection(self, data):
+        if self.principal is None or self.cases is None:
+            raise CaseError(503, 'case_unavailable', '此对话入口未配置试算方案')
+        return self.cases.read(self.principal, data.case_id, data.revision)
+
+    def _save_case_context(self, db, key, receipt):
+        if self.profile:
+            context = {field: receipt[field] for field in ('case_id', 'revision')} if receipt.get('case_id') else None
+            db.execute('UPDATE conversation_bindings SET case_context=? WHERE conversation_id=?',
+                       (_json(context) if context else None, key))
 
     @staticmethod
     def _native_id(conversation_id):
@@ -121,12 +199,15 @@ class ConversationStore:
     def _conversation(self, db, conversation_id):
         legacy = conversation_id.removeprefix('insurance-')
         key = legacy if conversation_id == self._native_id(legacy) else conversation_id
-        return db.execute('SELECT * FROM conversations WHERE id=? AND owner=?',
-                          (key, _OWNER)).fetchone()
+        return self._owned_rows(db, key=key).fetchone()
 
     def _public_conversation(self, db, session_id):
         row = self._conversation(db, session_id)
         return row if row is not None and self._native_id(row['id']) == session_id else None
+
+    def owns(self, session_id):
+        with closing(self._connect()) as db:
+            return self._public_conversation(db, session_id) is not None
 
     @staticmethod
     def _gateway_managed(db, key):
@@ -136,8 +217,8 @@ class ConversationStore:
 
 
 class ConversationService(ConversationStore):
-    def __init__(self, directory, run_turn, sessions, *, crawl_tasks=None, documents=None):
-        super().__init__(directory)
+    def __init__(self, directory, run_turn, sessions, *, crawl_tasks=None, documents=None, profile=None, cases=None):
+        super().__init__(directory, profile=profile, cases=cases)
         self.crawl_tasks = crawl_tasks
         self.documents = documents
         self.run_turn = run_turn
@@ -160,6 +241,7 @@ class ConversationService(ConversationStore):
             if checkpoint is not None:
                 db.execute('UPDATE conversations SET product_id=?, conditions=?, checkpoint=? WHERE id=?',
                            (receipt['product_id'], _json(receipt['conditions']), checkpoint, conversation_id))
+                self._save_case_context(db, conversation_id, receipt)
 
     def list(self, limit, offset):
         try:
@@ -168,8 +250,7 @@ class ConversationService(ConversationStore):
             _LOG.exception('Hermes 会话列表读取失败')
             return _response('history_unavailable', 'Hermes 会话列表暂不可读', 503)
         with closing(self._connect()) as db:
-            owned = {self._native_id(row['id']): row for row in
-                     db.execute('SELECT * FROM conversations WHERE owner=?', (_OWNER,))}
+            owned = {self._native_id(row['id']): row for row in self._owned_rows(db)}
         ids = [session_id for session_id in session_ids if session_id in owned]
         return {'items': [self._public(owned[session_id]) for session_id in ids[offset:offset + limit]]}
 
@@ -226,7 +307,7 @@ class ConversationService(ConversationStore):
         return _turn_response(next(turn for turn in receipts if turn['request_id'] == request_id))
 
     def submit(self, data, products, read, lookup, *, stream=None, read_rates=None):
-        payload = _json(data.model_dump(exclude={'conversation_id'}))
+        payload = _turn_payload(data)
         fingerprint = sha256(payload.encode('utf8')).hexdigest()
         with closing(self._connect()) as db, ExitStack() as locks:
             if data.conversation_id:
@@ -234,6 +315,8 @@ class ConversationService(ConversationStore):
                 if row is None:
                     return _response('conversation_not_found', '会话不存在', 404)
             else:
+                if self.profile:
+                    return _response('conversation_unavailable', '原有 Hermes 会话需要会话 ID', 503)
                 request_key = sha256(data.request_id.encode('utf8')).hexdigest()
                 admitted = locks.enter_context(_execution_lock(self.lock_dir / f'request-{request_key}'))
                 initial = db.execute('SELECT conversation_id FROM initial_requests WHERE request_id=?',
@@ -261,8 +344,17 @@ class ConversationService(ConversationStore):
             product_id = row['product_id'] if row else None
             conditions = json.loads(row['conditions']) if row else Conditions().model_dump(mode='json')
             checkpoint = row['checkpoint'] if row else 0
+            case_context = json.loads(row['case_context']) if self.profile and row['case_context'] else None
+            if data.case_id is not None:
+                try:
+                    selection = self.case_selection(data)
+                except CaseError as error:
+                    return JSONResponse(status_code=error.status, content=error.payload)
+                case_context = {field: selection[field] for field in ('case_id', 'revision')}
+                product_id, conditions = selection['product_id'], selection['conditions']
             tools = ConversationTools(products, read, lookup, product_id, conditions,
-                                      read_rates=read_rates, crawl_tasks=self.crawl_tasks, documents=self.documents)
+                                      read_rates=read_rates, crawl_tasks=self.crawl_tasks, documents=self.documents,
+                                      case_context=case_context)
             if data.product_id is not None:
                 tools.select(data.product_id)
             receipt = dict(conversation_id=key, turn_id=uuid4().hex, request_id=data.request_id,
@@ -300,13 +392,14 @@ class ConversationService(ConversationStore):
 
 class ConversationTools:
     def __init__(self, products, read, lookup, product_id, conditions, *, read_rates=None, crawl_tasks=None,
-                 documents=None):
+                 documents=None, case_context=None):
         self.business = InsuranceService(products, read, lookup, read_rates=read_rates, documents=documents)
         self.read_rates = read_rates
         self.crawl_tasks = crawl_tasks
         self.documents = documents
         self.crawl_submissions = []
         self.product_id, self.conditions = product_id, conditions
+        self.case_context = case_context
         self.snapshot = None
         self.result = None
         self.evidence = []
@@ -319,6 +412,7 @@ class ConversationTools:
             self.product_id = product_id
             self.conditions = Conditions().model_dump(mode='json')
             self.snapshot = self.result = None
+            self.case_context = None
             self.evidence = []
         self.candidates = []
         return product
@@ -429,7 +523,7 @@ class ConversationTools:
         return output
 
     def instructions(self):
-        state = _json(dict(product_id=self.product_id, conditions=self.conditions))
+        state = _json(dict(product_id=self.product_id, conditions=self.conditions, **(self.case_context or {})))
         crawl = ('用户明确要求采集官网资料时，先确认产品版本，再提交采集任务。'
                  '提交后向用户说明任务号和当前状态。用户询问进度时查询原任务号。'
                  '未确认入队时请用户先核对任务列表，勿重复提交。' if self.crawl_tasks is not None else '')
@@ -495,6 +589,8 @@ class ConversationTools:
                        missing=result.get('missing', []), gaps=result.get('gaps', []))
         if self.crawl_submissions:
             receipt['crawl_tasks'] = self.crawl_submissions
+        if self.case_context:
+            receipt.update(self.case_context)
         return receipt
 
 
@@ -556,24 +652,51 @@ class TurnStream:
                 self.cancel()
 
 
-def conversation_router(service, products, reader, lookup, rate_reader=None):
+def conversation_router(service, products, reader, lookup, rate_reader=None, tenant_conversations=None):
     router = APIRouter(prefix='/api/insurance')
 
+    def resolve(request):
+        principal = request.state.principal
+        if isinstance(principal, TenantPrincipal):
+            return tenant_conversations(principal) if tenant_conversations is not None else None
+        return service
+
     @router.get('/conversations')
-    def list_conversations(limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0)):
-        if service is None:
+    def list_conversations(request: Request, limit: int = Query(default=50, ge=1, le=200),
+                           offset: int = Query(default=0, ge=0)):
+        selected = resolve(request)
+        if selected is None:
             return _response('conversation_unavailable', '保险对话服务未配置', 503)
-        return service.list(limit, offset)
+        return selected.list(limit, offset)
 
     @router.get('/conversations/{conversation_id}')
-    def read_conversation(conversation_id: _ID):
-        if service is None:
+    def read_conversation(conversation_id: _ID, request: Request):
+        selected = resolve(request)
+        if selected is None:
             return _response('conversation_unavailable', '保险对话服务未配置', 503)
-        return service.history(conversation_id)
+        return selected.history(conversation_id)
+
+    @router.get('/conversations/{conversation_id}/turns/{turn_id}/events')
+    def subscribe_turn(conversation_id: _ID, turn_id: _ID, request: Request):
+        selected = resolve(request)
+        if selected is None or not hasattr(selected, 'events'):
+            return _response('conversation_unavailable', '保险对话服务未配置', 503)
+        cursor = request.headers.get('last-event-id')
+        if cursor is not None and (not cursor.isascii() or not cursor.isdecimal() or len(cursor) > 18):
+            return _response('validation_error', '事件序号无效', 400)
+        return selected.events(conversation_id, turn_id, int(cursor) if cursor is not None else None)
+
+    @router.post('/conversations/{conversation_id}/turns/{turn_id}/cancel')
+    def cancel_turn(conversation_id: _ID, turn_id: _ID, request: Request):
+        selected = resolve(request)
+        if selected is None or not hasattr(selected, 'cancel'):
+            return _response('conversation_unavailable', '保险对话服务未配置', 503)
+        return selected.cancel(conversation_id, turn_id)
 
     @router.post('/chat')
     async def submit_turn(data: TurnInput, request: Request):
-        if service is None:
+        selected = resolve(request)
+        if selected is None:
             return _response('conversation_unavailable', '保险对话服务未配置', 503)
         loop = asyncio.get_running_loop()
 
@@ -585,12 +708,14 @@ def conversation_router(service, products, reader, lookup, rate_reader=None):
 
         tools = {'read_rates': read_rates} if rate_reader is not None else {}
         if 'text/event-stream' in request.headers.get('accept', ''):
+            if data.conversation_id and not await asyncio.to_thread(selected.owns, data.conversation_id):
+                return _response('conversation_not_found', '会话不存在', 404)
             stream = TurnStream(loop)
             def invoke(**options):
-                return service.submit(data, products, read, lookup, **tools, **options)
+                return selected.submit(data, products, read, lookup, **tools, **options)
             return StreamingResponse(stream.frames(invoke), media_type='text/event-stream',
                                      headers={'Cache-Control': 'no-cache'})
 
-        return await asyncio.to_thread(service.submit, data, products, read, lookup, **tools)
+        return await asyncio.to_thread(selected.submit, data, products, read, lookup, **tools)
 
     return router

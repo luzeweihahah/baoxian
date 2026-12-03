@@ -15,8 +15,10 @@ from fastapi.testclient import TestClient
 
 from baoxian_api.agent_runtime.gateway_client import GatewayClient, GatewayRefusal
 from baoxian_api.app import create_app
+from baoxian_api.client_credentials import ClientCredentials
 from baoxian_api.insurance_gateway import GatewayConversationService
-from test_insurance_conversation import Products, lookup, read
+from baoxian_api.quote_cases import QuoteCases
+from test_insurance_conversation import ControlledRunner, Products, lookup, read
 from test_illustration import KEY
 
 
@@ -27,9 +29,102 @@ _SPEC.loader.exec_module(_PROBE)
 _SOURCE = os.environ.get('BAOXIAN_TEST_HERMES_SOURCE')
 _DEPS = os.environ.get('BAOXIAN_TEST_HERMES_DEPS')
 
+
+class TenantConversationHttpTest(unittest.TestCase):
+    def test_tenant_credentials_route_each_operation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class Service:
+                def list(self, limit, offset):
+                    return {'items': ['owned']}
+
+            identities = ClientCredentials(Path(directory) / 'identities.sqlite3')
+            token = identities.issue('a', 'alice', 'web')
+            with TestClient(create_app(internal_api_token='test', client_credentials=identities,
+                                       tenant_conversations=lambda principal: Service()
+                                       if principal.tenant_id == 'a' else None),
+                            headers={'Authorization': 'Bearer ' + token}) as api:
+                response = api.get('/api/insurance/conversations')
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json(), {'items': ['owned']})
+
+    def test_migration_dry_run_and_apply_preserve_native_ids_and_messages(self):
+        from baoxian_api.insurance_conversation import ConversationService, TurnInput
+        from baoxian_api.insurance_conversation_migrate import migrate_local
+        from baoxian_api.identity import TenantPrincipal
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile = root / 'profile'
+            home = profile / 'hermes-home'
+            home.mkdir(parents=True)
+            native = home / 'state.db'
+            runner = ControlledRunner()
+
+            def run(message, instructions, session_id, turn_id, checkpoint, tools):
+                return runner.complete(session_id, checkpoint, message, 'embedded answer')
+
+            store = ConversationService(profile, run, runner)
+            request = TurnInput(request_id='original-request', message='before cutover')
+            original = json.loads(store.submit(request, Products(), None, lookup).body)
+            cid = original['conversation_id']
+            with closing(sqlite3.connect(native)) as db, db:
+                db.executescript("""
+                    CREATE TABLE sessions (id TEXT PRIMARY KEY);
+                    CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, content TEXT);
+                """)
+                db.execute('INSERT INTO sessions VALUES (?)', (cid,))
+                db.execute("INSERT INTO messages VALUES (1, ?, 'before cutover')", (cid,))
+            backup = root / 'backup'
+            original_native = native.read_bytes()
+            args = dict(directory=profile, tenant='a', runtime='a-profile', owner='alice')
+            self.assertEqual(migrate_local(**args)['native_ids'], [cid])
+            self.assertFalse(backup.exists())
+            with closing(store._connect()) as db:
+                self.assertIsNotNone(store._public_conversation(db, cid))
+            applied = migrate_local(**args, backup=backup)
+            self.assertEqual(applied['native_ids'], [cid])
+            self.assertEqual(migrate_local(**args, backup=backup)['status'], 'already_migrated')
+            self.assertEqual(native.read_bytes(), original_native)
+            with closing(store._connect()) as db:
+                self.assertIsNone(store._public_conversation(db, cid))
+                self.assertEqual(tuple(db.execute("""
+                    SELECT c.owner, b.tenant_id, b.runtime_id FROM conversations c
+                    JOIN conversation_bindings b ON c.id=b.conversation_id
+                """).fetchone()), ('alice', 'a', 'a-profile'))
+            with closing(sqlite3.connect(backup / 'state.db')) as db:
+                self.assertEqual(db.execute('SELECT * FROM messages').fetchall(),
+                                 [(1, cid, 'before cutover')])
+
+            legacy = ConversationService(profile, run, runner, profile=('a', 'a-profile'))
+            service = GatewayConversationService(profile, None, legacy=legacy, tenant_id='a', runtime_id='a-profile')
+            scoped = service.for_principal(TenantPrincipal(tenant_id='a', principal_id='alice', client_id='web'))
+            self.assertEqual(scoped.history(cid)['turns'], [original])
+            self.assertEqual(json.loads(scoped.submit(request, Products(), None, lookup).body), original)
+            follow = TurnInput(request_id='follow', message='after cutover', conversation_id=cid)
+            resumed = json.loads(scoped.submit(follow, Products(), None, lookup).body)
+            self.assertEqual(resumed['conversation_id'], cid)
+            self.assertEqual(scoped.history(cid)['turns'], [original, resumed])
+            other = service.for_principal(TenantPrincipal(tenant_id='a', principal_id='other', client_id='web'))
+            self.assertEqual(other.history(cid).status_code, 404)
+
+    def test_profile_configuration_rejects_shared_state_or_ports(self):
+        from baoxian_api.insurance_profiles import load_profiles
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'profiles.json'
+            a = dict(directory='a', runtime_id='profile-a', gateway_url='http://127.0.0.1:8642', key_env='KEY_A')
+            b = dict(directory='b', runtime_id='profile-b', gateway_url='http://127.0.0.1:8643', key_env='KEY_B')
+            path.write_text(json.dumps(dict(a=a, b=b)), encoding='utf-8')
+            self.assertEqual(load_profiles(path)['a'].home, path.parent / 'a' / 'hermes-home')
+            for overlap in (dict(directory='a'), dict(directory='a/b'), dict(gateway_url='http://127.0.0.1:8642')):
+                path.write_text(json.dumps(dict(a=a, b={**b, **overlap})), encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    load_profiles(path)
+
 _PLUGIN = """
 import asyncio
 import json
+import os
 from pathlib import Path
 import httpx
 from baoxian_api.agent_runtime.insurance_plugin import InsurancePlugin
@@ -48,9 +143,11 @@ def task_api(request):
 
 def register(ctx):
     home = Path(__file__).parents[2]
+    tenant = os.environ.get('BAOXIAN_GATEWAY_TENANT')
     tasks = ConversationCrawlTasks('http://127.0.0.1:3001', 'fixture-crawl', transport=httpx.MockTransport(task_api))
-    InsurancePlugin(GatewayReceipts(home.parent), home, MaterialProducts(),
-                    lambda product_id: asyncio.run(read(product_id)), lookup, crawl_tasks=tasks,
+    store = GatewayReceipts(home.parent, tenant_id=tenant, runtime_id=os.environ.get('BAOXIAN_GATEWAY_RUNTIME'))
+    InsurancePlugin(store, home, MaterialProducts(),
+                    lambda product_id: asyncio.run(read(product_id)), lookup, crawl_tasks=tasks if not tenant else None,
                     documents=MaterialDocuments()).register(ctx)
 """
 
@@ -141,7 +238,7 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
             self.assertEqual(_PROBE.hashlib.sha256((self.source / file).read_bytes()).hexdigest(), digest)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.directory = Path(tmp.name)
+        self.directory = Path(tmp.name) / 'profile-a'
         self.model = _PROBE.FixtureModel()
         self.model.RequestHandlerClass = InsuranceModel
         runner = threading.Thread(target=self.model.serve_forever, daemon=True)
@@ -151,10 +248,6 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
         self.addCleanup(self.model.shutdown)
         for release in self.model.release.values():
             self.addCleanup(release.set)
-        self.probe = _PROBE.Probe(SimpleNamespace(source=self.source, deps=Path(_DEPS),
-                                                run_dir=self.directory / 'hermes-home', in_place=False), self.model)
-        self.addCleanup(self.probe.client.close)
-        self.probe.env['BAOXIAN_TEST_INSURANCE_DEPS'] = os.environ.get('BAOXIAN_TEST_INSURANCE_DEPS', '')
         # The child remains isolated and may import only the test's explicit package roots.
         entry = _PROBE.GATEWAY_ENTRY
         self.addCleanup(setattr, _PROBE, 'GATEWAY_ENTRY', entry)
@@ -163,13 +256,21 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
             f'import os; sys.path[:0] = [source, dependencies, {str(_BACKEND)!r}, {str(_BACKEND / "tests")!r}]'
             ' + [p for p in os.environ["BAOXIAN_TEST_INSURANCE_DEPS"].split(os.pathsep) if p]',
         )
-        config = self.probe.home / 'config.yaml'
+        self.probe, self.native = self.make_profile(self.directory)
+
+    def make_profile(self, directory):
+        probe = _PROBE.Probe(SimpleNamespace(source=self.source, deps=Path(_DEPS),
+                                             run_dir=directory / 'hermes-home', in_place=False), self.model)
+        self.addCleanup(probe.client.close)
+        probe.env['BAOXIAN_TEST_INSURANCE_DEPS'] = os.environ.get('BAOXIAN_TEST_INSURANCE_DEPS', '')
+        config = probe.home / 'config.yaml'
         config.write_text(config.read_text(encoding='utf-8').replace('[fixture_probe]', '[insurance_read]'),
                           encoding='utf-8')
-        plugin = self.probe.home / 'plugins/fixture-probe/__init__.py'
+        plugin = probe.home / 'plugins/fixture-probe/__init__.py'
         plugin.write_text(_PLUGIN, encoding='utf-8')
-        self.native = GatewayClient(str(self.probe.client.base_url), self.probe.env['API_SERVER_KEY'], timeout=5)
-        self.addCleanup(self.native.close)
+        gateway = GatewayClient(str(probe.client.base_url), probe.env['API_SERVER_KEY'], timeout=5)
+        self.addCleanup(gateway.close)
+        return probe, gateway
 
     @contextmanager
     def api(self):
@@ -211,6 +312,117 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
             logs = self.probe.home / 'logs'
             errors = (logs / 'errors.log').read_text(encoding='utf-8', errors='replace')
             self.fail(f"{receipt}\n{self.native.run_status(self.run_id(receipt))}\n{errors[-5000:]}")
+
+    def test_tenant_profiles_isolate_runs_and_resume_migrated_case_history(self):
+        from baoxian_api.insurance_conversation_migrate import migrate_local
+
+        with self.probe.gateway('before-migration'), self.api() as api:
+            original = self.finished(api, self.submit(api, 'legacy', 'first', product_id=382))
+            self.assert_completed(original)
+            cid = original['conversation_id']
+            saved_history = self.history(api, cid)
+        migration = dict(directory=self.directory, tenant='a', runtime='profile-a', owner='alice')
+        before = migrate_local(**migration)
+        backup = self.directory.parent / 'backup'
+        profile_b = self.directory.parent / 'profile-b'
+        applied = migrate_local(**migration, backup=backup)
+        self.assertEqual(before['transcript'], applied['transcript'])
+        self.assertEqual(applied['native_ids'], [cid])
+        self.assertEqual(migrate_local(**migration, backup=backup)['status'], 'already_migrated')
+
+        other_probe, other_gateway = self.make_profile(profile_b)
+        for probe, tenant in ((self.probe, 'a'), (other_probe, 'b')):
+            probe.env.update(BAOXIAN_GATEWAY_TENANT=tenant, BAOXIAN_GATEWAY_RUNTIME=f'profile-{tenant}')
+        credentials = ClientCredentials(self.directory / 'test-clients.sqlite3')
+        tokens = {
+            'web': credentials.issue('a', 'alice', 'web'),
+            'buddy': credentials.issue('a', 'alice', 'workbuddy'),
+            'peer': credentials.issue('a', 'another-owner', 'peer'),
+            'other': credentials.issue('b', 'alice', 'web'),
+        }
+
+        def auth(client):
+            return {'Authorization': 'Bearer ' + tokens[client]}
+
+        def scoped_app():
+            cases = QuoteCases(self.directory / 'test-cases.sqlite3')
+            services = {
+                tenant: GatewayConversationService(directory, gateway, wait_seconds=0.25, cases=cases,
+                    tenant_id=tenant, runtime_id=f'profile-{tenant}')
+                for tenant, directory, gateway in (('a', self.directory, self.native),
+                                                    ('b', profile_b, other_gateway))
+            }
+            return create_app(internal_api_token='test', client_credentials=credentials, quote_cases=cases,
+                              product_service=Products(), illustration_reader=read, illustration_lookup=lookup,
+                              tenant_conversations=lambda principal: services[principal.tenant_id].for_principal(principal))
+
+        with self.probe.gateway('after-migration'), other_probe.gateway('tenant-b'), TestClient(
+                scoped_app(), headers=auth('web')) as api:
+            self.assertEqual(self.history(api, cid), saved_history)
+            created = api.post('/api/insurance/cases', headers=auth('buddy'),
+                               json=dict(request_id='create-case', product_id=382, conditions=original['conditions']))
+            self.assertEqual(created.status_code, 200, created.text)
+            case_id = created.json()['case_id']
+            updated = api.put(f'/api/insurance/cases/{case_id}', headers=auth('buddy'),
+                              json=dict(request_id='update-case', expected_revision=1, product_id=382,
+                                        conditions=original['conditions']))
+            self.assertEqual(updated.json()['revision'], 2, updated.text)
+            denied = api.post('/api/insurance/chat', headers=auth('other'),
+                              json=dict(request_id='foreign-case', message='fixture-fresh', case_id=case_id))
+            self.assertEqual(denied.status_code, 404, denied.text)
+            picked = api.post('/api/insurance/chat', json=dict(request_id='pick', message='fixture-fresh',
+                                                              conversation_id=cid, case_id=case_id))
+            selected = self.finished(api, picked.json())
+            self.assert_completed(selected)
+            self.assertEqual((selected['case_id'], selected['revision']), (case_id, 2))
+            self.assertEqual(selected['result']['exit']['amount'], '1225.52')
+
+            held = self.submit(api, 'cancel', 'hold-cancel', cid)
+            _PROBE.wait_for(lambda: self.model.observed('hold-cancel'), 'tenant A run started')
+            turn_path = f'/api/insurance/conversations/{cid}/turns/{held["turn_id"]}'
+            for client in ('other', 'peer'):
+                headers = auth(client)
+                self.assertEqual(api.get(f'/api/insurance/conversations/{cid}', headers=headers).status_code, 404)
+                self.assertEqual(api.get('/api/insurance/conversations', headers=headers).json(), {'items': []})
+                self.assertEqual(api.get(turn_path + '/events', headers=headers).status_code, 404)
+                self.assertEqual(api.post(turn_path + '/cancel', headers=headers).status_code, 404)
+                for accept in ('application/json', 'text/event-stream'):
+                    forbidden = api.post('/api/insurance/chat', headers={**headers, 'Accept': accept},
+                                         json=dict(request_id='bad', message='must stay private', conversation_id=cid))
+                    self.assertEqual(forbidden.status_code, 404, forbidden.text)
+            run_id = self.run_id(held)
+            self.assertEqual(self.native.run_status(run_id)['status'], 'running')
+            self.assertIn(api.post(turn_path + '/cancel', headers=auth('buddy')).status_code, (200, 202))
+            self.model.release['hold-cancel'].set()
+            self.assertEqual(self.finished(api, held)['status'], 'interrupted')
+            stream_path = f'/api/insurance/conversations/{cid}/turns/{selected["turn_id"]}/events'
+            stream = api.get(stream_path, headers=auth('buddy'))
+            self.assertEqual(stream.status_code, 200, stream.text)
+            self.assertIn(self.run_id(selected), stream.text)
+            second = api.post('/api/insurance/chat', headers=auth('other'),
+                              json=dict(request_id='pick', message='fixture-other'))
+            self.assertIn(second.status_code, (200, 202), second.text)
+            other_id = second.json()['conversation_id']
+            self.assertNotEqual(cid, other_id)
+            self.assertEqual({row['id'] for row in other_gateway.list_sessions()['data']}, {other_id})
+
+        with self.probe.gateway('tenant-a-restart'), TestClient(scoped_app(), headers=auth('buddy')) as api:
+            for index in range(10):
+                filler = self.submit(api, f'tenant-filler-{index}', 'filler ' + 'coverage word ' * 265, cid)
+                self.assert_completed(self.finished(api, filler))
+                if self.model.observed('summary'):
+                    break
+            self.assertTrue(self.model.observed('summary'))
+            follow = self.finished(api, self.submit(api, 'tenant-follow', 'fresh', cid))
+            self.assert_completed(follow)
+            self.assertEqual((follow['case_id'], follow['revision']), (case_id, 2))
+            history = self.history(api, cid)
+            self.assertEqual(history['turns'][0], original)
+            self.assertEqual(history['turns'][-1], follow)
+            self.assertNotIn(other_id, {row['id'] for row in self.native.list_sessions()['data']})
+            print(json.dumps(dict(native_id_a=cid, native_id_b=other_id, cancelled_run=run_id,
+                                  migration=before['transcript'], case_revision=follow['revision'],
+                                  statuses=[original['status'], 'interrupted', follow['status']])))
 
     def test_restart_compression_native_queue_and_without_cross_turn_state(self):
         with self.probe.gateway('first'), self.api() as api:

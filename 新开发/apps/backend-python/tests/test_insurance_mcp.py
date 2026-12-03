@@ -53,14 +53,14 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         formulas = asyncio.run(read(product_id))
         return dict(formulas=formulas, rates=[RATE], gaps=[])
 
-    def start_http(self, conversations):
+    def start_http(self, conversations, *, tenant_conversations=None):
         async def reader(product_id):
             return await asyncio.to_thread(self.snapshot, product_id)
 
         app = create_app(internal_api_token='mcp-test-token', product_service=self.products,
                          document_service=self.documents, client_credentials=self.credentials,
                          illustration_reader=reader, illustration_lookup=lookup,
-                         conversation_service=conversations,
+                         conversation_service=conversations, tenant_conversations=tenant_conversations,
                          quote_cases=QuoteCases(self.directory / 'quotes.sqlite3'))
         listener = self.enterContext(socket.socket())
         listener.bind(('127.0.0.1', 0))
@@ -81,15 +81,18 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         return httpx.AsyncClient(base_url=self.url, headers={'Authorization': f'Bearer {token}'}, trust_env=False)
 
     @asynccontextmanager
-    async def connect(self, token=None, *, assistant=True):
+    async def connect(self, token=None, *, assistant=True, tenant_assistant=False):
         args = ['-m', 'baoxian_api.insurance_mcp']
         environment = dict(os.environ, INSURANCE_MCP_BASE_URL=self.url,
                            INSURANCE_MCP_CLIENT_TOKEN=self.token if token is None else token,
                            INTERNAL_API_TOKEN='mcp-test-token')
+        environment.pop('INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN', None)
         if assistant:
             args.append('--assistant')
             environment.update(INSURANCE_ASSISTANT_MCP_BASE_URL=self.url,
                                INTERNAL_API_TOKEN='mcp-test-token' if token is None else token)
+            if tenant_assistant:
+                environment.update(INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN=token, INTERNAL_API_TOKEN='mcp-test-token')
         params = StdioServerParameters(
             command=sys.executable, args=args, env=environment,
         )
@@ -111,6 +114,19 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.isError, error, reply.content)
         self.assertIsNotNone(reply.structuredContent, reply.content)
         return reply.structuredContent
+
+    async def test_assistant_stdio_passes_the_tenant_credential(self):
+        def service(principal):
+            return SimpleNamespace(list=lambda limit, offset: {
+                'items': [{'conversation_id': principal.tenant_id + '-native'}],
+            })
+
+        self.url = self.start_http(None, tenant_conversations=service)
+        other_token = self.credentials.issue('B', 'person-b', 'workbuddy')
+        for tenant, token in (('A', self.token), ('B', other_token)):
+            async with self.connect(token, tenant_assistant=True) as client:
+                result = await self.call(client, 'list_insurance_conversations', {})
+                self.assertEqual(result['items'], [{'conversation_id': tenant + '-native'}])
 
     async def test_http_to_stdio_and_new_process_resume(self):
         async with self.connect() as client:

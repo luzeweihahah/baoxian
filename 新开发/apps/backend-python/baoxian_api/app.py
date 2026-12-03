@@ -216,7 +216,7 @@ class ScheduleUpdate(BaseModel):
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
                conversation_service=None, client_credentials: ClientCredentials | None = None,
-               quote_cases: QuoteCases | None = None) -> FastAPI:
+               quote_cases: QuoteCases | None = None, tenant_conversations=None) -> FastAPI:
     if not internal_api_token or is_client_token(internal_api_token):
         raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
     management = ManagementPrincipal()
@@ -236,13 +236,16 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     identity_routes = APIRouter()
     business_routes = APIRouter()
     # Tenant credentials can only reach routes registered with an explicit scope.
-    tenant_routes = (("identity:read", identity_routes), ("insurance:calculate", business_routes))
+    conversations = conversation_router(conversation_service, product_service, illustration_reader,
+                                        illustration_lookup, illustration_rate_reader, tenant_conversations)
+    tenant_routes = [("identity:read", identity_routes), ("insurance:calculate", business_routes)]
+    if tenant_conversations is not None:
+        tenant_routes.append(("insurance:calculate", conversations))
     business = InsuranceService(product_service, lookup=illustration_lookup, documents=document_service)
     if quote_cases is not None:
         mount_quote_cases(business_routes, quote_cases, business, illustration_reader,
                           illustration_rate_reader or illustration_reader)
-    app.include_router(conversation_router(conversation_service, product_service, illustration_reader,
-                                           illustration_lookup, illustration_rate_reader))
+    app.include_router(conversations)
     started_at = time.monotonic()
 
     @app.exception_handler(RequestValidationError)

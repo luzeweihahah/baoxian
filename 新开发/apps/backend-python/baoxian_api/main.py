@@ -73,9 +73,37 @@ def build_from_env(env):
             raise ValueError('INSURANCE_CONVERSATION_DIR requires INSURANCE_GATEWAY_API_KEY')
         gateway = GatewayClient(gateway_url or 'http://127.0.0.1:8642', gateway_key, timeout=10)
         conversations = GatewayConversationService(state_dir, gateway, legacy=conversations)
+    tenant_conversations = None
+    profiles_file = env.get('INSURANCE_HERMES_PROFILES', '').strip()
+    if profiles_file:
+        from .agent_runtime.gateway_client import GatewayClient
+        from .insurance_gateway import GatewayConversationService
+        from .insurance_profiles import load_profiles
+
+        if client_credentials is None:
+            raise ValueError('INSURANCE_HERMES_PROFILES requires INSURANCE_IDENTITY_DB')
+        profiles = load_profiles(profiles_file, legacy_directory=directory, legacy_gateway_url=gateway_url)
+        services = {}
+        for tenant, profile in profiles.items():
+            legacy = None
+            if load_config:
+                legacy = ConversationService(
+                    profile.directory, conversation_runner(load_config, profile.home), HermesSessions(profile.home),
+                    documents=documents, profile=(tenant, profile.runtime_id), cases=quote_cases,
+                )
+            services[tenant] = GatewayConversationService(
+                profile.directory, GatewayClient(profile.gateway_url, profile.gateway_key(env), timeout=10),
+                tenant_id=tenant, runtime_id=profile.runtime_id, cases=quote_cases, legacy=legacy,
+            )
+
+        def tenant_conversations(principal):
+            service = services.get(principal.tenant_id)
+            return service.for_principal(principal) if service is not None else None
+
     return create_app(internal_api_token=token,
                       client_credentials=client_credentials,
                       quote_cases=quote_cases,
+                      tenant_conversations=tenant_conversations,
                       illustration_reader=prepare_reader(documents, database_url),
                       illustration_rate_reader=prepare_reader(documents, database_url, include_formulas=False),
                       illustration_chat=chat_from_env(env), conversation_service=conversations, refresh_scheduler=IndexRefreshScheduler(crawl_database_url, settings, tasks), review_service=MySQLReviewReporter(crawl_database_url, database_url), document_service=documents, company_service=MySQLCompanyService(database_url), product_service=MySQLProductService(database_url, crawl_database_url), settings_service=settings, schedule_service=MySQLScheduleService(crawl_database_url, queue), task_service=tasks)

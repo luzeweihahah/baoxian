@@ -1,7 +1,6 @@
 """Project tool plugin for the fixed Hermes Gateway build."""
 
 import asyncio
-from contextlib import closing
 from contextvars import ContextVar
 from functools import partial
 import json
@@ -79,7 +78,10 @@ class InsurancePlugin:
                 or admission.payload['text'] != saved['message']
                 or saved['run_id'] not in (None, admission.request_id)):
             return None
-        return saved, root, adapter, admission.request_id
+        context, selection = self.store.plugin_context(saved['conversation_id'], turn_id)
+        if context is None:
+            return None
+        return saved, root, adapter, admission.request_id, context, selection
 
     def before_model(self, *, session_id, conversation_history, **fields):
         from gateway.platforms.api_server_authority_runs import run_projection
@@ -88,7 +90,7 @@ class InsurancePlugin:
             binding = self._bound(session_id)
             if binding is None:
                 return {'action': 'block', 'message': '此保险回合缺少已登记的原生请求'}
-            run, _, adapter, run_id = binding
+            run, _, adapter, run_id, _, _ = binding
             turn_id, key = run['turn_id'], run['conversation_id']
             self.store.link(turn_id, run_id)
             for previous in self.store.pending(key):
@@ -97,11 +99,18 @@ class InsurancePlugin:
                 state = run_projection(adapter, previous['run_id'])
                 if state:
                     self.store.settle(previous['turn_id'], state)
-            with closing(self.store._connect()) as db:
-                row = self.store._conversation(db, key)
-            tools = ConversationTools(self.products, self.read, self.lookup, row['product_id'],
-                                      json.loads(row['conditions']), crawl_tasks=self.crawl_tasks,
-                                      documents=self.documents)
+            row, selection = self.store.plugin_context(key, turn_id)
+            case_context = None
+            if selection is not None:
+                case_context = {field: selection[field] for field in ('case_id', 'revision')}
+                product_id, conditions = selection['product_id'], selection['conditions']
+            else:
+                if self.store.profile and row['case_context'] is not None:
+                    case_context = json.loads(row['case_context'])
+                product_id, conditions = row['product_id'], json.loads(row['conditions'])
+            tools = ConversationTools(self.products, self.read, self.lookup, product_id, conditions,
+                                      crawl_tasks=self.crawl_tasks, documents=self.documents,
+                                      case_context=case_context)
             if run['product_id'] is not None:
                 tools.select(run['product_id'])
             self.store.prepare(turn_id, tools.receipt(), conversation_history[-1]['timestamp'])
@@ -126,7 +135,7 @@ class InsurancePlugin:
                 or conversation_id != binding[1] or session_id != call.get('session_id')
                 or fields.get('turn_origin') is not None):
             return _json({'error': '保险工具仅用于已登记的当前回合'})
-        run, _, _, run_id = binding
+        run, _, _, run_id, _, _ = binding
         turn_id = run['turn_id']
         with self.lock:
             lock = self.locks.get(turn_id)
@@ -142,7 +151,9 @@ class InsurancePlugin:
                 return _json({'error': '保险工具回合关联不一致'})
             tools = ConversationTools(self.products, self.read, self.lookup,
                                       candidate['product_id'], candidate['conditions'], read_rates=self.read_rates,
-                                      crawl_tasks=self.crawl_tasks, documents=self.documents)
+                                      crawl_tasks=self.crawl_tasks, documents=self.documents,
+                                      case_context={field: candidate[field] for field in ('case_id', 'revision')}
+                                      if candidate.get('case_id') else None)
             tools.candidates = candidate['candidates']
             tools.result = candidate['result']
             tools.evidence = [source for source in candidate['evidence']
@@ -187,8 +198,11 @@ def register(ctx):
     documents = DocumentService(product_url, crawl_url, storage)
     reader = prepare_reader(documents, product_url)
     rates = prepare_reader(documents, product_url, include_formulas=False)
-    plugin = InsurancePlugin(GatewayReceipts(directory), directory / 'hermes-home', products,
+    tenant = os.environ.get('BAOXIAN_GATEWAY_TENANT')
+    store = GatewayReceipts(directory, tenant_id=tenant, runtime_id=os.environ.get('BAOXIAN_GATEWAY_RUNTIME'))
+    plugin = InsurancePlugin(store, directory / 'hermes-home', products,
                              lambda product_id: asyncio.run(reader(product_id)), read_external,
                              read_rates=lambda product_id: asyncio.run(rates(product_id)),
-                             crawl_tasks=ConversationCrawlTasks.from_env(os.environ), documents=documents)
+                             crawl_tasks=ConversationCrawlTasks.from_env(os.environ) if tenant is None else None,
+                             documents=documents)
     plugin.register(ctx)

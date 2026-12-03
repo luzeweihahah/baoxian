@@ -212,6 +212,8 @@ def build_assistant_server(api: httpx.AsyncClient) -> FastMCP:
         message: _Message,
         conversation_id: _Handle | None = None,
         product_id: _ProductId | None = None,
+        case_id: UUID | None = None,
+        revision: Revision | None = None,
     ) -> CallToolResult:
         """提交保险对话回合。省略会话 ID 开始新会话，传入已有 ID 续接。每个新输入使用新的请求 ID。
         answer 是保险助手的答复，包含该问题所需的计算过程。result 是本轮试算数据。用户明确要求完整演示时，result.display 为 full。
@@ -219,6 +221,7 @@ def build_assistant_server(api: httpx.AsyncClient) -> FastMCP:
         return await _forward(api, 'POST', '/api/insurance/chat', json={
             'request_id': request_id, 'message': message,
             'conversation_id': conversation_id, 'product_id': product_id,
+            'case_id': str(case_id) if case_id is not None else None, 'revision': revision,
         })
 
     @server.tool(annotations=_READ_ONLY)
@@ -383,9 +386,15 @@ def main() -> None:
         if args.assistant:
             setting = 'INSURANCE_ASSISTANT_MCP_BASE_URL'
             origin = _loopback_origin(os.environ.get(setting, ''), setting)
-            token = os.environ.get('INTERNAL_API_TOKEN', '')
-            if not token or is_client_token(token) or any(not 33 <= ord(character) <= 126 for character in token):
-                raise ValueError('INTERNAL_API_TOKEN must be set to the local assistant API token')
+            assistant_client = os.environ.get('INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN')
+            if assistant_client is not None:
+                token = assistant_client
+                if not is_client_token(token):
+                    raise ValueError('INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN must be an issued client credential')
+            else:
+                token = os.environ.get('INTERNAL_API_TOKEN', '')
+                if not token or is_client_token(token) or any(not 33 <= ord(character) <= 126 for character in token):
+                    raise ValueError('INTERNAL_API_TOKEN must be set to the local assistant API token')
         else:
             setting = 'INSURANCE_MCP_BASE_URL'
             origin = _loopback_origin(os.environ.get(setting, 'http://127.0.0.1:3001'), setting)
