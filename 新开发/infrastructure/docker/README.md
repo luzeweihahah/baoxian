@@ -54,6 +54,18 @@ http://baoxian:baoxian_minio_dev@127.0.0.1:9000
 - `docker compose down` 停止并保留数据；`docker compose down -v` 删除数据卷（含两个库、队列数据与对象存储），仅在明确要重建环境时使用。
 - 初始化 SQL 只在 `mysql-data` 为空时执行；`mysql/init/schema/` 保存当前结构基线，已有库的升级按单独的迁移步骤执行。
 
+## 本机现用开发栈
+
+`新开发/.env` 指向 Docker Compose 项目 `baoxian-dev-v2`。本机的实际映射端口与上述安装默认值不同。
+
+| 服务 | 本机地址 | 现用资源 |
+| --- | --- | --- |
+| MySQL | `127.0.0.1:33307` | `baoxian_product`、`baoxian_crawl`，以及 `baoxian_product_test`、`baoxian_crawl_test` |
+| Redis | `127.0.0.1:36379` | 生产开发队列 `crawl-dev-v2` 使用 DB 0，标准隔离测试配置使用 DB 1 |
+| MinIO | `127.0.0.1:39000` | `baoxian-documents-dev-v2` |
+
+已结束的单产品和多租户验收使用过独立 schema、队列与桶。清理范围和现行业务数据复核见[项目状态](../../../PROJECT_STATE.md#本地开发整合)。本机 `3306` MySQL 是独立实例，停用的 Docker 隔离栈也有自己的数据卷。
+
 ## 说明
 
 - 本机 MySQL 仍在运行，但**不参与本项目**；容器 MySQL 映射到 3307，避免与 3306 冲突。
