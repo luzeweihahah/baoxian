@@ -87,7 +87,7 @@ def loopback_model(replies):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append((self.path, self.headers.get('Authorization'), body))
             index = len(requests) - 1
-            status, payload = replies[min(index, len(replies) - 1)]
+            status, payload = replies(body) if callable(replies) else replies[min(index, len(replies) - 1)]
             if status == 200:
                 payload = {
                     'id': f'completion-{index}', 'object': 'chat.completion', 'created': 1,

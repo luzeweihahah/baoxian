@@ -31,19 +31,21 @@ class HermesSessions:
         return new_session_id(datetime.now())
 
     def list_ids(self):
+        from hermes_constants import set_hermes_home_override
         from persistence_assembly import open_persistence, profile_scope
         from persistence.conversation.sessions import SessionOrder, SessionQuery, SessionWindow
 
         query = SessionQuery(order=SessionOrder.LAST_ACTIVE, project_compression_tips=False)
-        with open_persistence(profile_scope(home=self.home), eager=True) as store:
+        with set_hermes_home_override(self.home), open_persistence(profile_scope(home=self.home), eager=True) as store:
             return [str(entry.session.session_id) for entry in
                     store.sessions.list_sessions(query, SessionWindow(limit=None), compact_rows=True)]
 
     def history(self, session_id, checkpoint):
+        from hermes_constants import set_hermes_home_override
         from persistence_assembly import open_persistence, profile_scope
         from persistence.conversation.messages import ConversationRequest
 
-        with open_persistence(profile_scope(home=self.home), eager=True) as store:
+        with set_hermes_home_override(self.home), open_persistence(profile_scope(home=self.home), eager=True) as store:
             rows = store.messages.read_conversation(session_id, ConversationRequest(include_row_ids=True))
         turns = {}
         message = None
@@ -68,16 +70,19 @@ class HermesSessions:
 
 def conversation_runner(load_config, home):
     def run(message, instructions, session_id, turn_id, checkpoint, tools, *, stream=None):
+        from hermes_constants import set_hermes_home_override
         from persistence_assembly import open_persistence, profile_scope
         from persistence.conversation.messages import ConversationRequest, NewMessage, ReplaceMode
 
-        config = load_config()
-        config['skip_background_review'] = True
-        # The API supplies its own store and identity for every turn.
-        for key in ('session_db', 'persistence', 'session_id', 'parent_session_id'):
-            config.pop(key, None)
+        # Bind in the worker that runs Hermes so its configuration and diagnostics
+        # follow the same profile as the explicit transcript store.
+        with set_hermes_home_override(home), open_persistence(profile_scope(home=home), eager=True) as store:
+            config = load_config()
+            config['skip_background_review'] = True
+            # The API supplies its own store and identity for every turn.
+            for key in ('session_db', 'persistence', 'session_id', 'parent_session_id'):
+                config.pop(key, None)
 
-        with open_persistence(profile_scope(home=home), eager=True) as store:
             raw = ConversationRequest(include_row_ids=True)
             replay = ConversationRequest(repair_alternation=True, include_row_ids=True)
             session = store.sessions.get(session_id)
