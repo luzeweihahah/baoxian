@@ -16,6 +16,7 @@ from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from pydantic import BaseModel, Field, StringConstraints
 
 from .client_credentials import is_client_token
+from .benefits import BenefitInput, BenefitResult
 from .conversation_materials import ProductDocumentRead
 from .identity import TenantPrincipal
 from .illustration import Conditions, RateConditions
@@ -110,8 +111,8 @@ class CalculationResult(BaseModel):
 
 class PremiumResult(CalculationResult):
     annual_premium: str | None
-    basic_amount: str | None
     single_premium: str | None = None
+    basic_amount: str | None
     total_premium: str | None
     issue: str | None
     rate_conversion: dict | None
@@ -131,13 +132,13 @@ class IllustrationResult(CalculationResult):
     conditions: Conditions
     display: Literal['full']
     annual_premium: str | None
-    basic_amount: str | None
     single_premium: str | None = None
+    basic_amount: str | None
     assumptions: list
     rows: list[dict[str, int | str | None]]
     table_keys: list | None = None
-    exit: dict | None = None
     cash_value_source: dict | None = None
+    exit: dict | None = None
 
 
 def _loopback_origin(value: str, setting: str) -> httpx.URL:
@@ -332,6 +333,12 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
     ) -> CallToolResult:
         """按产品 ID 与条件或方案 ID 与版本，返回完整逐年演示、适用的给付和演示假设。"""
         return await project('full', product_id, conditions, case_id, revision)
+
+    @server.business_tool(BenefitResult)
+    async def calculate_insurance_benefits(product_id: _ProductId, request: BenefitInput) -> CallToolResult:
+        """按责任组和用户确认的保单事实试算真实事件给付。金额用十进制字符串，日期用 YYYY-MM-DD。不得从年度演示推断事故事实。"""
+        return await _forward(api, 'POST', f'/api/products/{product_id}/illustration/benefits',
+                              json=request.model_dump(mode='json'))
 
     @server.business_tool(CaseRevision, annotations=_CASE_WRITE)
     async def create_insurance_case(product_id: _ProductId, conditions: Conditions,

@@ -208,7 +208,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(tools), {
                 'get_insurance_identity', 'search_insurance_products', 'get_insurance_product',
                 'diagnose_product_materials', 'read_product_document', 'calculate_insurance_premium',
-                'query_insurance_years', 'insurance_illustration',
+                'query_insurance_years', 'insurance_illustration', 'calculate_insurance_benefits',
                 'create_insurance_case', 'list_insurance_cases', 'read_insurance_case', 'update_insurance_case',
                 'save_insurance_result', 'read_insurance_result',
             })

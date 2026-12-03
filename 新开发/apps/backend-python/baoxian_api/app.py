@@ -35,6 +35,7 @@ from .dividend.notices import NoticeReader
 from .dividend.routes import mount_dividends
 from .illustration import Conditions, RateConditions, illustration, read_external
 from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
+from .benefits import BenefitInput, BenefitResult, calculate_benefits
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
 from .tasks import AssociationDisabledError, QueueUnavailableError, TaskNotControllableError, TaskNotFoundError
 
@@ -235,8 +236,8 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         yield
 
     app = FastAPI(lifespan=lifespan)
-    identity_routes = APIRouter()
     mount_dividends(app, product_service, document_service, dividend_notices or NoticeReader())
+    identity_routes = APIRouter()
     business_routes = APIRouter()
     # Tenant credentials can only reach routes registered with an explicit scope.
     conversations = conversation_router(conversation_service, product_service, illustration_reader,
@@ -432,6 +433,11 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             rules = await product_snapshot(product_id, illustration_reader)
             _, output = await asyncio.to_thread(business.calculate, product_id, full_illustration, data, snapshot=rules)
             return output
+
+        @business_routes.post('/api/products/{product_id}/illustration/benefits', response_model=BenefitResult)
+        async def product_benefits(data: BenefitInput, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            snapshot = await product_snapshot(product_id, illustration_reader)
+            return await asyncio.to_thread(calculate_benefits, product_id, snapshot, data, lookup=illustration_lookup)
 
     if product_service is not None:
         @business_routes.get('/api/insurance/products')
