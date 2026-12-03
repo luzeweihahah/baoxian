@@ -8,9 +8,11 @@
 
 当前开发分支为 `zxx060204/新书接入`。MT08 双入口返修已合入 `256ad92`，十家官网产品基本信息审核返修已合入 `f71bdb1`，现价、试算、红利读取及配套文档已合入 `01543e0`。官网适配器离线测试 112 项通过。Worker 集成测试夹具按「产品基本信息」入口更新于 `1c72194`，专用 MySQL、Redis 测试环境 39 项通过。现价、红利及对话后端回归 35 项通过，前端测试 35 项、类型检查和生产构建通过。
 
-给付执行器、十款绑定和独立验收由在途会话继续开发，交付范围为 61 个正式结果及 26 个责任组。RAG 与现行开发基线的合并候选已保存在本地 `integration/rag-current`，RAG、正文、现价和红利联合测试 31 项通过。桌面 `main` 同时存在未提交的 RAG 撤除与协会调研内容，RAG 的最终集成方向待确认。
+给付执行器、十款绑定和独立验收已结项。HTTP 和 MCP 实现及 61 项正式结果的绑定已合入 `b3d95c0`。本次后端复验 54 项通过、1 项因未配置固定 Hermes 测试依赖跳过。前端复验 35 项通过，类型检查和生产构建通过。
 
-Orca 已移除 28 个已完成的旧工作树，本地分支可继续追溯。其余工作树含现行开发、待核提交、验收文件或本地环境。
+RAG 第一阶段已按用户要求回退。历史实现为 `b777af7` 与 `c07c172`，合并试验保存在本地 `integration/rag-current`。桌面 `main` 工作区保留回退改动及协会独立调研材料。
+
+本次另移除 14 个已结束的工作树，累计移除 42 个，原 Git 分支均可追溯。现有两个工作树为桌面 `main` 与 `新书接入`。旧工作树的原件、快照、验收日志及调研资料保存在本地归档。 [归档索引](新开发/.runtime/worktree-archive/inventory.json)
 
 ## 国寿产品资料适配器
 
@@ -99,6 +101,7 @@ MT09 真实模型联验通过。初次连接失败来自测试夹具的回环 DN
 - 身份和产品工具为 `get_insurance_identity`、`search_insurance_products` 和 `get_insurance_product`。
 - 资料工具为 `diagnose_product_materials` 和 `read_product_document`。正文读取可复用已经保存且通过校验的解析布局。
 - 试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`，接受显式产品与条件或指定方案版本。
+- 给付试算工具为 `calculate_insurance_benefits`，接受产品、责任组及已核实的保单事实，对应 `POST /api/products/{product_id}/illustration/benefits`。返回正式公式、命中分支、金额或缺项与证据。
 - 方案工具为 `create_insurance_case`、`list_insurance_cases`、`read_insurance_case` 和 `update_insurance_case`。
 - 结果工具为 `save_insurance_result` 和 `read_insurance_result`。服务端按指定修订计算，记录输入、计算数据摘要及来源。方案及结果按租户和主体授权，同一主体可用各自的客户端凭证跨入口读取。
 - 可选采集工具为 `submit_company_document_task` 和 `get_crawl_task`。API、租户 Gateway 和业务 MCP 进程可通过 `INSURANCE_CRAWL_ENABLED=1` 启用。API 与 Gateway 的 `INSURANCE_CRAWL_WRITERS` 为租户到可写客户端 ID 列表的 JSON，如 `{"个人租户":["网页客户端"]}`。Gateway 复核 `INSURANCE_IDENTITY_DB` 中的客户端有效性，并使用与 API 相同的运行库及 Redis 队列配置。提交只接受同一保司的明确产品 ID 和请求 ID，同键重试沿用原任务。任务可由同租户同主体的客户端读取。独立工具对应 `POST /api/insurance/crawl-tasks` 与 `GET /api/insurance/crawl-tasks/{task_id}`。
@@ -134,9 +137,11 @@ MT09 真实模型联验通过。初次连接失败来自测试夹具的回环 DN
 
 用户授权后，61 项最新版条款已用原 ID 发布到本机开发库，全部读回为 `supported`，核对 783 处正式布局引文及 80 处条件性年度末现价引用。人保 114 同版费率产物 #21 与年度末现价公式 #401 已正式发布并挂到条款的 5 个条件分支。费率按每千元趸交保费对应基本保额，现价按每千元趸交保费缩放，1,672 格中 58 格采用同版原格回退，最终零超差。 [条款发布](新开发/.runtime/independent-formulas/release-reviewed/terms/README.md) · [人保现价发布](新开发/.runtime/independent-formulas/release-reviewed/picc/README.md)
 
-十款已通过本机真实 MySQL、MinIO、FastAPI 和 MCP 的 2,040 项只读试算检查。友邦趸交保证现价分母缺证时只返回原表单位值，中邮保费和年度查询支持最长护理给付期，泰康缺同版费率的条件保留单位值。普通网页支持趸交与独立保险期间，并通过人保 5／6 年及平安年交浏览器验收。61 项新条款已读回并逐款构造复算，生产试算的给付执行映射仍待接入，友邦教育金演示沿用历史公式 #12。 [十款端到端复验](新开发/.runtime/independent-formulas/release-reviewed/e2e/fix/README.md) · [网页验收](新开发/.runtime/independent-formulas/release-reviewed/web/README.md)
+十款已通过本机真实 MySQL、MinIO、FastAPI 和 MCP 的 2,040 项只读试算检查。友邦趸交保证现价分母缺证时只返回原表单位值，中邮保费和年度查询支持最长护理给付期，泰康缺同版费率的条件保留单位值。普通网页支持趸交与独立保险期间，并通过人保 5／6 年及平安年交浏览器验收。友邦教育金的普通年度演示沿用历史公式 #12。 [十款端到端复验](新开发/.runtime/independent-formulas/release-reviewed/e2e/fix/README.md) · [网页验收](新开发/.runtime/independent-formulas/release-reviewed/web/README.md)
 
-试算复验修正两个入口。旧趸交表标作年交保费分母但未取得同版换算证据时，普通试算和 MCP 保留现价表单位值，绝对现价及年末退保毛额留空。现有 calculate_insurance_premium 与 query_insurance_years 支持已发布的最长护理给付期 care_max_years。缺项、错配或与表键冲突时不借用其它费率。61 项审后条款仍未绑定给付执行计划。 [首轮验收](新开发/.runtime/independent-formulas/release-reviewed/e2e/README.md) · [返修复验](新开发/.runtime/independent-formulas/release-reviewed/e2e/fix/README.md)
+试算复验修正两个入口。旧趸交表标作年交保费分母但未取得同版换算证据时，普通试算和 MCP 保留现价表单位值，绝对现价及年末退保毛额留空。现有 calculate_insurance_premium 与 query_insurance_years 支持已发布的最长护理给付期 care_max_years。缺项、错配或与表键冲突时不借用其它费率。 [首轮验收](新开发/.runtime/independent-formulas/release-reviewed/e2e/README.md) · [返修复验](新开发/.runtime/independent-formulas/release-reviewed/e2e/fix/README.md)
+
+给付执行器已启用十款 61 项正式绑定、26 个责任组及 14 个显式结算计划，按正式公式与同版证据摘要校验。鉴权 HTTP `POST /api/products/{product_id}/illustration/benefits` 和 MCP `calculate_insurance_benefits` 用已核合同事实试算并返回公式、分支和状态。独立验收使用本机真实 MySQL 与 MinIO，63 组请求经 HTTP 与 MCP 分别执行并对账，217 条独立断言通过，覆盖全部 61 项。友邦期外、人保三个最早事故和实际零值的状态复验通过。普通费率、年度末现价和退保毛额的 1,987 条兼容断言通过。浏览器给付入口、外部 MCP 客户端、真实跨租户和给付年末估值实例未纳入验收。 [运行契约](新开发/.runtime/independent-formulas/benefit-runtime/engine/contract.md) · [十款给付验收](新开发/.runtime/independent-formulas/benefit-runtime/e2e/README.md)
 
 新版条款 skill 经四组 Orca worker 对十款同版条款复验。交付 61 个结果、26 个组、399 处通用公式绑定，十款各有一个解除／退保结算。原件证据、判断分支和 119 个构造探针核对通过，待证金额仍留在对应分支。 [新版条款提取验收](新开发/docs/0.项目整体/项目外公式生成验收.md#新版条款绑定与责任分组验收)
 
