@@ -29,13 +29,14 @@ def _call(call_id, name, arguments):
 class InsuranceHermesTest(unittest.TestCase):
     def test_paired_tool_history_survives_restart_and_excludes_failed_turn(self):
         first_args = dict(sex='male', payment_years=1, age=0, annual_premium='2000',
-                          scenario='surrender', exit_year=0)
+                          scenario='surrender', exit_year=0, years=[0], metrics=['cash_value'])
         replies = [
-            _call('calculate-first', 'illustrate_product', first_args),
+            _call('calculate-first', 'query_insurance_years', first_args),
             (200, {'content': '1225.52 元，table-A'}),
             _call('failed-switch', 'select_insurance_product', {'product_id': 383}),
             (400, {'error': {'message': 'controlled failure'}}),
-            _call('calculate-second', 'illustrate_product', {'annual_premium': '3000'}),
+            _call('calculate-second', 'query_insurance_years', dict(annual_premium='3000', scenario='surrender',
+                                                                  years=[0], metrics=['cash_value'])),
             (200, {'content': '1838.28 元，仍依据 table-A'}),
             (200, {'content': '无历史试算'}),
         ]
@@ -78,7 +79,10 @@ class InsuranceHermesTest(unittest.TestCase):
         index = next(i for i, row in enumerate(model_history) if row.get('tool_call_id') == 'calculate-first')
         self.assertEqual(model_history[index - 1]['tool_calls'][0]['id'], 'calculate-first')
         self.assertEqual(json.loads(model_history[index - 1]['tool_calls'][0]['function']['arguments']), first_args)
-        self.assertEqual(json.loads(model_history[index]['content'])['source']['table_id'], 'table-A')
+        tool_output = json.loads(model_history[index]['content'])
+        self.assertEqual(tool_output['rows'], [{'year': 0, 'cash_value': '1225.5'}])
+        self.assertEqual(tool_output['calculation']['cash_value']['basis'],
+                         {'input': 'annual_premium', 'amount': '2000', 'table_unit_amount': '1000'})
         self.assertNotIn('failed-switch', json.dumps(model_history))
         self.assertNotIn('失败回合', json.dumps(model_history, ensure_ascii=False))
         self.assertFalse(any(row['role'] == 'tool' for row in requests[-1][2]['messages']))

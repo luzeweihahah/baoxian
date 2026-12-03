@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { authHeaders, readError } from './api';
-import { CashValueReference, fields, IllustrationResult } from './IllustrationPanel';
-import type { CashValueSource, Inputs, Result } from './IllustrationPanel';
+import { fields, IllustrationResult } from './IllustrationPanel';
+import type { Inputs, Result } from './IllustrationPanel';
 
 type ChatResponse = {status: number; body: Turn | {message?: string}};
 
@@ -48,16 +48,6 @@ type Candidate = {
   sales_status: string | null;
 };
 
-type Reference = {
-  document_id?: number;
-  formula_id?: number;
-  title?: string;
-  pages?: (number | {page_number: number})[];
-  artifact_id?: number;
-  cell?: {page: number; row: number; column: number};
-};
-
-type Evidence = CashValueSource | Reference | {formulas: Reference[]};
 type Turn = {
   turn_id: string;
   request_id: string;
@@ -69,9 +59,7 @@ type Turn = {
   conditions: Inputs;
   candidates: Candidate[];
   result: Result | null;
-  evidence: Evidence[];
   missing: (keyof Inputs)[];
-  gaps: string[];
   error: {message: string} | null;
 };
 type History = {conversation_id: string; turns: Turn[]};
@@ -79,81 +67,31 @@ type History = {conversation_id: string; turns: Turn[]};
 const salesLabels: Record<string, string> = {
   on_sale: '在售', off_sale: '停售', disabled: '停用', stopped: '停售/停用组', unknown: '未知',
 };
-const conditionValues: Record<string, string> = {
-  male: '男', female: '女', survival: '生存', surrender: '年末退保', death: '年末身故',
-};
 const statusLabels = {running: '处理中', completed: '已完成', failed: '失败', interrupted: '已中断'};
 
-function EvidenceReference({ evidence }: {evidence: Evidence}) {
-  if ('table_id' in evidence) return <CashValueReference source={evidence} />;
-  if ('formulas' in evidence) {
-    return evidence.formulas.length > 0 ? (
-      <ul>{evidence.formulas.map((formula, index) => <li key={index}><EvidenceReference evidence={formula} /></li>)}</ul>
-    ) : <p>本轮未读到符合条件的公式依据。</p>;
-  }
-  const pages = evidence.pages?.map(page => typeof page === 'number' ? page : page.page_number);
-  return <p>
-    {[
-      evidence.title,
-      evidence.document_id != null && `文档 ${evidence.document_id}`,
-      evidence.formula_id != null && `公式 ${evidence.formula_id}`,
-      evidence.artifact_id != null && `费率产物 ${evidence.artifact_id}`,
-      evidence.cell && `第 ${evidence.cell.page} 页，行 ${evidence.cell.row}，列 ${evidence.cell.column}`,
-      pages?.length && `第 ${pages.join('、')} 页`,
-    ].filter(Boolean).join('，')}
-  </p>;
-}
-
 function TurnReceipt({ turn, chooseProduct }: {turn: Turn; chooseProduct?: (id: number) => void}) {
-  const conditions = (Object.keys(fields) as (keyof Inputs)[]).filter(key => turn.conditions[key] != null);
-  const resultReferences = [turn.result?.source, turn.result?.rate_source].filter(Boolean);
-  const supplementaryEvidence = turn.evidence.filter(item =>
-    !resultReferences.some(reference => JSON.stringify(reference) === JSON.stringify(item)));
+  const candidates = turn.candidates.length === 1 && turn.candidates[0]?.product_id === turn.product_id
+    ? [] : turn.candidates;
   return <article className="detail insurance-turn">
     <p className="insurance-message"><strong>你</strong> {turn.message}</p>
     {turn.answer && <p className="insurance-message"><strong>保险 Agent</strong> {turn.answer}</p>}
     {turn.status !== 'completed' && <p className={turn.error ? 'error' : 'muted'}>
       {statusLabels[turn.status]}{turn.error && ` · ${turn.error.message}`}
     </p>}
-    {turn.product_id != null && <p>当前产品 #{turn.product_id}</p>}
-    {turn.candidates.length > 0 && <>
-      <h3>产品候选</h3>
-      <ul className="parse-materials">{turn.candidates.map(candidate => <li key={candidate.product_id}>
-        <strong>{candidate.name}</strong>
+    {chooseProduct && candidates.length > 0 && <>
+      <h3>选择产品</h3>
+      <ul className="parse-materials">{candidates.map(candidate => <li key={candidate.product_id}>
+        <button type="button" className="secondary" aria-label={`选择产品 #${candidate.product_id}`}
+          onClick={() => chooseProduct(candidate.product_id)}>{candidate.name}</button>
         <span>{[
-          candidate.company,
-          candidate.filing_number,
+          candidate.company, candidate.filing_number,
           salesLabels[candidate.sales_status ?? ''] ?? candidate.sales_status,
-          `#${candidate.product_id}`,
         ].filter(Boolean).join(' · ')}</span>
-        {chooseProduct && <button type="button" className="secondary" onClick={() => chooseProduct(candidate.product_id)}>
-          选择产品 #{candidate.product_id}
-        </button>}
       </li>)}</ul>
     </>}
-    {conditions.length > 0 && <>
-      <h3>本轮条件</h3>
-      <dl className="insurance-conditions">{conditions.map(key => <div key={key}>
-        <dt>{fields[key]}</dt>
-        <dd>{conditionValues[String(turn.conditions[key])] ?? turn.conditions[key]}</dd>
-      </div>)}</dl>
-    </>}
-    {turn.result ? <div className="insurance-result">
-      <h3>试算结果</h3>
-      <IllustrationResult result={turn.result} collapseRows />
-    </div> : <>
-      {turn.missing.length > 0 && <p>请补充 {turn.missing.map(key => fields[key] ?? key).join('、')}</p>}
-      {turn.gaps.map((gap, index) => <p key={index}>{gap}</p>)}
-    </>}
-    {turn.evidence.length > 0 && <>
-      {supplementaryEvidence.length > 0 && <div>
-        <h3>本轮依据</h3>
-        {supplementaryEvidence.map((item, index) => <EvidenceReference key={index} evidence={item} />)}
-      </div>}
-      <details><summary>查看依据回执</summary>
-        <pre>{JSON.stringify(turn.evidence, null, 2)}</pre>
-      </details>
-    </>}
+    {turn.result?.display === 'full' && <IllustrationResult result={turn.result} />}
+    {!turn.answer && turn.result?.display !== 'full' && turn.missing.length > 0 &&
+      <p>请补充 {turn.missing.map(key => fields[key] ?? key).join('、')}</p>}
   </article>;
 }
 

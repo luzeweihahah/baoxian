@@ -124,6 +124,9 @@ class GatewayReceipts(ConversationStore):
             else:
                 status = 'interrupted' if native_status in {'cancelled', 'interrupted'} else 'failed'
                 receipt.update(status=status, error={'code': f'turn_{status}', 'message': '保险 Agent 未完成当前回合'})
+                candidate = json.loads(run['candidate']) if run['candidate'] is not None else {}
+                if candidate.get('crawl_tasks'):
+                    receipt['crawl_tasks'] = candidate['crawl_tasks']
             receipt.update(finished_at=_now(), gateway_status=native_status)
             db.execute('UPDATE turns SET status=?, receipt=? WHERE conversation_id=? AND request_id=?',
                        (receipt['status'], _json(receipt), key, run['request_id']))
@@ -307,7 +310,7 @@ class GatewayConversationService(GatewayReceipts):
         except GatewayError:
             return _response('history_unavailable', 'Hermes 会话历史暂不可读', 503)
 
-    def submit(self, data: TurnInput, products, read, lookup, *, stream=None):
+    def submit(self, data: TurnInput, products, read, lookup, *, stream=None, read_rates=None):
         try:
             with closing(self._connect()) as db:
                 existing = self._existing(db, data)
@@ -317,7 +320,7 @@ class GatewayConversationService(GatewayReceipts):
             if embedded:
                 if self.legacy is None:
                     return _response('conversation_unavailable', '已有会话需要原 Hermes 对话配置', 503)
-                return self.legacy.submit(data, products, read, lookup, stream=stream)
+                return self.legacy.submit(data, products, read, lookup, stream=stream, read_rates=read_rates)
             if data.product_id is not None:
                 products.get(data.product_id)
             fingerprint = sha256(_json(data.model_dump(exclude={'conversation_id'})).encode('utf8')).hexdigest()

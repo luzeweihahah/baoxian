@@ -78,7 +78,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             discovered = await client.list_tools()
             self.assertEqual({tool.name for tool in discovered.tools}, {
                 'insurance_chat', 'list_insurance_conversations',
-                'read_insurance_conversation', 'insurance_illustration',
+                'read_insurance_conversation', 'calculate_insurance_premium', 'query_insurance_years', 'insurance_illustration',
             })
             async with httpx.AsyncClient(headers={'Authorization': 'Bearer mcp-test-token'}) as web:
                 response = await web.post(self.url + '/api/insurance/chat', json={
@@ -88,10 +88,21 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             first = response.json()
             handle = {'conversation_id': first['conversation_id']}
             self.assertEqual(first['result']['exit']['amount'], '1225.52')
-            direct = await self.call(client, 'insurance_illustration', {
-                'product_id': 382, 'conditions': first['conditions'],
-            })
-            self.assertEqual(direct, first['result'])
+            conditions = dict(age=0, sex='male', payment_years=1, annual_premium='2000')
+            quote = await self.call(client, 'calculate_insurance_premium', dict(product_id=382, conditions=conditions))
+            self.assertEqual((quote['annual_premium'], quote['total_premium']), ('2000', '2000'))
+            self.assertNotIn('rows', quote)
+            query = dict(conditions, years=[0, 1], metrics=['cash_value'])
+            points = await self.call(client, 'query_insurance_years', dict(product_id=382, query=query))
+            self.assertEqual(points['rows'], [{'year': 0, 'cash_value': '1225.5'}, {'year': 1, 'cash_value': '1225.5'}])
+            async with httpx.AsyncClient(headers={'Authorization': 'Bearer mcp-test-token'}) as web:
+                direct = await web.post(self.url + '/api/products/382/illustration/years', json=query)
+            self.assertEqual(direct.json(), points)
+            full = await self.call(client, 'insurance_illustration', dict(product_id=382, conditions=conditions))
+            self.assertEqual([row['policy_year'] for row in full['rows']], [1])
+            self.assertEqual(full['display'], 'full')
+            invalid = await client.call_tool('query_insurance_years', dict(product_id=382, query=conditions))
+            self.assertTrue(invalid.isError)
             self.assertEqual((await self.call(client, 'read_insurance_conversation', handle))['turns'], [first])
             follow_up = dict(handle, request_id='mcp-follow-up', message='改成3000')
             second = await self.call(client, 'insurance_chat', follow_up)

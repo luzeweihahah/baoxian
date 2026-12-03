@@ -33,6 +33,7 @@ def build_from_env(env):
     tasks = MySQLTaskService(crawl_database_url, settings=settings, queue=queue, product_database_url=database_url)
     from .illustration import prepare_reader
     from .illustration_chat import chat_from_env, provider_config_from_env
+    from .conversation_crawl import ConversationCrawlTasks
     from .insurance_conversation import ConversationService
     from .agent_runtime.conversation_host import HermesSessions, conversation_runner, prepare_conversation_home
     documents = DocumentService(database_url, crawl_database_url, storage)
@@ -44,7 +45,8 @@ def build_from_env(env):
     if directory and load_config:
         home = state_dir / 'hermes-home'
         prepare_conversation_home(home)
-        conversations = ConversationService(state_dir, conversation_runner(load_config, home), HermesSessions(home))
+        conversations = ConversationService(state_dir, conversation_runner(load_config, home), HermesSessions(home),
+                                            crawl_tasks=ConversationCrawlTasks.from_env(env), documents=documents)
     gateway_url = env.get('INSURANCE_GATEWAY_URL', '').strip()
     if gateway_url and not directory:
         raise ValueError('INSURANCE_GATEWAY_URL requires INSURANCE_CONVERSATION_DIR')
@@ -57,7 +59,10 @@ def build_from_env(env):
             raise ValueError('INSURANCE_CONVERSATION_DIR requires INSURANCE_GATEWAY_API_KEY')
         gateway = GatewayClient(gateway_url or 'http://127.0.0.1:8642', gateway_key, timeout=10)
         conversations = GatewayConversationService(state_dir, gateway, legacy=conversations)
-    return create_app(internal_api_token=token, illustration_reader=prepare_reader(documents, database_url), illustration_chat=chat_from_env(env), conversation_service=conversations, refresh_scheduler=IndexRefreshScheduler(crawl_database_url, settings, tasks), review_service=MySQLReviewReporter(crawl_database_url, database_url), document_service=documents, company_service=MySQLCompanyService(database_url), product_service=MySQLProductService(database_url, crawl_database_url), settings_service=settings, schedule_service=MySQLScheduleService(crawl_database_url, queue), task_service=tasks)
+    return create_app(internal_api_token=token,
+                      illustration_reader=prepare_reader(documents, database_url),
+                      illustration_rate_reader=prepare_reader(documents, database_url, include_formulas=False),
+                      illustration_chat=chat_from_env(env), conversation_service=conversations, refresh_scheduler=IndexRefreshScheduler(crawl_database_url, settings, tasks), review_service=MySQLReviewReporter(crawl_database_url, database_url), document_service=documents, company_service=MySQLCompanyService(database_url), product_service=MySQLProductService(database_url, crawl_database_url), settings_service=settings, schedule_service=MySQLScheduleService(crawl_database_url, queue), task_service=tasks)
 
 
 def create_application():

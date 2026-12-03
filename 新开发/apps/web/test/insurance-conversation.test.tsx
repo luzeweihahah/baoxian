@@ -20,14 +20,14 @@ function receipt(input: Request, extra: Record<string, unknown>) {
     missing: [], gaps: [], error: null, ...extra};
 }
 
-function calculation(input: Request, amount: string, premium: string) {
+function calculation(input: Request, amount: string, premium: string, display = 'focused') {
   const data = {...conditions, annual_premium: premium};
   const basis = {...source, cash_value_basis: {...source.cash_value_basis, amount: premium}};
-  return receipt(input, {product_id: 382, conditions: data, evidence: [basis], result: {
-    conditions: data, source: basis, missing: [], gaps: [], table_keys: [],
-    exit: {year: 0, time: '年末', amount, quality: 'external_fit'},
-    rows: [{source_year: 0, attained_age: 0, cash_value: amount, quality: 'external_fit',
-      absolute_tolerance: '4.00', relative_tolerance: '0.005', source_value: '612.76'}],
+  return receipt(input, {product_id: 382, conditions: data, evidence: [basis], answer: '现价已计算', result: {
+    display, conditions: data, source: basis, missing: [], gaps: ['身故给付待核'], table_keys: [],
+    assumptions: ['合同持续有效'],
+    rows: [{source_year: 0, attained_age: 0, cash_value: amount},
+           {source_year: 1, attained_age: 1, cash_value: '1728.36'}],
   }});
 }
 
@@ -63,11 +63,13 @@ it('独立对话页使用自己的标签标题并遮住本机访问令牌', () =
   expect(token.value).toBe('test');
 });
 
-it('AC-01 从独立入口搜索候选并明确选择同名版本，切换后显示新来源', async () => {
+it('AC-01 从独立入口搜索候选并明确选择同名版本，选定后收起候选', async () => {
   const send = vi.fn((input: Request) => {
     if (!input.product_id) return receipt(input, {answer: '请选择一个版本', candidates});
     const current = input.product_id === 382 ? source : {...source, document_id: 11, table_id: 'different-table'};
-    return receipt(input, {product_id: input.product_id, evidence: [current]});
+    return receipt(input, {product_id: input.product_id, evidence: [current],
+      candidates: candidates.filter(candidate => candidate.product_id === input.product_id),
+      answer: `已选定产品 ${input.product_id}`});
   });
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     expect(url).toBe('/api/insurance/chat');
@@ -82,42 +84,40 @@ it('AC-01 从独立入口搜索候选并明确选择同名版本，切换后显�
   expect(screen.getByText(/备案 B/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', {name: '选择产品 #382'}));
   ask('用这一款');
-  expect(await screen.findByText(/文档 9.*cash-table/)).toBeTruthy();
+  expect(await screen.findByText('已选定产品 382')).toBeTruthy();
+  expect(screen.queryByRole('button', {name: '选择产品 #382'})).toBeNull();
 
   fireEvent.change(screen.getByLabelText('指定产品 ID（可选）'), {target: {value: '383'}});
   ask('换这款，查依据');
-  expect(await screen.findByText(/文档 11.*different-table/)).toBeTruthy();
+  expect(await screen.findByText('已选定产品 383')).toBeTruthy();
   expect(send.mock.calls.map(([input]) => [input.conversation_id, input.product_id]))
     .toEqual([[null, undefined], [sessionId, 382], [sessionId, 383]]);
 });
 
-it('AC-02 追问显示两轮独立试算的条件、金额、计价基数和容差，并展示域外缺项', async () => {
-  const send = vi.fn((input: Request) => {
-    if (input.message === '改为 3000 元') return calculation(input, '1838.28', '3000.00');
-    if (input.message === '改为 90 岁') return receipt(input, {
-      product_id: 382, conditions: {...conditions, age: 90}, missing: ['table_key'],
-      gaps: ['投保年龄超出现价模型已验证范围'],
-    });
-    return calculation(input, '1225.52', '2000.00');
-  });
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) =>
-    Response.json(send(JSON.parse(String(init?.body))))));
+it('AC-02 普通问答只显示答案，明确请求的完整演示从年度 1 开始', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    const input = JSON.parse(String(init?.body));
+    return Response.json(calculation(input, '1225.52', '2000',
+      input.message === '给出完整演示表' ? 'full' : 'focused'));
+  }));
   openConversation();
 
-  ask('产品 382 男 0 岁趸交 2000 元，第 0 年末退保');
-  expect(await screen.findByText(/终止给付 1225\.52 元/)).toBeTruthy();
-  ask('改为 3000 元');
-  expect(await screen.findByText(/终止给付 1838\.28 元/)).toBeTruthy();
-  const turn = within(screen.getAllByRole('article')[1]);
-  expect(turn.getByText('3000.00')).toBeTruthy();
-  expect(turn.getByText(/计价基数.*3000.00.*1000/)).toBeTruthy();
-  expect(turn.getByText(/绝对容差 4.00 元.*0.5%/)).toBeTruthy();
-  expect(turn.getByText(/文档 9.*cash-table/)).toBeTruthy();
+  ask('第 0 年的现价是多少？');
+  expect(await screen.findByText('现价已计算')).toBeTruthy();
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByText('身故给付待核')).toBeNull();
 
-  ask('改为 90 岁');
-  expect(await screen.findByText('投保年龄超出现价模型已验证范围')).toBeTruthy();
-  expect(screen.getByText('请补充 现金价值表条件')).toBeTruthy();
-  expect(send.mock.calls[1][0]).toMatchObject({conversation_id: sessionId});
+  ask('给出完整演示表');
+  const table = await screen.findByRole('table', {name: /逐年演示/});
+  const rows = within(table).getAllByRole('row');
+  expect(rows).toHaveLength(2);
+  expect(within(rows[1]).getAllByRole('cell')[0].textContent).toBe('1');
+  expect(within(rows[1]).getByText('1728.4')).toBeTruthy();
+  expect(screen.getByText('源表第 0 年现价 1225.5 元')).toBeTruthy();
+  expect(screen.getByText('演示假设：合同持续有效')).toBeTruthy();
+  expect(screen.queryByText('查看依据回执')).toBeNull();
+  expect(screen.queryByText('身故给付待核')).toBeNull();
+  expect(screen.queryByRole('columnheader', {name: '身故给付'})).toBeNull();
 });
 
 it('AC-03 复制业务会话 ID，恢复后读取旧回合，再用同一 ID 追问，新对话清空上下文', async () => {

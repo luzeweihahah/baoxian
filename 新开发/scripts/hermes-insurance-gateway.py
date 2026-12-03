@@ -25,6 +25,7 @@ ENTRY = 'from baoxian_api.agent_runtime.insurance_plugin import register\n'
 
 def _install(profile):
     from ruamel.yaml import YAML
+    from hermes_cli.default_soul import DEFAULT_SOUL_MD, is_legacy_template_soul
 
     config = YAML(typ='safe').load((profile / 'config.yaml').read_text(encoding='utf-8'))
     memory = config.get('memory', {})
@@ -36,6 +37,12 @@ def _install(profile):
             or any(auxiliary.get(section, {}).get('enabled') is not False
                    for section in ('background_review', 'title_generation'))):
         raise SystemExit('Insurance Gateway requires the dedicated config described in 保险Agent对话HTTP契约.md')
+    soul = profile / 'SOUL.md'
+    current_soul = soul.read_text(encoding='utf-8-sig') if soul.exists() else None
+    if (current_soul is None or current_soul.strip() == DEFAULT_SOUL_MD.strip()
+            or is_legacy_template_soul(current_soul)):
+        template = Path(__file__).resolve().parents[1] / 'config/hermes-insurance/SOUL.md'
+        soul.write_text(template.read_text(encoding='utf-8'), encoding='utf-8')
     plugin = profile / 'plugins' / PLUGIN_ID
     plugin.mkdir(parents=True, exist_ok=True)
     for name, content in [('plugin.yaml', MANIFEST), ('__init__.py', ENTRY)]:

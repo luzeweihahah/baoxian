@@ -2,13 +2,17 @@
 
 > 状态：现行。供独立网页与本机 WorkBuddy 适配使用。
 
+本文描述当前已实现接口。2026-12-03 用户确认默认 MCP 转向业务能力，租户持久化与可选 Hermes 对话分离，后续实施见 [MCP 能力与租户解耦方案](MCP能力与租户解耦方案.md)。该改造尚未实施。
+
 ## 启用与身份
 
 设置可写的 `INSURANCE_CONVERSATION_DIR`，使用绝对路径并在重启后保留同一位置。新部署按下文配置 Gateway。进程内对话和产品详情对话由 `ILLUSTRATION_PROVIDER_CONFIG` 启用，其 Python 环境需能导入[固定 Hermes 源码及依赖](Hermes-Agent接入规格.md)。服务默认监听 `127.0.0.1:3001`。所有下列请求均携带 `Authorization: Bearer <INTERNAL_API_TOKEN>`，同一服务访问令牌映射到首轮本机用户。客户端保存会话与请求 ID。
 
-Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保存产品、条件、结构化结果、证据、请求指纹和回合状态。目录包含应用 `conversations.sqlite3`、应用会话锁及隔离的 `hermes-home/state.db`。首次启动写入专用 Hermes 配置，使业务工具直接可见，并关闭额外的自动标题模型调用。回合只提供只读业务工具。重启后按最后一次完成回合的原生消息边界续接，保持助手调用及工具结果配对。模型失败或进程中止的原生后缀会在下一次调用前归档退出活动历史。首轮固定活动历史并关闭压缩，超出模型可用上下文时可开启独立新会话。这些活动历史边界适用于进程内对话。
+Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保存产品、条件、结构化结果、证据、请求指纹和回合状态。目录包含应用 `conversations.sqlite3`、应用会话锁及隔离的 `hermes-home/state.db`。首次启动写入专用 Hermes 配置，使业务工具直接可见，并关闭额外的自动标题模型调用。回合可读取业务数据，也可按用户要求提交指定产品的采集任务。重启后按最后一次完成回合的原生消息边界续接，保持助手调用及工具结果配对。模型失败或进程中止的原生后缀会在下一次调用前归档退出活动历史。首轮固定活动历史并关闭压缩，超出模型可用上下文时可开启独立新会话。这些活动历史边界适用于进程内对话。
 
 ### Gateway 执行
+
+保险助手身份与回答风格由 [SOUL 模板](../../config/hermes-insurance/SOUL.md) 提供。启动脚本在专用 profile 缺失 SOUL 或使用 Hermes 默认模板时安装项目版本，已有自定义内容保持原样。更新已运行 profile 的 `hermes-home/SOUL.md` 后，设置对应的 `HERMES_HOME`，使用固定 Hermes 的 `hermes sessions refresh-prompts --json` 请求下一轮重建提示词。原生刷新保留会话标识与消息历史，单独重启进程不能替代这一步。更新模板时需同时同步已经定制过的目标 profile。
 
 配置 `INSURANCE_CONVERSATION_DIR` 后，新会话默认走 Gateway 原生 `/v1/runs`。API 需要 `INSURANCE_GATEWAY_API_KEY`，地址默认是 `http://127.0.0.1:8642`。已建立的进程内会话继续通过原入口读回和续接，请保留 `ILLUSTRATION_PROVIDER_CONFIG`。已有进程内会话可能是 Hermes `cli` 来源，固定版 Gateway 拒绝直接向该来源提交原生 run。两种会话使用同一 API、项目库及原生会话 ID。
 
@@ -41,6 +45,28 @@ compression:
 ```
 
 Gateway 对同会话的不同请求按原生队列顺序执行。后端暂时失联或回合超出等待时间时返回 HTTP 202。读回会话可检查状态。未取得原生 run ID 时，在首次提交后 24 小时内按原输入及同一个请求键重试。收到明确的已排队回执时等待原生回合重新绑定。取消由当前网页连接触发并交给原生 stop，强杀后由原生 admission ID 和执行代数处理 `unknown`。失败和中断回执仍以原有 HTTP 状态返回。Gateway 回执另带最终的 `gateway_status`，只有原生 run 完成时可发布已绑定的业务结果。
+
+### 采集任务工具
+
+为 Gateway 进程设置与业务 API 相同的 `INTERNAL_API_TOKEN`，端口由 `API_PORT` 指定，默认 `3001`。采集工具走同机回环 HTTP，业务 API 使用 `::1` 时两侧均设置 `API_HOST=::1`。使用现有 `insurance_read` 配置即可加载工具。WorkBuddy 通过 `insurance_chat` 使用这些会话工具。
+
+| 工具 | 输入与回执 |
+| --- | --- |
+| `submit_company_document_task` | 可选 `product_ids`，缺省用当前选中的产品。显式列表须为同一保司的一个或多个正整数 ID。公司由主库产品记录确定。调用 `POST /api/crawl-tasks` 并返回 `task_id`、状态及实际提交范围 |
+| `get_crawl_task` | 必填 `task_id`，调用 `GET /api/crawl-tasks/{task_id}`，返回任务状态、已处理数、各状态单元计数和最多十条单元失败摘要 |
+
+Worker 独立处理已提交任务。回合的 `crawl_tasks` 字段在产生提交回执时出现，同回合相同范围复用原回执。回合失败或中断时，已记录的提交回执仍可读。若无法确认任务已创建，回执为 `submission_unconfirmed`，通过任务列表核对后再决定是否重新提交。
+
+### 产品资料核查工具
+
+两个只读工具使用当前所选产品，供原生 Gateway 和进程内会话调用。WorkBuddy 从 `insurance_chat` 使用。
+
+| 工具 | 输入与回执 |
+| --- | --- |
+| `diagnose_product_materials` | 读取当前产品。返回协会记录、备案证据、最近详情查询尝试、各资料类型的协会披露和官网查证状态，以及现行、历史原件清单。各来源状态独立返回 |
+| `read_product_document` | 必填当前产品的 `document_id`，可选物理页 `page`、章节名/编号/ID `section` 和 `offset`。只给文档 ID 时列章节。页码与章节同时提供时取交集。通过 `next_offset` 续读 |
+
+原文回执包含文档版本、原件 SHA-256、布局哈希、解析状态、快照引用和原文分块。原页链接为带 `#page=N` 的正式 PDF 读取地址，继续使用现有 API 鉴权。有效的同版布局可直接读回，缺失或版本不符时尝试按同一 PDF 解析。输出以条款与说明书正文为主，说明书内表格保留表引用。跨产品文档、越界页码及解析缺口返回对应状态。读取正文后，文档与页码引用随会话的 `evidence` 一起保存。
 
 压缩和历史归档由 Hermes 负责。原生 `GET /api/sessions/{id}/messages?include_compacted=true` 随 lineage 读回旧消息和工具结果。网页和 MCP 从同一份 Hermes 原生历史读回完成回合的问答。项目库按原生消息时间和回复摘要关联业务回执，完成后清除待提交输入。新提交的确认丢失时，系统短期保留请求输入以按原键接回同一 run。插件按原生 run、回合及工具调用保存引用，模型重复使用工具调用 ID 时仍可区分。
 
@@ -75,11 +101,11 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 | 字段 | 类型或含义 |
 | --- | --- |
 | `conversation_id`, `turn_id`, `request_id` | 会话、单次执行及客户端请求键，均为字符串 |
-| `message`, `answer` | 完成回合的原用户消息及 Agent 文本答复，均从 Hermes 原生历史读回。未完成回合返回空 `message` 和 `null` 答复，保留状态与错误 |
+| `message`, `answer` | 完成回合的原用户消息及 Agent 文本答复，均从 Hermes 原生历史读回。数值答复结合所问产品、条件、适用基数和必要换算，按问题展开。未完成回合返回空 `message` 和 `null` 答复，保留状态与错误 |
 | `status` | `running`、`completed`、`failed`、`interrupted` |
 | `product_id`, `conditions` | 当前选择的产品 ID（可为 `null`）和确定性试算接口接受的条件对象 |
 | `candidates` | 本轮目录搜索候选。每项有 `product_id`、`name`、`company`、`filing_number`、`sales_status` |
-| `result` | 本轮最后一次当前产品试算的完整结果，含年度 `rows`。条件不足时也可返回结构化结果。未试算为 `null` |
+| `result` | 本轮试算结果。保费换算和年度查询标为 `display: focused`，年度查询的 `rows` 只含目标年度。显式完整演示标为 `display: full`。未试算为 `null` |
 | `evidence` | 回合读回的证据和试算来源。可包含公式与原件引用、现价表及计价基数、费率产物与格坐标、给付事件摘要。先前回合的证据可随历史读取 |
 | `missing`, `gaps` | 缺失输入字段及业务缺项说明，均为字符串数组 |
 | `started_at`, `finished_at`, `error` | UTC ISO 时间，未结束时 `finished_at` 为 `null`。失败或中断时 `error` 含 `code` 和 `message`。原生完成历史暂不可读时，接口返回 503 `history_unavailable` |
@@ -98,6 +124,18 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 - `GET /api/insurance/conversations?limit=50&offset=0` 返回 `{items: [...]}`。每项含 `conversation_id`、`updated_at`、`product_id`、`conditions`。按 Hermes 原生会话活跃顺序分页，`limit` 范围 1–200。
 - `GET /api/insurance/conversations/{conversation_id}` 返回同一会话对象及按提交顺序排列的 `turns` 回执数组。中断或失败的回合仍可见。Gateway 模式下，API 重启后仍可查询 Gateway 正在执行的回合。Gateway 在途退出时通过原生运行状态恢复。
 - 直接试算继续使用 `POST /api/products/{product_id}/illustration`。产品详情单轮对话继续使用 `POST /api/products/{product_id}/illustration/chat`，输入仍为 `{question, conditions}`。
+
+### 独立计算工具
+
+下列三个只读入口均使用 `POST /api/products/{product_id}/illustration` 加表中的后缀。请求体直接放业务参数，MCP 根据工具签名将 `conditions` 或 `query` 转发为请求体。Hermes 在已选产品上使用相同的业务参数和结构化结果，可沿用对话中已确认的投保条件。直接 HTTP 和 MCP 试算调用无需会话 ID。
+
+| HTTP 后缀 | 参数 | 主要返回值 |
+| --- | --- | --- |
+| `/premium` | `sex`、`age`、`payment_years` 及 `basic_amount` 或 `annual_premium`。趸交的 `payment_years` 为 `1` | `annual_premium`、`basic_amount`、`total_premium`、用到的 `rate_conversion` 和缺少的条件。保费按给定年限计算计划总额 |
+| `/years` | 试算条件、必填 `years`、可选 `metrics`。单个年度的退保或身故可用 `scenario` 指定情景，由该年度确定退出时点 | `years`、`metrics`、`rows`、相关 `calculation`、适用的 `exit`。每个指定年度都有一行，缺少的值为 `null`。现价字段按一位小数返回 |
+| `/full` | 试算条件。使用退保或身故情景时指定 `exit_year` | `display: full`、从保单年度 1 开始的 `rows`、`assumptions` 和适用的 `exit`。现价字段按一位小数返回 |
+
+年度指标为 `premium`（当年保费）、`cumulative_premium`（累计保费）、`benefit`（当年保证领取）、`cumulative_benefit`（累计保证领取）、`cash_value`（现金价值）和 `death_benefit`（身故给付）。例如，查询第 0 年末退保用 `{"sex":"male","age":0,"payment_years":1,"annual_premium":"2000","years":[0],"metrics":["cash_value"],"scenario":"surrender"}`。查询各年分别退保时可以在 `survival` 情景查询各年度现价。工具返回 `status` 和 `missing`，数值金额为十进制字符串或 `null`。
 
 ## 网页流式回合
 
@@ -137,9 +175,11 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 | `insurance_chat` | `request_id`、`message`，可选 `conversation_id`、`product_id`。提交新回合或按原输入重试 |
 | `list_insurance_conversations` | 可选 `limit`、`offset`。列出最近会话及当前产品和条件 |
 | `read_insurance_conversation` | `conversation_id`。读回会话回合与证据 |
-| `insurance_illustration` | `product_id`、`conditions`。直接试算并返回结构化结果 |
+| `calculate_insurance_premium` | `product_id`、`conditions`。调用 `/premium` 换算保费和基本保额 |
+| `query_insurance_years` | `product_id`、`query`。调用 `/years` 查询指定年度及指标 |
+| `insurance_illustration` | `product_id`、`conditions`。调用 `/full` 生成逐年演示 |
 
-工具在 `structuredContent` 返回 HTTP JSON 对象，并同时提供 JSON 文本。HTTP 202 以正常工具结果携带 `running` 回执。HTTP 错误标记为 MCP `isError` 并保留服务的错误对象或失败回合回执。连接失败或超时使用网关错误码 `service_unreachable` 或 `service_timeout`。
+工具在 `structuredContent` 返回 HTTP JSON 对象，并同时提供 JSON 文本。保险对话的 `answer` 是按本轮问题生成的答复，指定的数值和年度行在 `result` 中读取。明确请求完整演示时，网页显示逐年表和演示假设。金额以一位小数展示现金价值，表从保单年度 1 开始，有实值的源表第 0 年现价单独显示。历史回执仍可读回。HTTP 202 以正常工具结果携带 `running` 回执。HTTP 错误标记为 MCP `isError` 并保留服务的错误对象或失败回合回执。连接失败或超时使用网关错误码 `service_unreachable` 或 `service_timeout`。
 
 从网页复制会话 ID，在 `insurance_chat` 输入该 ID、新请求 ID 和追问。原请求响应丢失时，用同一请求 ID 和原输入重试。断开 MCP 连接或重新启动子进程后，仍可使用同一会话 ID 续接，并在网页读回追加回合。
 

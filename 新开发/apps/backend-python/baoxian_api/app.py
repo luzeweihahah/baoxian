@@ -23,7 +23,8 @@ from .companies import CompanyNotFoundError, DuplicateCompanyError
 from .products import ProductNotFoundError
 from .illustration_chat import ChatInput
 from .insurance_conversation import conversation_router
-from .illustration import Conditions, illustration, read_external
+from .illustration import Conditions, RateConditions, illustration, read_external
+from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
 from .tasks import AssociationDisabledError, QueueUnavailableError, TaskNotControllableError, TaskNotFoundError
 
@@ -195,7 +196,7 @@ class ScheduleUpdate(BaseModel):
         return value
 
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
-               illustration_reader=None, illustration_lookup=read_external, illustration_chat=None,
+               illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
                conversation_service=None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
@@ -209,7 +210,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     app = FastAPI(lifespan=lifespan)
     app.include_router(conversation_router(conversation_service, product_service, illustration_reader,
-                                           illustration_lookup))
+                                           illustration_lookup, illustration_rate_reader))
     started_at = time.monotonic()
 
     @app.exception_handler(RequestValidationError)
@@ -328,21 +329,40 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             return company_service.update(company_id, data.model_dump(exclude_unset=True))
 
     if illustration_reader is not None:
+        async def product_snapshot(product_id, reader):
+            if product_service is not None:
+                await asyncio.to_thread(product_service.get, product_id)
+            return await reader(product_id)
+
         @app.post('/api/products/{product_id}/illustration/chat')
         async def product_illustration_chat(data: ChatInput, product_id: int = Path(gt=0)):
             if illustration_chat is None:
                 return JSONResponse(status_code=503, content={'message': 'Hermes 演示对话未配置'})
-            if product_service is not None:
-                await asyncio.to_thread(product_service.get, product_id)
-            rules = await illustration_reader(product_id)
+            rules = await product_snapshot(product_id, illustration_reader)
             return await asyncio.to_thread(illustration_chat, product_id, rules, data, illustration_lookup)
 
         @app.post('/api/products/{product_id}/illustration')
         async def product_illustration(data: Conditions, product_id: int = Path(gt=0)):
-            if product_service is not None:
-                await asyncio.to_thread(product_service.get, product_id)
-            rules = await illustration_reader(product_id)
+            rules = await product_snapshot(product_id, illustration_reader)
             return illustration(product_id, rules, data, illustration_lookup)
+
+        @app.post('/api/products/{product_id}/illustration/premium')
+        async def product_premium(data: RateConditions, product_id: int = Path(gt=0)):
+            rules = await product_snapshot(product_id, illustration_rate_reader or illustration_reader)
+            _, output = await asyncio.to_thread(calculate_premium, product_id, rules, data, illustration_lookup)
+            return output
+
+        @app.post('/api/products/{product_id}/illustration/years')
+        async def product_illustration_years(data: YearsInput, product_id: int = Path(gt=0)):
+            rules = await product_snapshot(product_id, illustration_reader)
+            _, output = await asyncio.to_thread(query_years, product_id, rules, data, illustration_lookup)
+            return output
+
+        @app.post('/api/products/{product_id}/illustration/full')
+        async def product_illustration_full(data: Conditions, product_id: int = Path(gt=0)):
+            rules = await product_snapshot(product_id, illustration_reader)
+            _, output = await asyncio.to_thread(full_illustration, product_id, rules, data, illustration_lookup)
+            return output
 
     if product_service is not None:
         @app.get("/api/products")

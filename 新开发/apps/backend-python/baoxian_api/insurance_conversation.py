@@ -16,10 +16,11 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
-from .illustration import Conditions, illustration, supported
-from .illustration_chat import summarize_illustration
+from .conversation_materials import ProductDocumentRead, material_diagnostics, read_product_document
+from .illustration import Conditions, RateConditions, supported
+from .illustration_tools import CALCULATION_REPLY, calculation_definitions, calculation_inputs
 from .illustration_rules import digest
 from .products import ProductNotFoundError
 
@@ -135,8 +136,10 @@ class ConversationStore:
 
 
 class ConversationService(ConversationStore):
-    def __init__(self, directory, run_turn, sessions):
+    def __init__(self, directory, run_turn, sessions, *, crawl_tasks=None, documents=None):
         super().__init__(directory)
+        self.crawl_tasks = crawl_tasks
+        self.documents = documents
         self.run_turn = run_turn
         self.sessions = sessions
 
@@ -222,7 +225,7 @@ class ConversationService(ConversationStore):
             return _response('history_unavailable', 'Hermes 会话历史暂不可读', 503)
         return _turn_response(next(turn for turn in receipts if turn['request_id'] == request_id))
 
-    def submit(self, data, products, read, lookup, *, stream=None):
+    def submit(self, data, products, read, lookup, *, stream=None, read_rates=None):
         payload = _json(data.model_dump(exclude={'conversation_id'}))
         fingerprint = sha256(payload.encode('utf8')).hexdigest()
         with closing(self._connect()) as db, ExitStack() as locks:
@@ -258,7 +261,8 @@ class ConversationService(ConversationStore):
             product_id = row['product_id'] if row else None
             conditions = json.loads(row['conditions']) if row else Conditions().model_dump(mode='json')
             checkpoint = row['checkpoint'] if row else 0
-            tools = ConversationTools(products, read, lookup, product_id, conditions)
+            tools = ConversationTools(products, read, lookup, product_id, conditions,
+                                      read_rates=read_rates, crawl_tasks=self.crawl_tasks, documents=self.documents)
             if data.product_id is not None:
                 tools.select(data.product_id)
             receipt = dict(conversation_id=key, turn_id=uuid4().hex, request_id=data.request_id,
@@ -278,6 +282,8 @@ class ConversationService(ConversationStore):
                                       checkpoint=result['checkpoint'], finished_at=_now()), result['checkpoint'])
             else:
                 status = 'interrupted' if result['status'] == 'interrupted' else 'failed'
+                if tools.crawl_submissions:
+                    receipt['crawl_tasks'] = tools.crawl_submissions
                 self._finish(db, dict(receipt, status=status, finished_at=_now(),
                                       error={'code': f'turn_{status}', 'message': '保险 Agent 未完成当前回合'}))
             return self._request_receipt(db, key, data.request_id)
@@ -299,8 +305,13 @@ def _product(row):
 
 
 class ConversationTools:
-    def __init__(self, products, read, lookup, product_id, conditions):
+    def __init__(self, products, read, lookup, product_id, conditions, *, read_rates=None, crawl_tasks=None,
+                 documents=None):
         self.products, self.read, self.lookup = products, read, lookup
+        self.read_rates = read_rates
+        self.crawl_tasks = crawl_tasks
+        self.documents = documents
+        self.crawl_submissions = []
         self.product_id, self.conditions = product_id, conditions
         self.snapshot = None
         self.result = None
@@ -315,6 +326,7 @@ class ConversationTools:
             self.conditions = Conditions().model_dump(mode='json')
             self.snapshot = self.result = None
             self.evidence = []
+        self.candidates = []
         return product
 
     def _select(self, args):
@@ -358,48 +370,137 @@ class ConversationTools:
             self.evidence.append(response)
         return response
 
-    def _calculate(self, args):
+    def _submit_crawl_task(self, args):
+        product_ids = args.get('product_ids', [self.product_id] if self.product_id is not None else [])
+        if not isinstance(product_ids, list) or not product_ids or any(
+                type(product_id) is not int or product_id <= 0 for product_id in product_ids):
+            return {'code': 'invalid_products', 'error': '请先选择要采集的产品版本，或提供非空产品 ID 列表。'}
+        product_ids = sorted(set(product_ids))
+        for submission in self.crawl_submissions:
+            if submission['product_ids'] == product_ids:
+                return submission
+        try:
+            companies = {self.products.get(product_id).get('companyId') for product_id in product_ids}
+        except ProductNotFoundError:
+            return {'code': 'product_not_found', 'error': '采集范围包含不存在的产品。'}
+        if len(companies) != 1 or None in companies:
+            return {'code': 'invalid_company_scope', 'error': '请选择属于同一家保司且已有关联的产品版本。'}
+        company_id = next(iter(companies))
+        response = self.crawl_tasks.submit(company_id, product_ids)
+        if 'task_id' in response or response.get('code') == 'submission_unconfirmed':
+            response = {**response, 'company_id': company_id, 'product_ids': product_ids}
+            self.crawl_submissions.append(response)
+        return response
+
+    def _get_crawl_task(self, args):
+        task_id = args.get('task_id')
+        if type(task_id) is not int or task_id <= 0:
+            return {'code': 'invalid_task_id', 'error': '请输入有效的采集任务 ID。'}
+        return self.crawl_tasks.get(task_id)
+
+    def _diagnose_materials(self, args):
+        if self.product_id is None:
+            return {'code': 'product_required', 'error': '请先选择要核查的产品版本。'}
+        try:
+            return material_diagnostics(self.products.get(self.product_id))
+        except ProductNotFoundError:
+            return {'code': 'product_not_found', 'error': '当前产品不存在。'}
+
+    def _read_document(self, args):
+        if self.product_id is None:
+            return {'code': 'product_required', 'error': '请先选择要查阅的产品版本。'}
+        try:
+            request = ProductDocumentRead.model_validate(args)
+        except ValidationError:
+            return {'code': 'invalid_document_request', 'error': '请提供有效的文档 ID、物理页码或章节。'}
+        try:
+            product = self.products.get(self.product_id)
+        except ProductNotFoundError:
+            return {'code': 'product_not_found', 'error': '当前产品不存在。'}
+        result = asyncio.run(read_product_document(self.documents, product, request))
+        pages = sorted({chunk['page_number'] for chunk in result.get('chunks', [])})
+        if pages:
+            citation = {'kind': 'product_document', 'product_id': self.product_id, 'document_id': request.document_id,
+                        'document_version_id': result['document_version_id'], 'source_sha256': result['source_sha256'],
+                        'layout_sha256': result['layout_sha256'],
+                        'version_status': result['document']['version_status'], 'pages': pages,
+                        'file_url': result['document']['file_url'], 'snapshot_id': result['document']['snapshot_id']}
+            if citation not in self.evidence:
+                self.evidence.append(citation)
+        return result
+
+    def _calculate(self, model, calculate, args):
         if self.product_id is None:
             return {'error': '请先确定产品版本'}
-        base = dict(self.conditions)
-        if 'table_key' not in args and any(key in args and args[key] != base[key] for key in ('sex', 'payment_years')):
-            base['table_key'] = None
-        conditions = Conditions.model_validate({**base, **args})
-        self.result = illustration(self.product_id, self._snapshot(), conditions, self.lookup)
-        self.conditions = self.result['conditions']
-        return summarize_illustration(self.result)
+        base, data = calculation_inputs(model, self.conditions, args)
+        if model is RateConditions and self.read_rates and self.snapshot is None:
+            snapshot = self.read_rates(self.product_id)
+        else:
+            snapshot = self._snapshot()
+        result, output = calculate(self.product_id, snapshot, data, self.lookup)
+        self.conditions = {**Conditions().model_dump(mode='json'), **base, **result['conditions']}
+        full = self.result and self.result.get('display') == 'full'
+        if (result['display'] == 'full' or not full or
+                any(self.conditions[key] != self.result['conditions'][key] for key in (
+                    'age', 'sex', 'payment_years', 'annual_premium', 'basic_amount', 'table_key'))):
+            self.result = result
+        return output
 
     def instructions(self):
         state = _json(dict(product_id=self.product_id, conditions=self.conditions))
+        crawl = ('用户明确要求采集官网资料时，先确认产品版本，再提交采集任务。'
+                 '提交后向用户说明任务号和当前状态。用户询问进度时查询原任务号。'
+                 '未确认入队时请用户先核对任务列表，勿重复提交。' if self.crawl_tasks is not None else '')
         return (
             '你是保险产品助手，当前业务状态为 ' + state + '。'
-            '未知产品时先查询目录，同名或版本含糊时请用户确认，明确后选择产品。'
+            '沿用已选产品。用户指定其他产品或当前产品不明时查询目录；'
+            '同名或版本有歧义时列出候选请用户选择，唯一命中时直接选定。'
             '换产品后确认条件，旧产品的条件和证据不能沿用。按依赖顺序逐次调用工具。'
-            '试算只采用用户确认的条件，按试算回执补问缺项并引用金额、计价基数、适用域和证据。'
-            '报告外部拟合近似并使用对应年度行的绝对容差。追问刚才的依据时优先引用历史工具结果。'
+            '试算只采用用户确认的条件，缺少当前答案必需的条件时再补问。'
+            '界面展示完整演示表，正文可以解释相关假设和用户关心的结果。'
+            '用户明确询问依据时，引用相关的已核验记录。'
+            '用户询问资料是否齐全或缺失原因时，核对协会披露、官网最新结果及当前与历史原件。'
+            '查阅条款正文时先核对正式原件版本，再按章节或 PDF 物理页取证；引用文档号和页码。解析不完整时保留缺口。'
+            + CALCULATION_REPLY + crawl
         )
 
     def definitions(self):
         def serial(handler):
-            def invoke(args):
+            def invoke(*args):
                 with self.lock:
-                    return handler(args)
+                    return handler(*args)
             return invoke
 
-        def tool(name, description, handler, key, field):
+        def tool(name, description, handler, key=None, field=None, *, required=True):
             return dict(schema=dict(name=name, description=description, parameters=dict(
-                type='object', properties={key: field},
-                required=[] if name == 'read_insurance_evidence' else [key])), handler=serial(handler))
+                type='object', properties={key: field} if key else {},
+                required=[key] if key and required else [])), handler=serial(handler))
 
-        return [
+        tools = [
             tool('search_insurance_products', '按名称搜索并区分产品版本。', self._search, 'query', {'type': 'string'}),
             tool('select_insurance_product', '选择用户明确确认的产品版本，切换会清除旧条件。', self._select,
                  'product_id', {'type': 'integer'}),
             tool('read_insurance_evidence', '读取当前产品已核验的公式原件引用，可指定公式 ID。', self._evidence,
-                 'formula_id', {'type': 'integer'}),
-            dict(schema=dict(name='illustrate_product', description='按已确认条件补充或试算当前产品。',
-                             parameters=Conditions.model_json_schema()), handler=serial(self._calculate)),
+                 'formula_id', {'type': 'integer'}, required=False),
+            tool('diagnose_product_materials', '查询当前产品的协会备案、逐类披露、官网查证结果及现行与历史原件。',
+                 self._diagnose_materials),
+            *calculation_definitions(serial(self._calculate)),
         ]
+        if self.crawl_tasks is not None:
+            tools.extend((
+                tool('submit_company_document_task', '为用户明确要求的产品异步采集官网资料。省略产品列表时使用已选产品版本。',
+                     self._submit_crawl_task, 'product_ids', {'type': 'array', 'minItems': 1,
+                                                             'items': {'type': 'integer', 'minimum': 1}}, required=False),
+                tool('get_crawl_task', '查询现有采集任务的状态、处理数量及失败原因。', self._get_crawl_task,
+                     'task_id', {'type': 'integer', 'minimum': 1}),
+            ))
+        if self.documents is not None:
+            tools.append(dict(schema=dict(
+                name='read_product_document',
+                description='读取当前产品的正式条款或说明书。只给文档 ID 时列章节，可按章节名称、编号或物理页码读取原文。用 next_offset 续取。',
+                parameters=ProductDocumentRead.model_json_schema(),
+            ), handler=serial(self._read_document)))
+        return tools
 
     def receipt(self):
         result = self.result or {}
@@ -407,9 +508,12 @@ class ConversationTools:
         events = {event['formula_id']: {key: event[key] for key in (
             'formula_id', 'document_id', 'title', 'pages', 'definition_sha256', 'evidence_sha256')}
             for row in result.get('rows', []) for event in row.get('events', [])}
-        return dict(product_id=self.product_id, conditions=self.conditions, candidates=self.candidates,
-                    result=self.result, evidence=evidence + list(events.values()),
-                    missing=result.get('missing', []), gaps=result.get('gaps', []))
+        receipt = dict(product_id=self.product_id, conditions=self.conditions, candidates=self.candidates,
+                       result=self.result, evidence=evidence + list(events.values()),
+                       missing=result.get('missing', []), gaps=result.get('gaps', []))
+        if self.crawl_submissions:
+            receipt['crawl_tasks'] = self.crawl_submissions
+        return receipt
 
 
 class TurnStream:
@@ -470,7 +574,7 @@ class TurnStream:
                 self.cancel()
 
 
-def conversation_router(service, products, reader, lookup):
+def conversation_router(service, products, reader, lookup, rate_reader=None):
     router = APIRouter(prefix='/api/insurance')
 
     @router.get('/conversations')
@@ -494,13 +598,17 @@ def conversation_router(service, products, reader, lookup):
         def read(product_id):
             return asyncio.run_coroutine_threadsafe(reader(product_id), loop).result()
 
+        def read_rates(product_id):
+            return asyncio.run_coroutine_threadsafe(rate_reader(product_id), loop).result()
+
+        tools = {'read_rates': read_rates} if rate_reader is not None else {}
         if 'text/event-stream' in request.headers.get('accept', ''):
             stream = TurnStream(loop)
             def invoke(**options):
-                return service.submit(data, products, read, lookup, **options)
+                return service.submit(data, products, read, lookup, **tools, **options)
             return StreamingResponse(stream.frames(invoke), media_type='text/event-stream',
                                      headers={'Cache-Control': 'no-cache'})
 
-        return await asyncio.to_thread(service.submit, data, products, read, lookup)
+        return await asyncio.to_thread(service.submit, data, products, read, lookup, **tools)
 
     return router

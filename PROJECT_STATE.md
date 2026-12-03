@@ -6,6 +6,12 @@
 
 ## 保险 Agent 双入口方向
 
+2026-12-03 用户调整双入口方向。默认 MCP 为外部 Agent 提供产品、资料、保费换算、指定年度查询及完整演示等业务能力，由客户端 Agent 组织答复。业务条件与结果按租户持久化，Hermes 对话按需启用并与业务能力解耦。现行 MCP 仍包含会话工具，租户改造尚未实施。调研与后续开发建议见 [MCP 能力与租户解耦方案](新开发/docs/0.项目整体/MCP能力与租户解耦方案.md)。下文的共享聊天续接为已完成的旧阶段记录，不再作为默认 MCP 的目标。
+
+本机 Orca Run `run_7bf99bd8736d` 已登记 [保险能力与多租户分票](新开发/docs/0.项目整体/保险能力与多租户分票.md)。用户要求先合并此前改动，再按分票继续开发。登记时 HEAD `153afad` 缺少工作树中的试算、资料和 SOUL 改动。基线结算及 Worker 使用的可检出版本以 `task_ff27743978e7` 回执为准。
+
+保险助手使用版本化 [SOUL](新开发/config/hermes-insurance/SOUL.md)，回答深度由问题及计算依赖决定，保留必要上下文与计算过程。启动脚本为缺失或仍采用 Hermes 默认模板的专用 profile 安装该文件，保留已有自定义 SOUL。当前测试 profile 已更新，并通过 Hermes 原生 refresh-prompts 登记下一轮刷新，11 个会话及 147 条消息保持不变。
+
 用户确认最终提供独立对话服务和供 WorkBuddy 调用的 MCP 入口。首轮已确认本机个人使用，先跑通独立网页和本机 WorkBuddy 两个入口。共享会话、Hermes 原生恢复验证及分期验收见[双入口开发规划](新开发/docs/0.项目整体/保险Agent双入口开发规划.md)。实施已获批准，Orca Run 为 `run_f73f8dbdd1fb`，隔离开发基线为 `4557ab2`。跨进程探针已确认 Hermes 原生 SQLite 可恢复完整工具对话，公共服务复用该存储并单独维护业务会话及回执。
 
 ## Hermes Gateway 迁移
@@ -16,13 +22,13 @@
 
 ## 保险 Agent 本机 MCP 入口
 
-安装后端的 `mcp` 可选依赖后，可从 stdio 客户端运行 `python -m baoxian_api.insurance_mcp`。工具清单为 `insurance_chat`、`list_insurance_conversations`、`read_insurance_conversation` 与 `insurance_illustration`。网关携带环境中的内部访问令牌转发至本机 HTTP 服务。网页与 MCP 的 `conversation_id` 直接使用同一个 Hermes 原生会话 ID。旧业务 ID 的链接已停用。 [配置与验证](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)
+安装后端的 `mcp` 可选依赖后，可从 stdio 客户端运行 `python -m baoxian_api.insurance_mcp`。会话工具为 `insurance_chat`、`list_insurance_conversations` 和 `read_insurance_conversation`。试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`。网关携带环境中的内部访问令牌转发至本机 HTTP 服务。网页与 MCP 的 `conversation_id` 直接使用同一个 Hermes 原生会话 ID。旧业务 ID 的链接已停用。 [配置与验证](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)
 
 ## 产品利益演示工具
 
 用户于 2026-12-01 确认暂缓系统内 Hermes + DeepSeek 的现价公式提取与拟合开发。当前精算演示优先使用「精算引擎调研与开发方案」已接入的外部产品现价公式，经 `external_cash_value.lookup` 按覆盖条件调用。系统内现价提取、拟合和隔离复验记录作为历史开发证据。独立运行的现价公式提取另行确定。条款公式与费率归一整表按各自的现行接口接入。[外部现价参数导入回执](新开发/docs/0.项目整体/外部现价参数导入回执.md)
 
-产品详情页和已鉴权的 `POST /api/products/{product_id}/illustration` 使用相同的只读计算入口。Hermes 工具 `illustrate_product` 在选定产品与本次读回的公式和费率快照内更新条件、补问并返回逐年明细。对话入口为同一路径下的 `/chat`，API 进程通过 `ILLUSTRATION_PROVIDER_CONFIG` 读取现有 Hermes provider JSON，运行环境需可导入固定版本的 Hermes。正式费率依赖已发布的归一产物，外部现价依赖 `external_cash_value.lookup`。费率换算保留十进制试算值，金额步长和合同取整须有另行依据。已核验的给付事件按公式定义与不可变证据双摘要匹配。定义或引文变化后对应责任待复核；生存、退保及身故情景分列，现价标注外部拟合与原表口径容差。
+产品详情页继续使用已鉴权的 `POST /api/products/{product_id}/illustration`。Hermes 和 MCP 共用独立的保费换算、指定年度查询和完整演示工具逻辑。产品详情对话入口为同一路径下的 `/chat`，API 进程通过 `ILLUSTRATION_PROVIDER_CONFIG` 读取现有 Hermes provider JSON，运行环境需可导入固定版本的 Hermes。正式费率依赖已发布的归一产物，外部现价依赖 `external_cash_value.lookup`。费率换算保留十进制试算值，金额步长和合同取整须有另行依据。已核验的给付事件按公式定义与不可变证据双摘要匹配。定义或引文变化后对应责任待复核；生存、退保及身故情景分列，现价标注外部拟合与原表口径容差。
 
 四款已导入外部现价模型已完成开发环境只读端到端核验。MySQL 读回 4 条外部公式，MinIO 读回 44 处表证据与同版原件及 layout，109,366 个模型覆盖格满足导入容差。常规 HTTP 入口核对 36 组正式费率条件、2,758 个年度现价。浏览器验证条件变更、重新试算及 Hermes 对话与金额、依据一致。API 的 `source.cash_value_basis` 记录试算使用的金额与表单位，Hermes 按对应表的 `ages` 说明已验证投保年龄。未核定的身故、给付责任和合同取整继续在试算中列出待核。
 
@@ -35,7 +41,17 @@
 | `search_insurance_products` | 名称关键字 → 库内候选产品、公司、备案及销售状态 |
 | `select_insurance_product` | 产品 ID → 库内产品身份。切换产品清除本会话延续的条件和当前工具证据 |
 | `read_insurance_evidence` | 当前产品、可选公式 ID → 核验通过的原件、布局引用和公式版本 |
-| `illustrate_product` | 当前产品和补充条件 → 现有演示计算结果、适用基数、容差及缺项 |
+| `calculate_insurance_premium` | 当前产品、年龄、性别、缴费年限、已知基本保额或保费 → 保费、计划总保费、基本保额和已使用的费率换算 |
+| `query_insurance_years` | 当前产品、试算条件、必填 `years` 和可选 `metrics` → 每个指定年度的指标值和相关计算口径 |
+| `insurance_illustration` | 当前产品与试算条件 → 完整逐年演示、演示假设及适用的退出给付。用户明确要求整表时调用 |
+| `submit_company_document_task` | 当前已选产品或同一保司的明确产品 ID 列表 → 采集任务 ID 和状态。复用既有任务 API，由 BullMQ Worker 执行 |
+| `get_crawl_task` | 采集任务 ID → 状态、已处理数量、任务单元计数及失败原因 |
+| `diagnose_product_materials` | 当前所选产品 → 备案与最近协会详情尝试、各类协会披露和官网查证结果、正式现行及历史原件引用 |
+| `read_product_document` | 当前产品的条款或说明书文档 ID、可选章节或 PDF 物理页及续取偏移 → 原文、版本、哈希、来源快照和原页引用 |
+
+进程内对话与原生 Hermes Gateway 均接入采集任务工具。WorkBuddy 通过 `insurance_chat` 使用，同一回合重复提交同一产品范围时使用原回执。会话回归 14 项、固定 Gateway 3 项通过。另以隔离 Redis、MySQL 和实际 BullMQ Worker 验证友邦、中国人寿的采集提交及状态读回，官网输入使用受控样本。工具可用范围和剩余上游能力见[采集工具契约](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#采集任务工具)。
+
+产品资料诊断与正文查阅两项已接入原生 Gateway 和进程内会话。后端会话与解析回归 19 项、固定 Gateway 4 项、MCP 4 项通过。隔离 MySQL/MinIO 复用友邦留存的 13 页官网条款，核对会话第 1 页引用、原件哈希、版本和来源快照。解析状态保留 `completed_with_warnings`。 [资料核查工具契约](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#产品资料核查工具)
 
 ## 分支集成补充
 

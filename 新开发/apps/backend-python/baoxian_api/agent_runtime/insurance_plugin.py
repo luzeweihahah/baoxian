@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Lock
 from weakref import WeakValueDictionary
 
+from ..conversation_crawl import ConversationCrawlTasks
 from ..illustration import prepare_reader, read_external
 from ..insurance_conversation import ConversationTools, _json
 from ..insurance_gateway import GatewayReceipts, _PREFIX
@@ -52,9 +53,13 @@ def _native_claim(session_id):
 
 
 class InsurancePlugin:
-    def __init__(self, store, home, products, read, lookup, *, claim=_native_claim):
+    def __init__(self, store, home, products, read, lookup, *, read_rates=None, crawl_tasks=None, documents=None,
+                 claim=_native_claim):
         self.store, self.home = store, Path(home).resolve()
         self.products, self.read, self.lookup = products, read, lookup
+        self.read_rates = read_rates
+        self.crawl_tasks = crawl_tasks
+        self.documents = documents
         self.claim = claim
         self.locks = WeakValueDictionary()
         self.lock = Lock()
@@ -95,7 +100,8 @@ class InsurancePlugin:
             with closing(self.store._connect()) as db:
                 row = self.store._conversation(db, key)
             tools = ConversationTools(self.products, self.read, self.lookup, row['product_id'],
-                                      json.loads(row['conditions']))
+                                      json.loads(row['conditions']), crawl_tasks=self.crawl_tasks,
+                                      documents=self.documents)
             if run['product_id'] is not None:
                 tools.select(run['product_id'])
             self.store.prepare(turn_id, tools.receipt(), conversation_history[-1]['timestamp'])
@@ -135,10 +141,13 @@ class InsurancePlugin:
             if calls and calls[0]['turn_id'] != call['turn_id']:
                 return _json({'error': '保险工具回合关联不一致'})
             tools = ConversationTools(self.products, self.read, self.lookup,
-                                      candidate['product_id'], candidate['conditions'])
+                                      candidate['product_id'], candidate['conditions'], read_rates=self.read_rates,
+                                      crawl_tasks=self.crawl_tasks, documents=self.documents)
             tools.candidates = candidate['candidates']
             tools.result = candidate['result']
-            tools.evidence = [source for source in candidate['evidence'] if 'formulas' in source]
+            tools.evidence = [source for source in candidate['evidence']
+                              if 'formulas' in source or source.get('kind') == 'product_document']
+            tools.crawl_submissions = candidate.get('crawl_tasks', [])
             handler = next(tool['handler'] for tool in tools.definitions() if tool['schema']['name'] == name)
             value = handler(args)
             self.store.record_tool(turn_id, tools.receipt(), dict(
@@ -147,7 +156,8 @@ class InsurancePlugin:
             return _json(value)
 
     def register(self, ctx):
-        definitions = ConversationTools(None, None, None, None, {}).definitions()
+        definitions = ConversationTools(None, None, None, None, {}, crawl_tasks=self.crawl_tasks,
+                                        documents=self.documents).definitions()
         self.names = {item['schema']['name'] for item in definitions}
         ctx.register_hook('pre_llm_call', self.before_model)
         ctx.register_middleware('tool_execution', self.tool_execution)
@@ -158,7 +168,7 @@ class InsurancePlugin:
 
 
 def register(ctx):
-    """Load the existing read services and the dedicated insurance receipt directory."""
+    """Load insurance services and the dedicated receipt directory."""
     if os.environ.get('BAOXIAN_ENABLE_INSURANCE_GATEWAY_PLUGIN') != '1':
         return
     from ..documents import DocumentService
@@ -174,7 +184,11 @@ def register(ctx):
         os.environ['MINIO_SECRET_KEY'], os.environ.get('MINIO_BUCKET', 'baoxian-documents'),
     )
     products = MySQLProductService(product_url, crawl_url)
-    reader = prepare_reader(DocumentService(product_url, crawl_url, storage), product_url)
+    documents = DocumentService(product_url, crawl_url, storage)
+    reader = prepare_reader(documents, product_url)
+    rates = prepare_reader(documents, product_url, include_formulas=False)
     plugin = InsurancePlugin(GatewayReceipts(directory), directory / 'hermes-home', products,
-                             lambda product_id: asyncio.run(reader(product_id)), read_external)
+                             lambda product_id: asyncio.run(reader(product_id)), read_external,
+                             read_rates=lambda product_id: asyncio.run(rates(product_id)),
+                             crawl_tasks=ConversationCrawlTasks.from_env(os.environ), documents=documents)
     plugin.register(ctx)

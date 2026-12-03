@@ -8,16 +8,19 @@ from .illustration_rules import binding, apply_reviewed
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class Conditions(BaseModel):
+class RateConditions(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    scenario: Literal["survival", "surrender", "death"] = "survival"
-    exit_year: int | None = Field(default=None, strict=True, ge=0, le=130)
     sex: Literal["male", "female"] | None = None
     payment_years: int | None = Field(default=None, strict=True, gt=0, le=130)
-    table_key: str | None = Field(default=None, max_length=300)
     age: int | None = Field(default=None, strict=True, ge=0, le=130)
-    annual_premium: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=6)
-    basic_amount: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=6)
+    annual_premium: Decimal | None = Field(default=None, gt=0, lt=Decimal('1e14'), max_digits=64)
+    basic_amount: Decimal | None = Field(default=None, gt=0, lt=Decimal('1e14'), max_digits=64)
+
+
+class Conditions(RateConditions):
+    scenario: Literal['survival', 'surrender', 'death'] = 'survival'
+    exit_year: int | None = Field(default=None, strict=True, ge=0, le=130)
+    table_key: str | None = Field(default=None, max_length=300)
 
 
 def read_external(definition, **coordinates):
@@ -25,22 +28,28 @@ def read_external(definition, **coordinates):
     return lookup(definition, **coordinates)
 
 
-def prepare_reader(documents, database_url):
+def prepare_reader(documents, database_url, *, include_formulas=True):
     from .formula_inputs import FormulaInputService
     from .formula_workflow import read_product_formulas
     from .product_formulas import MySQLProductFormulaRepository
     inputs = FormulaInputService(documents)
     repository = MySQLProductFormulaRepository(database_url)
+
+    async def read_formulas(product_id, numeric=None):
+        if include_formulas:
+            return await read_product_formulas(inputs, repository, product_id, numeric_repository=numeric)
+        return []
+
     async def read(product_id):
         try:
             from .numeric_artifacts import NumericTableArtifactRepository
         except ModuleNotFoundError as exc:
             if exc.name != __package__ + '.numeric_artifacts':
                 raise
-            return dict(formulas=await read_product_formulas(inputs, repository, product_id), rates=[],
+            return dict(formulas=await read_formulas(product_id), rates=[],
                         gaps=['当前后端未安装归一费率产物读取模块'])
         numeric = NumericTableArtifactRepository(documents)
-        formulas = await read_product_formulas(inputs, repository, product_id, numeric_repository=numeric)
+        formulas = await read_formulas(product_id, numeric)
         from pymysql.err import ProgrammingError
         try:
             records = await asyncio.to_thread(documents._query, documents.product, """
@@ -92,11 +101,33 @@ def rate_for(product_id, rates, coordinates):
     return matches[0] if len(matches) == 1 else (None, None)
 
 
-def illustration(product_id, snapshot, conditions, lookup=read_external):
+def resolve_rate(product_id, rates, coords, premium, basic):
+    artifact, obs = rate_for(product_id, rates, coords)
+    if obs is None:
+        return premium, basic, None, 'rate_unavailable'
+    value, basis = Decimal(obs['value']), Decimal(str(obs['measure']['basis']))
+    if value <= 0 or basis <= 0:
+        return premium, basic, None, 'rate_unavailable'
+
+    measure = obs['measure']
+    source = dict(**artifact['source'], artifact_id=artifact['artifact_id'], cell=obs['source'],
+                  measure=measure, rate=obs['value'], conditions=coords)
+    premium_per_basic = measure['quantity'] == 'annual_premium'
+    if premium is None and basic is not None:
+        premium = basic * value / basis if premium_per_basic else basic * basis / value
+    elif premium is not None:
+        estimated = premium * basis / value if premium_per_basic else premium * value / basis
+        if basic is not None and estimated != basic:
+            return None, None, source, 'amount_mismatch'
+        basic = estimated
+    return premium, basic, source, None
+
+
+def illustration(product_id, snapshot, conditions, lookup=read_external, *, years=None, include_cash=True):
     if isinstance(snapshot, list):
         snapshot = dict(formulas=snapshot, rates=[])
     rules, rates = snapshot['formulas'], snapshot['rates']
-    if conditions.table_key is None and conditions.sex and conditions.payment_years:
+    if include_cash and conditions.table_key is None and conditions.sex and conditions.payment_years:
         sex = {'male': '男', 'female': '女'}[conditions.sex]
         keys = {key for rule in rules if supported(product_id, rule)
                 and rule['definition'].get('kind') == 'external_cash_value_fit'
@@ -109,7 +140,7 @@ def illustration(product_id, snapshot, conditions, lookup=read_external):
     gaps = list(snapshot.get('gaps', []))
     coords = dict(age=conditions.age, sex=conditions.sex, payment_years=conditions.payment_years)
     # Structured table axes can supply conditions already selected in the UI.
-    for rule in rules:
+    for rule in rules if conditions.table_key else ():
         if not supported(product_id, rule) or rule['definition'].get('kind') != 'external_cash_value_fit':
             continue
         table = rule['definition'].get('tables', {}).get(conditions.table_key)
@@ -122,32 +153,21 @@ def illustration(product_id, snapshot, conditions, lookup=read_external):
                     return dict(product_id=product_id, conditions=conditions.model_dump(mode='json'), status='needs_conditions',
                                 rows=[], missing=[key], table_keys=[conditions.table_key], gaps=['所选表条件与输入冲突'])
                 coords[key] = value
-    artifact, obs = rate_for(product_id, rates, coords)
-    premium, basic = conditions.annual_premium, conditions.basic_amount
-    if obs:
-        value, basis = Decimal(obs['value']), Decimal(str(obs['measure']['basis']))
-        if value <= 0 or basis <= 0:
-            obs = None
-        else:
-            if premium is None and basic is not None:
-                premium = (basic * value / basis if obs['measure']['quantity'] == 'annual_premium'
-                           else basic * basis / value)
-            elif premium is not None:
-                estimated = (premium * basis / value if obs['measure']['quantity'] == 'annual_premium'
-                             else premium * value / basis)
-                if basic is not None and estimated != basic:
-                    gaps.append('给定保费与保额不符合已发布费率')
-                    premium = basic = None
-                else:
-                    basic = estimated
-            effective = conditions.model_copy(update=dict(annual_premium=premium, basic_amount=basic))
-            gaps.append('费率换算为表内比例试算，投保金额步长和合同取整未核定')
-    if not obs:
+    premium, basic, rate_source, rate_issue = resolve_rate(
+        product_id, rates, coords, conditions.annual_premium, conditions.basic_amount)
+    if rate_issue == 'rate_unavailable':
         gaps.append('无唯一匹配的已发布费率格')
-    result = _cash(product_id, rules, effective, lookup)
-    if obs:
-        result['rate_source'] = dict(**artifact['source'], artifact_id=artifact['artifact_id'], cell=obs['source'],
-                                     measure=obs['measure'], rate=obs['value'], conditions=coords)
+    elif rate_issue == 'amount_mismatch':
+        gaps.append('给定保费与保额不符合已发布费率')
+    effective = conditions.model_copy(update=dict(annual_premium=premium, basic_amount=basic))
+    exit_year = conditions.exit_year if conditions.scenario != 'survival' else None
+    needed = None if years is None else set(years)
+    if needed is not None and exit_year is not None:
+        needed.add(exit_year)
+    result = (_cash(product_id, rules, effective, lookup, needed) if include_cash else
+              dict(product_id=product_id, table_keys=[], missing=[], rows=[], gaps=[], status='partial'))
+    if rate_source:
+        result['rate_source'] = rate_source
     result.update(basic_amount=money(basic), annual_premium=money(premium), conditions=conditions.model_dump(mode='json'))
     result['gaps'].extend(gaps)
     if rates:
@@ -159,12 +179,15 @@ def illustration(product_id, snapshot, conditions, lookup=read_external):
     reviewed = [(rule, *match) for rule in rules if supported(product_id, rule) and (match := binding(rule))]
     if reviewed:
         result['assumptions'] = ['被保险人生存且合同持续有效', '按期足额交费，基本保额未变，无欠款、贷款及扣减']
-        apply_reviewed(result, reviewed, coords['age'], coords['payment_years'], premium, basic)
+        if needed is None or needed:
+            apply_reviewed(result, reviewed, coords['age'], coords['payment_years'], premium, basic,
+                           through_year=max(needed) if needed is not None else None)
     duration = coords['payment_years']
     if duration and premium is not None and coords['age'] is not None:
         if not result['rows']:
             result['rows'] = [dict(source_year=None, policy_year=y, attained_age=coords['age']+y,
-                                   cash_value=None, benefit=None) for y in range(1, duration+1)]
+                                   cash_value=None, benefit=None) for y in range(1, duration+1)
+                              if needed is None or y in needed]
         for row in result['rows']:
             year = row.get('policy_year', row['source_year'])
             if year > 0:
@@ -182,12 +205,12 @@ def illustration(product_id, snapshot, conditions, lookup=read_external):
             result['exit'] = dict(scenario=conditions.scenario, year=year, time='年末，已发生给付后',
                                   amount=exit_row.get('cash_value' if surrender else 'death_benefit'),
                                   quality=exit_row.get('quality') if surrender else None)
-            if result['exit']['amount'] is None:
-                result['gaps'].append('所选退出时点的终止给付金额待核')
+    if needed is not None:
+        result['rows'] = [row for row in result['rows'] if row.get('policy_year', row['source_year']) in needed]
     return result
 
 
-def _cash(product_id, rules, conditions, lookup):
+def _cash(product_id, rules, conditions, lookup, years):
     tables = {}
     gaps = []
     for rule in rules:
@@ -203,7 +226,6 @@ def _cash(product_id, rules, conditions, lookup):
                     tables.setdefault(key, []).append((rule, table))
         elif binding(rule) is None:
             gaps.append(f"公式 {rule['id']} 缺少可执行适配")
-    gaps.append('身故给付待核；保证领取仅汇总已支持的责任')
     result = dict(product_id=product_id, table_keys=sorted(tables), missing=[], rows=[], gaps=gaps,
                   status='partial', conditions=conditions.model_dump(mode='json'))
     if not tables:
@@ -245,10 +267,9 @@ def _cash(product_id, rules, conditions, lookup):
     else:
         gaps.append('现价表计量基数未识别')
     result['cash_value_domain'] = ranges
-    if ranges[0][0] > 0:
-        gaps.append(f'现价模型从源表第 {ranges[0][0]} 年起有已验证格，更早年份现价待核')
     first, last = ranges[0][0], ranges[-1][1]
-    for year in range(first, last + 1):
+    selected_years = range(first, last + 1) if years is None else sorted(y for y in years if first <= y <= last)
+    for year in selected_years:
         row = dict(source_year=year, attained_age=conditions.age + year, cash_value=None,
                    benefit=None, death_benefit=None, cumulative_benefit=None, quality=None)
         result['rows'].append(row)

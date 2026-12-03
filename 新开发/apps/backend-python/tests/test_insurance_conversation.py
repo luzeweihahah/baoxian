@@ -13,7 +13,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from fastapi.testclient import TestClient
 
 from baoxian_api.app import create_app
-from baoxian_api.insurance_conversation import ConversationService, TurnStream
+from baoxian_api.insurance_conversation import ConversationService, ConversationTools, TurnStream
 from baoxian_api.products import ProductNotFoundError
 from test_illustration import KEY, RULE, TABLE
 
@@ -82,7 +82,8 @@ class ControlledRunner:
                                   annual_premium='2000', scenario='surrender', exit_year=0)
             elif message == '改成1岁':
                 conditions = dict(age=1)
-            receipt = handlers['illustrate_product'](conditions)
+            receipt = handlers['query_insurance_years']({**conditions, 'years': [0], 'metrics': ['cash_value'],
+                                                         'scenario': 'surrender'})
             answer = receipt['exit']['amount'] or '投保年龄待核'
         else:
             evidence = handlers['read_insurance_evidence']({})
@@ -110,6 +111,86 @@ class InsuranceConversationTest(unittest.TestCase):
         ))
         self.assertEqual(response.status_code, code, response.text)
         return response.json()
+
+    def test_focused_queries_only_compute_requested_years_and_full_table_is_explicit(self):
+        value_lookup = Mock(wraps=lookup)
+        tools = ConversationTools(Products(), lambda product_id: asyncio.run(read(product_id)), value_lookup, None, {})
+        tools._search({'query': '同名'})
+        tools.select(382)
+        self.assertEqual(tools.receipt()['candidates'], [])
+        handlers = {item['schema']['name']: item['handler'] for item in tools.definitions()}
+        quote, years, full = (handlers[name] for name in (
+            'calculate_insurance_premium', 'query_insurance_years', 'insurance_illustration'))
+        base = dict(age=0, sex='male', payment_years=1, annual_premium='2000')
+        scalar = quote(base)
+        self.assertEqual(scalar['annual_premium'], '2000')
+        self.assertEqual(scalar['total_premium'], '2000')
+        self.assertNotIn('rows', scalar)
+        self.assertEqual(tools.receipt()['result']['rows'], [])
+        value_lookup.assert_not_called()
+        self.assertIn('error', years({'metrics': ['cash_value']}))
+        self.assertIn('error', quote({'years': [0]}))
+        result = years({'years': [0], 'metrics': ['cash_value']})
+        self.assertEqual(result['rows'], [{'year': 0, 'cash_value': '1225.5'}])
+        context = result['calculation']
+        self.assertEqual(result['conditions']['annual_premium'], '2000')
+        self.assertEqual(result['conditions']['payment_years'], 1)
+        self.assertEqual(context['cash_value'], {
+            'basis': {'input': 'annual_premium', 'amount': '2000', 'table_unit_amount': '1000'},
+            'values_per_unit': [{'year': 0, 'amount': '612.76', 'quality': 'external_fit'}],
+            'available_years': [[0, 1]],
+        })
+        self.assertNotIn('rate_conversion', context)
+        self.assertEqual([call.kwargs['year'] for call in value_lookup.call_args_list], [0])
+        stored = tools.receipt()
+        self.assertEqual(stored['result']['rows'][0]['cash_value'], '1225.52')
+        self.assertEqual(stored['result']['display'], 'focused')
+        self.assertNotIn('years', stored['conditions'])
+        outside = years({'years': [99], 'metrics': ['cash_value']})
+        self.assertEqual(outside['rows'], [{'year': 99, 'cash_value': None}])
+        subset = years({'years': [99, 0], 'metrics': ['cash_value']})
+        self.assertEqual(subset['rows'], [{'year': 99, 'cash_value': None}, {'year': 0, 'cash_value': '1225.5'}])
+        self.assertEqual(subset['status'], 'partial')
+        self.assertEqual(len(tools.receipt()['result']['rows']), 1)
+        self.assertIn('error', full({'years': [0]}))
+        table = full({})
+        self.assertEqual([row['policy_year'] for row in table['rows']], [1])
+        self.assertEqual([row['source_year'] for row in tools.receipt()['result']['rows']], [0, 1])
+        self.assertEqual(tools.receipt()['result']['display'], 'full')
+        self.assertNotIn('source', table)
+        lookup_count = value_lookup.call_count
+        self.assertEqual(years({'years': [1], 'metrics': ['premium']})['rows'], [{'year': 1, 'premium': '2000'}])
+        self.assertEqual(value_lookup.call_count, lookup_count)
+        self.assertEqual(tools.receipt()['result']['display'], 'full')
+
+    def test_focused_surrender_includes_rate_used_to_derive_premium(self):
+        rates = [dict(artifact_id=9, source=dict(product_id=382), result=dict(document_type='premium_rate',
+                     observations=[dict(conditions=dict(age=0, sex='male', payment_years=1), status='value',
+                                        value='2500', source={}, measure=dict(quantity='sum_assured',
+                                        denominator='annual_premium', basis=1000, unit='CNY'))]))]
+        read_snapshot = Mock(side_effect=lambda product_id: dict(formulas=asyncio.run(read(product_id)), rates=rates))
+        read_rates = Mock(return_value=dict(rates=rates))
+        tools = ConversationTools(Products(), read_snapshot, lookup, None, {}, read_rates=read_rates)
+        tools.select(382)
+        handlers = {item['schema']['name']: item['handler'] for item in tools.definitions()}
+        quote = handlers['calculate_insurance_premium'](dict(age=0, sex='male', payment_years=1, basic_amount='5000'))
+        read_rates.assert_called_once_with(382)
+        read_snapshot.assert_not_called()
+        conversion = {
+            'given': 'basic_amount', 'given_amount': '5000', 'derived': 'annual_premium', 'derived_amount': '2000',
+            'rate': '2500', 'quantity': 'sum_assured', 'denominator': 'annual_premium', 'per_amount': '1000',
+        }
+        self.assertEqual(quote['rate_conversion'], conversion)
+        args = dict(years=[0], metrics=['cash_value'], scenario='surrender')
+        result = handlers['query_insurance_years'](args)
+        self.assertEqual(result['exit']['amount'], '1225.5')
+        self.assertEqual(result['calculation']['rate_conversion'], conversion)
+        self.assertEqual(result['calculation']['cash_value']['basis']['amount'], '2000')
+        precise_premium = '3000.123456789012345678901234'
+        direct = handlers['query_insurance_years'](args | {'annual_premium': precise_premium})
+        self.assertEqual(direct['calculation']['cash_value']['basis']['amount'], precise_premium)
+        self.assertEqual(direct['exit']['amount'], '1838.4')
+        self.assertNotIn('rate_conversion', direct['calculation'])
 
     def test_native_id_and_transcript_are_public_and_legacy_link_is_rejected(self):
         first = self.send('native', '试算', product_id=382)
@@ -180,7 +261,7 @@ class InsuranceConversationTest(unittest.TestCase):
         self.assertIsNone(found['product_id'])
         first = self.send('b', '试算', conversation_id, 382)
         direct = self.client.post('/api/products/382/illustration', json=first['conditions']).json()
-        self.assertEqual(first['result'], direct)
+        self.assertEqual({key: value for key, value in first['result'].items() if key != 'display'}, direct)
         self.assertEqual(first['result']['exit']['amount'], '1225.52')
         other = self.reopen()
         second = self.send('c', '改成3000', conversation_id, client=other)
@@ -190,7 +271,7 @@ class InsuranceConversationTest(unittest.TestCase):
         self.assertEqual(switched['evidence'][0]['formulas'][0]['document_id'], 384)
         self.assertIsNone(switched['conditions']['annual_premium'])
         history = other.get(f'/api/insurance/conversations/{conversation_id}').json()
-        self.assertEqual([row['answer'] for row in history['turns']], ['[382, 383]', '1225.52', '1838.28', '383', '384'])
+        self.assertEqual([row['answer'] for row in history['turns']], ['[382, 383]', '1225.5', '1838.3', '383', '384'])
         fresh = self.send('f', '找同名产品')
         self.assertNotEqual(fresh['conversation_id'], conversation_id)
         self.assertEqual(len(other.get('/api/insurance/conversations').json()['items']), 2)

@@ -115,10 +115,30 @@ class DocumentService:
             raise UnsupportedNumericDocumentError(document_id)
         return await self._extract_layout(row, _parse_numeric_layout, NUMERIC_LAYOUT_TYPES[row['type']])
 
-    async def get_parsed_content(self, document_id):
+    async def get_parsed_content(self, document_id, *, prefer_saved=False):
         row = await self._layout_document(document_id)
         if row['type'] not in TEXT_LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
             raise UnsupportedTextDocumentError(document_id)
+        if prefer_saved:
+            from .numeric_pdf.common import stable_hash
+
+            key = _layout_key(row)
+            if await self._storage_call(self.storage.exists, key):
+                try:
+                    layout = await asyncio.to_thread(json.loads, await self._read_saved_layout(key))
+                except ValueError:
+                    layout = None
+                version = stable_hash(['document-version-v1', str(document_id), row['sha256']])
+                if (isinstance(layout, dict) and layout.get('schema') == 'document-content-v1'
+                        and layout.get('document_id') == document_id and layout.get('source_sha256') == row['sha256']
+                        and layout.get('document_version_id') == version
+                        and layout.get('document_type') == TEXT_LAYOUT_TYPES[row['type']]
+                        and type(layout.get('page_count')) is int and isinstance(layout.get('status'), str)
+                        and all(isinstance(layout.get(field), list) for field in ('pages', 'sections', 'chunks'))):
+                    return layout
+            original = await self._storage_call(self.storage.get, row['storage_key'])
+            return await asyncio.to_thread(_parse_text_layout, original['body'], document_id,
+                                           TEXT_LAYOUT_TYPES[row['type']], row['sha256'])
         return await self._extract_layout(row, _parse_text_layout, TEXT_LAYOUT_TYPES[row['type']])
 
     async def _current_layout_documents(self, product_id):

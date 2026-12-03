@@ -29,15 +29,29 @@ _DEPS = os.environ.get('BAOXIAN_TEST_HERMES_DEPS')
 
 _PLUGIN = """
 import asyncio
+import json
 from pathlib import Path
+import httpx
 from baoxian_api.agent_runtime.insurance_plugin import InsurancePlugin
+from baoxian_api.conversation_crawl import ConversationCrawlTasks
 from baoxian_api.insurance_gateway import GatewayReceipts
-from test_insurance_conversation import Products, lookup, read
+from test_conversation_materials import MaterialDocuments, MaterialProducts
+from test_insurance_conversation import lookup, read
+
+def task_api(request):
+    assert request.headers['Authorization'] == 'Bearer fixture-crawl'
+    if request.method == 'POST' and request.url.path == '/api/crawl-tasks':
+        assert json.loads(request.content) == dict(type='company_documents', companyId=7, productIds=[382])
+        return httpx.Response(202, json=dict(id=56, type='company_documents', status='queued'))
+    assert request.method == 'GET' and request.url.path == '/api/crawl-tasks/56'
+    return httpx.Response(200, json=dict(id=56, type='company_documents', status='completed', readCount=4))
 
 def register(ctx):
     home = Path(__file__).parents[2]
-    InsurancePlugin(GatewayReceipts(home.parent), home, Products(),
-                    lambda product_id: asyncio.run(read(product_id)), lookup).register(ctx)
+    tasks = ConversationCrawlTasks('http://127.0.0.1:3001', 'fixture-crawl', transport=httpx.MockTransport(task_api))
+    InsurancePlugin(GatewayReceipts(home.parent), home, MaterialProducts(),
+                    lambda product_id: asyncio.run(read(product_id)), lookup, crawl_tasks=tasks,
+                    documents=MaterialDocuments()).register(ctx)
 """
 
 
@@ -50,7 +64,8 @@ class InsuranceModel(_PROBE.ModelRequest):
         messages = body.get('messages', [])
         users = [str(m['content']) for m in messages if m['role'] == 'user']
         latest = users[-1] if users else ''
-        marks = ('first', 'follow', 'hold-a', 'hold-b', 'hold-cancel', 'fail', 'queued', 'other', 'fresh')
+        marks = ('first', 'follow', 'hold-a', 'hold-b', 'hold-cancel', 'fail', 'queued', 'other', 'fresh',
+                 'submit-documents', 'task-status', 'read-materials')
         mark = next((m for m in marks if 'fixture-' + m in latest), 'filler')
         if body['model'] == 'probe-summary':
             mark = 'summary'
@@ -67,10 +82,31 @@ class InsuranceModel(_PROBE.ModelRequest):
                 'fail': dict(annual_premium='9999'),
                 'fresh': {},
             }[mark]
+            args = dict(args, years=[0], metrics=['cash_value'], scenario='surrender')
             call = dict(id='call_repeated_across_runs', type='function',
-                        function=dict(name='illustrate_product', arguments=json.dumps(args)))
+                        function=dict(name='query_insurance_years', arguments=json.dumps(args)))
             result.update(content=None, tool_calls=[call])
             finish = 'tool_calls'
+        elif mark in {'submit-documents', 'task-status'}:
+            if messages[-1]['role'] != 'tool':
+                name, args = ('submit_company_document_task', {}) if mark == 'submit-documents' else (
+                    'get_crawl_task', {'task_id': 56})
+                call = dict(id='call-' + mark, type='function', function=dict(name=name, arguments=json.dumps(args)))
+                result.update(content=None, tool_calls=[call])
+                finish = 'tool_calls'
+            else:
+                result['content'] = messages[-1]['content']
+        elif mark == 'read-materials':
+            previous = json.loads(messages[-1]['content']) if messages[-1]['role'] == 'tool' else None
+            if previous and 'chunks' in previous:
+                result['content'] = messages[-1]['content']
+            else:
+                name, args = ('diagnose_product_materials', {}) if previous is None else (
+                    'read_product_document', dict(document_id=previous['historical_documents'][0]['document_id'],
+                                                  page=1, section='1.2'))
+                call = dict(id='call-' + name, type='function', function=dict(name=name, arguments=json.dumps(args)))
+                result.update(content=None, tool_calls=[call])
+                finish = 'tool_calls'
         elif mark == 'fail':
             self.send_error(400, 'controlled model failure after insurance tool')
             return
@@ -230,7 +266,7 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
                         and (row.get('tool_call_id') or '').startswith('call_repeated_across_runs')]
             self.assertTrue(any(row['tool_call_id'] == before_call['tool_call_id'] for row in archived), archived)
             self.assertTrue(any(row['tool_call_id'] == after_call['tool_call_id']
-                                and json.loads(row['content'])['exit']['amount'] == '1838.28'
+                                and json.loads(row['content'])['exit']['amount'] == '1838.3'
                                 for row in archived), archived)
             public = self.history(api, cid)
             self.assertEqual(public['turns'][0]['message'], 'fixture-first')
@@ -258,7 +294,34 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
             self.assertIn('"status": 200', streamed.text)
             available = next(row['tools'] for row in self.model.calls if row['mark'] == 'first')
             self.assertCountEqual(available, ('search_insurance_products', 'select_insurance_product',
-                                               'read_insurance_evidence', 'illustrate_product'))
+                                               'read_insurance_evidence', 'calculate_insurance_premium',
+                                               'query_insurance_years', 'insurance_illustration',
+                                               'submit_company_document_task', 'get_crawl_task',
+                                               'diagnose_product_materials', 'read_product_document'))
+
+    def test_native_tools_submit_and_read_a_background_task(self):
+        with self.probe.gateway('crawl-tools'), self.api() as api:
+            first = self.finished(api, self.submit(api, 'submit', 'submit-documents', product_id=382))
+            self.assert_completed(first)
+            task, = first['crawl_tasks']
+            self.assertEqual((task['task_id'], task['status'], task['product_ids']), (56, 'queued', [382]))
+            self.assertEqual(self.submit(api, 'submit', 'submit-documents', product_id=382), first)
+            checked = self.finished(api, self.submit(api, 'status', 'task-status', first['conversation_id']))
+            self.assert_completed(checked)
+            status = json.loads(checked['answer'])
+            self.assertEqual((status['task_id'], status['status'], status['read_count']), (56, 'completed', 4))
+
+    def test_native_tools_diagnose_and_read_formal_document_with_citation(self):
+        with self.probe.gateway('materials-tools'), self.api() as api:
+            turn = self.finished(api, self.submit(api, 'materials', 'read-materials', product_id=382))
+            self.assert_completed(turn)
+            evidence, = turn['evidence']
+            self.assertEqual((evidence['document_id'], evidence['version_status'], evidence['pages']),
+                             (52, 'historical', [1]))
+            result = json.loads(turn['answer'])
+            self.assertEqual(result['section']['clause_number'], '1.2')
+            self.assertIn('No payment for the excluded events.', result['chunks'][0]['raw_text'])
+            self.assertEqual(self.history(api, turn['conversation_id'])['turns'][0]['evidence'], [evidence])
 
     def test_failed_cancelled_and_hard_kill_do_not_replace_published_conditions(self):
         with self.probe.gateway('first'), self.api() as api:

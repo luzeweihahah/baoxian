@@ -45,7 +45,7 @@ def due(event, month, end, age, term):
             and month >= start*12 and (month-start*12) % event.get('every_months', 12) == 0)
 
 
-def apply_reviewed(result, active, age, term, premium, basic):
+def apply_reviewed(result, active, age, term, premium, basic, *, through_year=None):
     if age is None or not any(plan.get('events') for _, _, plan in active):
         return
     available = {plan['provides'] for _, _, plan in active if 'provides' in plan}
@@ -55,7 +55,8 @@ def apply_reviewed(result, active, age, term, premium, basic):
         if 'events' not in plan:
             continue
         end = (plan['term_age'] - age) * 12
-        for month in range(1, end+1):
+        last_month = end if through_year is None else min(end, through_year * 12)
+        for month in range(1, last_month + 1):
             year = (month+11)//12
             row = rows.setdefault(year, dict(source_year=None, policy_year=year, attained_age=age+year,
                                              cash_value=None, death_benefit=None))
