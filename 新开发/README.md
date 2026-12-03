@@ -8,17 +8,40 @@
 
 ## 运行与测试
 
-从仓库根目录进入 `新开发/`，准备 Node.js 24、pnpm（版本见 `package.json`）、Python 3.11 及以上和 Docker。
+从仓库根目录进入 `新开发/`，准备 Node.js 24、pnpm（版本见 `package.json`）、Python 3.11 及以上和 Docker。本机开发回归使用 Windows x64 CPython 3.14，固定 Hermes 冒烟也使用 3.14。
 
 1. 按 [Docker 说明](infrastructure/docker/README.md)启动 MySQL、Redis 和 MinIO。空卷会初始化两套业务库和两套隔离测试库。
 2. 将工作区的 `.env.example` 复制为 `.env`。如只想试用本地协会样本，将 `ASSOCIATION_SOURCE` 设为 `fixture`。
-3. 运行 `pnpm install --frozen-lockfile` 和 `python -m venv .venv-python`。Windows 使用 `.venv-python\Scripts\python.exe -m pip install ./apps/backend-python`，Linux 或 macOS 使用 `.venv-python/bin/python -m pip install ./apps/backend-python`。
+3. 运行 `pnpm install --frozen-lockfile` 和 `python -m venv .venv-python`。Windows 可用 `py -3.14 -m venv .venv-python` 显式选版本，再运行 `.venv-python\Scripts\python.exe -m pip install ./apps/backend-python`。Linux 或 macOS 使用 `.venv-python/bin/python -m pip install ./apps/backend-python`。API 和 Worker 启动器固定使用该目录中的解释器。
 4. 在三个终端分别运行 `pnpm dev:api`、`pnpm dev:worker` 与 `pnpm dev:web`。浏览器打开 `http://127.0.0.1:5173`，前端默认代理到 `127.0.0.1:3001`。
 
 - 前端测试：`pnpm test`；类型检查：`pnpm typecheck`；构建：`pnpm build:web`。
-- 后端完整测试：进入 `apps/backend-python`，运行 `..\..\.venv-python\Scripts\python.exe -m unittest discover -s tests -v`。集成测试需要隔离 MySQL、Redis 和 MinIO；运行前核对目标资源。
+- 后端完整测试：用同一解释器安装 `'./apps/backend-python[mcp,ocr,ocr-measure]'`，进入 `apps/backend-python`，运行 `..\..\.venv-python\Scripts\python.exe -X utf8 -m unittest discover -s tests -v`。OCR 扫描 PDF 推理需配置固定权重。固定 Hermes 和真实样本测试各有独立配置。
 - Worker 会消费配置队列并注册周期任务；启动前核对 `.env`、在途任务和计划。`ASSOCIATION_SOURCE=fixture` 使用本地样本，默认 `real` 访问协会来源。
 - API 契约见[接口与副作用映射](docs/0.项目整体/后端Python接口与测试行为映射.md)。友邦和国寿的试点结果及剩余覆盖缺口见[产品接入与会话联验](docs/1.信息接入与资料获取/产品接入与会话联验.md)。
+
+### 隔离后端验证
+
+在 `新开发/` 检查启动器解释器和 Node 模块解析。没有全局 `pnpm` 时，可通过 `corepack pnpm` 运行同一组命令。Node BullMQ 用于互操作测试，Python Worker 使用 Python BullMQ。
+
+```powershell
+& .\.venv-python\Scripts\python.exe -c 'import sys, gmssl, httpx, uvicorn; print(sys.executable); print(gmssl.__file__)'
+node -p "require.resolve('bullmq')"
+node -p "require.resolve('ioredis')"
+```
+
+给 Docker Compose 指定单独的项目名和端口。将 `TEST_DATABASE_URL`、`TEST_CRAWL_DATABASE_URL` 指向该项目的 `baoxian_product_test`、`baoxian_crawl_test`，将 `TEST_REDIS_URL` 指向其 Redis 的 `/1`，并将 `MINIO_*` 指向隔离 MinIO。API 和 Worker 进程用例注入测试地址。需手动启动 Worker 时，同样设置隔离的 `DATABASE_URL`、`CRAWL_DATABASE_URL`、`REDIS_URL`、独立的 `CRAWL_QUEUE_NAME` 以及 `ASSOCIATION_SOURCE=fixture`。完整回归会写入和清理测试记录、队列及对象。
+
+API 启动要求提供 `REDIS_URL`。进入 `apps/backend-python` 后运行以下用例，可分别验证缺配置时报错，以及健康检查、系统信息、产品和计划读取时的实际 Redis 连接次数。测试用回环监听器记录连接。Worker 消费和两种 BullMQ 的互操作用例使用独立 Redis。
+
+```powershell
+$backendPython = '..\..\.venv-python\Scripts\python.exe'
+& $backendPython -X utf8 -m unittest discover -s tests -p 'test_api_process.py' -v
+& $backendPython -X utf8 -m unittest discover -s tests -p 'test_queue.py' -v
+& $backendPython -X utf8 -m unittest discover -s tests -p 'test_index_worker.py' -v
+```
+
+固定 Hermes 与后端分装依赖时，请使用相同 Python ABI 和架构的解释器。可在两套环境中分别运行 `python -c "import sys, sysconfig; print(sys.executable, sysconfig.get_config_var('EXT_SUFFIX'))"`，比较扩展模块后缀，再通过下文的 `hermes-smoke.py --backend-deps` 运行回环验证。原生 Gateway 的 API Server 还依赖 `aiohttp`。可从固定源码用 `uv export --frozen --no-emit-project --extra sms` 导出含该依赖的锁定清单，再同步到独立的 Hermes 环境。
 
 协会详情用于补齐备案号和四类披露清单，保司官网负责原件获取。范围和归属规则见[协会索引与官网原件衔接](docs/1.信息接入与资料获取/协会索引与官网原件衔接规格.md)。下文的协会 OCR 试点记录可用于条款身份取证及解析能力参考。
 

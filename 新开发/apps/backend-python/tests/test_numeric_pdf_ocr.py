@@ -15,8 +15,9 @@ from baoxian_api.numeric_pdf.text_document import parse_text_document
 
 
 class LocalOcrTests(unittest.TestCase):
-    def tearDown(self):
+    def setUp(self):
         ocr.get_engine.cache_clear()
+        self.addCleanup(ocr.get_engine.cache_clear)
 
     def test_scanned_brochure_marks_standalone_titles_and_preserves_source(self):
         image = Image.new("RGB", (500, 500), "white")
