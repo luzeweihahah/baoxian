@@ -32,9 +32,9 @@ type View =
   | 'reports'
   | 'settings';
 
-function readStoredToken(): string {
+function readStoredToken(key: string): string {
   try {
-    return sessionStorage.getItem('baoxian.token') ?? '';
+    return sessionStorage.getItem(key) ?? '';
   } catch {
     return '';
   }
@@ -44,7 +44,9 @@ export default function App() {
   const isInsuranceConversation = /^\/insurance\/?$/.test(window.location.pathname);
   const pageTitle = isInsuranceConversation ? '保险 Agent 对话' : '保险产品数据中台';
   const [view, setView] = useState<View>('overview');
-  const [token, setToken] = useState(readStoredToken);
+  const tokenKey = isInsuranceConversation ? 'baoxian.insurance.token' : 'baoxian.token';
+  const tokenLabel = isInsuranceConversation ? '保险客户端令牌' : '内部访问令牌';
+  const [token, setToken] = useState(() => readStoredToken(tokenKey));
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -52,11 +54,11 @@ export default function App() {
 
   useEffect(() => {
     try {
-      sessionStorage.setItem('baoxian.token', token);
+      sessionStorage.setItem(tokenKey, token);
     } catch {
       // 会话存储不可用时仅保留当前页面状态
     }
-  }, [token]);
+  }, [token, tokenKey]);
 
   useEffect(() => {
     document.title = pageTitle;
@@ -118,14 +120,13 @@ export default function App() {
           {!isInsuranceConversation && <p className="subtitle">P1/P2 信息接入与资料获取 · 首轮内部环境</p>}
         </div>
         <label className="token-field">
-          <span className="muted">内部访问令牌</span>
+          <span className="muted">{tokenLabel}</span>
           <input
             value={token}
             onChange={(event) => setToken(event.target.value)}
             type="password"
             autoComplete="off"
-            placeholder="输入本机访问令牌"
-            aria-label="内部访问令牌"
+            aria-label={tokenLabel}
           />
         </label>
       </header>
