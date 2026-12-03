@@ -31,6 +31,8 @@ from .identity import ManagementPrincipal, Principal, TenantPrincipal
 from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
 from .quote_cases import CaseError, QuoteCases
 from .quote_case_routes import mount_quote_cases
+from .dividend.notices import NoticeReader
+from .dividend.routes import mount_dividends
 from .illustration import Conditions, RateConditions, illustration, read_external
 from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
@@ -216,7 +218,7 @@ class ScheduleUpdate(BaseModel):
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
                conversation_service=None, client_credentials: ClientCredentials | None = None,
-               quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None) -> FastAPI:
+               quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None, dividend_notices: NoticeReader | None = None) -> FastAPI:
     if not internal_api_token or is_client_token(internal_api_token):
         raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
     management = ManagementPrincipal()
@@ -234,6 +236,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     app = FastAPI(lifespan=lifespan)
     identity_routes = APIRouter()
+    mount_dividends(app, product_service, document_service, dividend_notices or NoticeReader())
     business_routes = APIRouter()
     # Tenant credentials can only reach routes registered with an explicit scope.
     conversations = conversation_router(conversation_service, product_service, illustration_reader,

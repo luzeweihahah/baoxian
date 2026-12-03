@@ -24,13 +24,15 @@
 
 ## 保险 Agent 对话
 
-在中台点击「保险 Agent 对话」，或直接打开 `/insurance`。填写内部访问令牌后即可提问；候选重名时可明确选择产品 ID。第一条消息创建业务会话，复制页面上的「业务会话 ID」后，可在「要恢复的业务会话 ID」中读回历史并继续提问。当前历史可通过「刷新会话」重新读取。
+在中台点击「保险 Agent 对话」，或直接打开 `/insurance`。启用租户 Gateway 后，在「保险客户端令牌」中输入已绑定到该租户及主体的客户端令牌。候选重名时可明确选择产品 ID。
+
+点击「加载试算方案」可以选择与网页同租户、同主体的试算方案。手头有保存结果 ID 时，可以在网页读回该方案修订对应的试算结果。第一条消息创建 Hermes 会话。可从「加载原生会话」选择会话，也可输入会话 ID 直接恢复，再用「刷新会话」读回当前历史。
 
 启动配置及会话接口见[保险 Agent 对话 HTTP 契约](docs/0.项目整体/保险Agent对话HTTP契约.md)。
 
 ## 保险 Agent 的本机 MCP 入口
 
-[保险对话 HTTP 契约](docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)包含可选依赖安装、WorkBuddy stdio 配置，以及通过会话 ID 续接网页追问的用法。
+WorkBuddy 默认使用业务 MCP 查询产品、试算和保存方案。需要用 WorkBuddy 续接网页的 Hermes 会话时，可另配可选助手连接器。依赖与 stdio 配置见[保险对话 HTTP 契约](docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)。
 
 ## 数值表 PDF 解析
 
@@ -76,6 +78,10 @@ if report["submitted_this_run"]:
 经同一 API 鉴权后，请求 `GET /api/documents/{document_id}/parsed-content`。接口按原件哈希校验后返回 `document-content-v1`，包括页面状态、章节、正文段落、分块和表格。分块保留原页、坐标和原文字符区间。说明书利益演示表走表格识别，按上述二维网格格式返回，分块中的 `table_reference` 通过 `table_id` 指向表格。原页文字仍可用于溯源。结果通过接口返回，不新增写库路径。
 
 含扫描页的文档会尝试本地 RapidOCR。安装 `apps/backend-python[ocr]` 并通过 `BAOXIAN_OCR_MODEL_DIR` 指定权重目录，已在 Windows Python 3.14 上验证。扫描页会保留 OCR 坐标、识别置信度和模型哈希。依赖或模型不可用时，扫描页标为 `needs_ocr`，页面诊断记录原因。解析结构及来源可供核查，业务表头含义和跨页归属仍需复核。 [OCR 安装、权重与评估](apps/backend-python/tests/fixtures/association_ocr_eval/engine-measurement.md)
+
+## 红利资料
+
+红利说明书场景和官网公告的只读联查见[红利信息接口](docs/0.项目整体/红利信息接口.md)。
 
 ## 产品资料一键解析
 

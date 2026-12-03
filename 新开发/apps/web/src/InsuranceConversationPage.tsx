@@ -48,7 +48,10 @@ function caseLabel(selection: CaseRevision) {
 }
 
 function conditionSummary(conditions: Inputs) {
-  const labels: Record<string, string> = {male: '男', female: '女', survival: '生存', surrender: '退保', death: '身故'};
+  const labels: Record<string, string> = {
+    male: '男', female: '女', survival: '生存', surrender: '退保', death: '身故',
+    annual: '年交', single: '趸交', year_end: '年末', event_day: '事件当日',
+  };
   return (Object.keys(fields) as (keyof Inputs)[]).flatMap(key => {
     const value = conditions[key];
     return value == null ? [] : [`${fields[key]} ${labels[String(value)] ?? value}`];

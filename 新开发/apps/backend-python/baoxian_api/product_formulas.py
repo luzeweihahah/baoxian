@@ -215,10 +215,11 @@ class MySQLProductFormulaRepository:
             """
         if document_id is None:
             sql += " AND cited.link_status='current'"
-        sql += ' WHERE cited.id IS NULL) ORDER BY f.id'
+        sql += ' WHERE cited.id IS NULL)'
         with self.database._connect() as connection, connection.cursor() as cursor:
             cursor.execute(sql, params)
-            rows = list(cursor.fetchall())
+            # Sort the row IDs in Python so MySQL does not copy large JSON definitions into its sort buffer.
+            rows = sorted(cursor.fetchall(), key=lambda row: row['id'])
         for row in rows:
             for field in ('definition', 'evidence', 'source_position'):
                 row[field] = json.loads(row[field])

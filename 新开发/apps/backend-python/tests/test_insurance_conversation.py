@@ -151,6 +151,12 @@ class InsuranceConversationTest(unittest.TestCase):
             'basis': {'input': 'annual_premium', 'amount': '2000', 'table_unit_amount': '1000'},
             'values_per_unit': [{'year': 0, 'amount': '612.76', 'quality': 'external_fit'}],
             'available_years': [[0, 1]],
+            'timing': 'year_end',
+            'table_type': '现金价值',
+            'unit': TABLE['unit'],
+            'formula_id': 12,
+            'document_id': 383,
+            'source_sha256': None,
         })
         self.assertNotIn('rate_conversion', context)
         self.assertEqual([call.kwargs['year'] for call in value_lookup.call_args_list], [0])

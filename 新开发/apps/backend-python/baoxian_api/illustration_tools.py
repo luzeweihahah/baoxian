@@ -6,7 +6,7 @@ from typing import Annotated, Literal, get_args
 
 from pydantic import Field, ValidationError, model_validator
 
-from .illustration import Conditions, RateConditions, illustration, money, resolve_rate
+from .illustration import Conditions, RateConditions, illustration, missing_rate_conditions, money, resolve_rate
 
 
 Year = Annotated[int, Field(strict=True, ge=0, le=130)]
@@ -36,6 +36,7 @@ CALCULATION_REPLY = (
     '报价或换算保费与保额用 calculate_insurance_premium。查一个或几个年度用 query_insurance_years，'
     '只传所问年度与指标。查退保金额用 cash_value，查身故用 death_benefit。'
     '询问一次退保或身故时指定情景，单个年度自动作为退出时点。'
+    '询问年度内实际退保或身故金额时传 exit_timing=event_day。年末退保试算返回扣减前现价。'
     '仅在用户明确要求逐年完整演示时调用 insurance_illustration。'
     '用用户的条件和工具数值交代结果、计算口径及必要步骤。已给出趸交保费时直接采用。'
     '按问题需要展开相关条款、换算过程和结果含义。若查无对应年度或缺少输入，说明具体缺项。'
@@ -52,7 +53,8 @@ def _rate_conversion(result):
     if rate is None:
         return None
     conditions = result['conditions']
-    for given, derived in (('annual_premium', 'basic_amount'), ('basic_amount', 'annual_premium')):
+    premium = 'single_premium' if 'single_premium' in result else 'annual_premium'
+    for given, derived in ((premium, 'basic_amount'), ('basic_amount', premium)):
         if conditions[given] is not None and conditions[derived] is None and result[derived] is not None:
             measure = rate['measure']
             return dict(given=given, given_amount=conditions[given], derived=derived, derived_amount=result[derived],
@@ -61,17 +63,25 @@ def _rate_conversion(result):
 
 
 def calculate_premium(product_id, snapshot, data, _lookup):
-    coords = dict(age=data.age, sex=data.sex, payment_years=data.payment_years)
+    coords = data.rate_coordinates()
+    premium_field = 'single_premium' if data.is_single else 'annual_premium'
+    given_premium = getattr(data, premium_field)
     rates = snapshot['rates'] if isinstance(snapshot, dict) else []
-    premium, basic, source, issue = resolve_rate(product_id, rates, coords, data.annual_premium, data.basic_amount)
-    missing = [key for key, value in coords.items() if value is None]
-    if data.annual_premium is None and data.basic_amount is None:
-        missing.append('basic_amount_or_annual_premium')
+    premium, basic, source, issue = resolve_rate(product_id, rates, coords, given_premium, data.basic_amount)
+    missing = missing_rate_conditions(product_id, rates, coords)
+    if given_premium is None and data.basic_amount is None:
+        missing.append(f'basic_amount_or_{premium_field}')
     status = 'needs_conditions' if missing else 'partial' if issue else 'ok'
-    total = money(premium * data.payment_years) if premium is not None and data.payment_years is not None else None
+    duration = coords['payment_years']
+    care_condition_unmatched = ('care_max_years' in missing or
+                                ('care_max_years' in coords and source is None))
+    total = money(premium * duration) if premium is not None and duration is not None and not care_condition_unmatched else None
     output = dict(product_id=product_id, conditions=data.model_dump(mode='json'), status=status, missing=missing,
-                  annual_premium=money(premium), basic_amount=money(basic), total_premium=total,
+                  annual_premium=money(premium) if not data.is_single else None,
+                  basic_amount=money(basic), total_premium=total,
                   issue=issue if not missing else None)
+    if data.is_single:
+        output['single_premium'] = money(premium)
     receipt = dict(output, display='focused', rows=[])
     if source:
         receipt['rate_source'] = source
@@ -100,14 +110,27 @@ def _year_calculation(result, include_cash, metrics):
     basis = result.get('source', {}).get('cash_value_basis') if include_cash else None
     context = {}
     if basis:
+        source = result['source']
         needed.add(basis['input'])
-        context['cash_value'] = dict(basis=basis, available_years=result['cash_value_domain'], values_per_unit=[
-            dict(year=row['source_year'], amount=row['source_value'], quality=row['quality'])
-            for row in result['rows'] if row.get('source_value') is not None])
+        values = []
+        for row in result['rows']:
+            if row.get('source_value') is None:
+                continue
+            value = dict(year=row['source_year'], amount=row['source_value'], quality=row['quality'])
+            if 'original_cash_value_cell' in row:
+                value['original_cell'] = row['original_cash_value_cell']
+            values.append(value)
+        context['cash_value'] = dict(basis=basis, available_years=result['cash_value_domain'], values_per_unit=values)
+        context['cash_value'].update(**{key: source[key] for key in (
+            'timing', 'table_type', 'unit', 'formula_id', 'document_id', 'source_sha256')})
+        statuses = [dict(year=row['source_year'], status=row['cash_value_status'])
+                    for row in result['rows'] if row.get('cash_value_status') not in (None, 'value')]
+        if statuses:
+            context['cash_value']['unavailable_years'] = statuses
     elif include_cash and 'ages' in result:
         context['cash_value_ages'] = result['ages']
     if {'premium', 'cumulative_premium'}.intersection(metrics):
-        needed.add('annual_premium')
+        needed.add('single_premium' if 'single_premium' in result else 'annual_premium')
     if {'benefit', 'cumulative_benefit'}.intersection(metrics):
         events = [dict(year=_year(row), title=event['title'], basis=event['basis'], ratio=event['ratio'],
                        amount=event['amount']) for row in result['rows'] for event in row.get('events', [])
@@ -116,7 +139,9 @@ def _year_calculation(result, include_cash, metrics):
             context['benefit_events'] = events
             for event in events:
                 needed.add('basic_amount' if event['basis'] == 'sum_assured' else 'annual_premium')
-    context.update({key: result[key] for key in ('annual_premium', 'basic_amount')
+    if basis and basis['input'] == 'bonus_amount' and basis['amount'] is not None:
+        context['bonus_amount'] = basis['amount']
+    context.update({key: result[key] for key in ('annual_premium', 'single_premium', 'basic_amount')
                     if key in needed and result.get(key) is not None})
     conversion = _rate_conversion(result)
     if conversion and conversion['derived'] in needed:
@@ -157,8 +182,13 @@ def full_illustration(product_id, snapshot, data, lookup):
     output = dict(product_id=product_id, conditions=result['conditions'], status=result['status'],
                   missing=result['missing'], display='full', annual_premium=result.get('annual_premium'),
                   basic_amount=result.get('basic_amount'), assumptions=result.get('assumptions', []), rows=rows)
+    if data.is_single:
+        output['single_premium'] = result.get('single_premium')
     if 'table_key' in result['missing']:
         output['table_keys'] = result['table_keys']
+    if source := result.get('source'):
+        output['cash_value_source'] = {key: source[key] for key in (
+            'cash_value_basis', 'table_type', 'timing', 'unit', 'formula_id', 'document_id', 'source_sha256') if key in source}
     exit_result = _display_exit(result)
     if exit_result:
         output['exit'] = exit_result
@@ -166,12 +196,16 @@ def full_illustration(product_id, snapshot, data, lookup):
 
 
 def calculation_inputs(model, current, args):
-    base = {key: value for key, value in current.items() if key not in ('scenario', 'exit_year')}
-    if 'table_key' not in args and any(key in args and args[key] != base.get(key) for key in ('sex', 'payment_years')):
+    base = {key: value for key, value in current.items() if key not in ('scenario', 'exit_year', 'exit_timing')}
+    if 'table_key' not in args and any(key in args and args[key] != base.get(key)
+                                        for key in ('sex', 'payment_years', 'coverage_years', 'payment_mode', 'care_max_years')):
         base['table_key'] = None
-    for given, other in (('annual_premium', 'basic_amount'), ('basic_amount', 'annual_premium')):
-        if args.get(given) is not None and other not in args and args[given] != base.get(given):
-            base[other] = None
+    fields = ('annual_premium', 'single_premium', 'basic_amount')
+    for given in fields:
+        if args.get(given) is not None and args[given] != base.get(given):
+            for other in fields:
+                if other != given and other not in args:
+                    base[other] = None
     data = model.model_validate({**{key: value for key, value in base.items() if key in model.model_fields}, **args})
     return base, data
 

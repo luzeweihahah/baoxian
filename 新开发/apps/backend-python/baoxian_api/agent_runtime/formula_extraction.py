@@ -86,7 +86,8 @@ def _bind_missing_inputs(definition, review_status):
                             for edge in dependencies)):
             raise _ReadingScopeError(
                 'missing_inputs_inventory_required',
-                hint='Supply definition.missing_inputs with {name, branch} for each unavailable input. '
+                hint='Supply definition.missing_inputs with {name, branch} for each missing rule or required table. '
+                     'Declare policy values such as premium as policy_input dependencies. '
                      'Use [] for review concerning interpretation only, or dependencies already linked by formula.',
             )
         return
@@ -792,8 +793,10 @@ async def run_formula_extraction(prepared, *, task_id, provider_config, input_se
                   'evidence. Inventory the actual product benefits and their monetary formulas before drafting. '
                   'Combine branches for the same benefit and keep intermediate inputs and amount-changing '
                   'conditions with that benefit. Leave general claims and policy administration in the source '
-                  'unless the task explicitly includes those calculations. Use needs_review for evidenced rules '
-                  'with material gaps. Read rate tables through the published numeric tool as supporting '
+                  'unless the task explicitly includes those calculations. For clause formulas, derive each branch '
+                  'from an explicit contract provision or its direct cross-reference. Use policy_input for known '
+                  'requirements such as actual premium. Reserve needs_review for material gaps in the rule or '
+                  'its required evidence. Read rate tables through the published numeric tool as supporting '
                   'evidence. Use brochure illustrations for coverage evidence and test cash-value fits against '
                   'the original table when in scope.')
         config = dict(provider_config)

@@ -2,6 +2,15 @@
 from bisect import bisect_right
 from math import exp, isfinite
 
+from .cash_value_model import KIND, evaluate
+
+
+LEGACY_KIND = 'external_cash_value_fit'
+
+
+def is_cash_model(definition):
+    return definition.get('kind') in (KIND, LEGACY_KIND) and definition.get('version') == 1
+
 
 def _hybrid(p, a, t):
     n = p['payment_years']
@@ -80,6 +89,8 @@ _PREDICT = {'hybrid': _hybrid, 'F3': _f3, 'F4': _f4, 'F5': _f5}
 
 
 def lookup(definition, *, table_key, age, year):
+    if definition.get('kind') == KIND:
+        return evaluate(definition, table_key=table_key, age=age, year=year)
     table = definition['tables'].get(table_key)
     if table is None or type(age) is not int or type(year) is not int:
         raise ValueError('Unknown table or non-integer coordinates')

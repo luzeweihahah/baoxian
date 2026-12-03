@@ -10,6 +10,7 @@ from .products import MySQLProductService
 from .settings import MySQLSettingsService
 from .review_reporter import MySQLReviewReporter
 from .documents import DocumentService
+from .dividend.notices import NoticeReader
 from .storage import MinioStorage
 from .schedules import MySQLScheduleService
 from .tasks import MySQLTaskService
@@ -103,7 +104,9 @@ def build_from_env(env):
             service = services.get(principal.tenant_id)
             return service.for_principal(principal) if service is not None else None
 
+    dividend_snapshots = env.get('BAOXIAN_DIVIDEND_SNAPSHOT_DIR', '').strip()
     return create_app(internal_api_token=token,
+                      dividend_notices=NoticeReader(Path(dividend_snapshots).expanduser() if dividend_snapshots else None),
                       client_credentials=client_credentials,
                       quote_cases=quote_cases,
                       tenant_conversations=tenant_conversations,

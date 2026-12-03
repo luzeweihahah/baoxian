@@ -42,7 +42,7 @@ def _engine_version():
 def _projection(case, calculation):
     conditions = case['conditions']
     if isinstance(calculation, PremiumCalculation):
-        return calculate_premium, RateConditions.model_validate({key: conditions[key] for key in RateConditions.model_fields})
+        return calculate_premium, RateConditions.model_validate({key: conditions.get(key) for key in RateConditions.model_fields})
     if isinstance(calculation, FullCalculation):
         return full_illustration, Conditions.model_validate(conditions)
     try:

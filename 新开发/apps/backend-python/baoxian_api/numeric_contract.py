@@ -10,7 +10,7 @@ from .agent_runtime.numeric_tables import _decimal as _parse_cell_decimal
 
 _SHA = re.compile(r'[0-9a-f]{64}')
 _DECIMAL = re.compile(r'-?[0-9]+(?:\.[0-9]+)?')
-QUANTITIES = frozenset(('cash_value', 'annual_premium', 'sum_assured', 'increased_dividend'))
+QUANTITIES = frozenset(('cash_value', 'annual_premium', 'single_premium', 'sum_assured', 'increased_dividend'))
 DENOMINATORS = QUANTITIES - {'cash_value'}
 STATUSES = frozenset(('value', 'blank', 'missing', 'not_applicable', 'unresolved'))
 

@@ -111,6 +111,7 @@ class CalculationResult(BaseModel):
 class PremiumResult(CalculationResult):
     annual_premium: str | None
     basic_amount: str | None
+    single_premium: str | None = None
     total_premium: str | None
     issue: str | None
     rate_conversion: dict | None
@@ -131,10 +132,12 @@ class IllustrationResult(CalculationResult):
     display: Literal['full']
     annual_premium: str | None
     basic_amount: str | None
+    single_premium: str | None = None
     assumptions: list
     rows: list[dict[str, int | str | None]]
     table_keys: list | None = None
     exit: dict | None = None
+    cash_value_source: dict | None = None
 
 
 def _loopback_origin(value: str, setting: str) -> httpx.URL:
@@ -318,7 +321,7 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
         years: Annotated[list[Year], Field(min_length=1, max_length=131)] | None = None,
         metrics: Annotated[list[YearMetric], Field(min_length=1, max_length=len(YEAR_METRICS))] | None = None,
     ) -> CallToolResult:
-        """按产品 ID 和 query 查询年度，或传方案 ID、版本、years 和可选 metrics。趸交的 payment_years 为 1。"""
+        """按产品 ID 和 query 查询年度，或传方案 ID、版本、years 和可选 metrics。趸交可传 payment_mode=single、coverage_years 和 single_premium 或 basic_amount。"""
         options = {key: value for key, value in dict(years=years, metrics=metrics).items() if value is not None}
         return await project('years', product_id, query, case_id, revision, **options)
 

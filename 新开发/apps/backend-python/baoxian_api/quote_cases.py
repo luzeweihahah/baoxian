@@ -118,7 +118,13 @@ class CaseWrite:
 
     @classmethod
     def for_request(cls, principal, operation, data, *, case_id=None):
-        payload = dict(case_id=case_id, input=data.model_dump(mode='json', exclude={'request_id'}))
+        request = data.model_dump(mode='json', exclude={'request_id'})
+        if conditions := request.get('conditions'):
+            # Keep request fingerprints replayable for cases created before these fields existed.
+            for field in ('payment_mode', 'coverage_years', 'single_premium'):
+                if conditions.get(field) is None:
+                    conditions.pop(field, None)
+        payload = dict(case_id=case_id, input=request)
         return cls(principal, operation, data.request_id, sha256(encode(payload).encode()).digest())
 
     @property

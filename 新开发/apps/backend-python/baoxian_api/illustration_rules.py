@@ -5,6 +5,8 @@ from hashlib import sha256
 from pathlib import Path
 import json
 
+from .external_cash_value import is_cash_model
+
 
 def digest(value):
     raw = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
@@ -18,7 +20,7 @@ def _registry():
 
 def binding(rule):
     definition = rule['definition']
-    if definition.get('kind') == 'external_cash_value_fit':
+    if is_cash_model(definition):
         return None
     key = digest(definition)
     plan = _registry().get(key)
