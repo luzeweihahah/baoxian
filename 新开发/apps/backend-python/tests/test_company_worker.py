@@ -1120,11 +1120,17 @@ class CompanyWorkerTests(unittest.IsolatedAsyncioTestCase):
         html = f'<table><tr><td>{self.name}</td><td><a href="/{self.name}.pdf">条款</a></td></tr></table>'
         waits = []
         async def wait(host, interval): waits.append((host, interval))
-        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=html))) as client:
+        def respond(request):
+            if request.url.path == '/':
+                return httpx.Response(200, text='<a href="/catalog">产品基本信息</a>')
+            self.assertEqual(request.url.path, '/catalog')
+            return httpx.Response(200, text=html)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             gateway = CompanyHttpGateway(client, lambda: {'retryAttempts': 1, 'domainIntervalMs': 100, 'requestTimeoutMs': 3000}, wait)
             adapter = CompanyAdapter('generic', gateway)
             await CompanyDocumentProcessor(test_crawl_url(), adapter, self.ingestion, self.review).process(self.task_id)
-        self.assertEqual(waits, [('example.test', 100)])
+        self.assertEqual(waits, [('example.test', 100), ('example.test', 100)])
         task = self.tasks.get(self.task_id)
         self.assertEqual((task['status'], task['readCount']), ('completed', 1))
         detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
