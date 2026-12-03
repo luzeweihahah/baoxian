@@ -22,11 +22,13 @@ from .documents import (
     SavedLayoutNotFoundError, UnsupportedLayoutDocumentError,
 )
 from .companies import CompanyNotFoundError, DuplicateCompanyError
+from .conversation_materials import ProductDocumentRead
 from .products import ProductNotFoundError
 from .illustration_chat import ChatInput
 from .insurance_conversation import conversation_router
 from .client_credentials import ClientCredentials, is_client_token
 from .identity import ManagementPrincipal, Principal, TenantPrincipal
+from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
 from .illustration import Conditions, RateConditions, illustration, read_external
 from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
@@ -229,9 +231,10 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     app = FastAPI(lifespan=lifespan)
     identity_routes = APIRouter()
-    calculation_routes = APIRouter()
+    business_routes = APIRouter()
     # Tenant credentials can only reach routes registered with an explicit scope.
-    tenant_routes = (("identity:read", identity_routes), ("insurance:calculate", calculation_routes))
+    tenant_routes = (("identity:read", identity_routes), ("insurance:calculate", business_routes))
+    business = InsuranceService(product_service, lookup=illustration_lookup, documents=document_service)
     app.include_router(conversation_router(conversation_service, product_service, illustration_reader,
                                            illustration_lookup, illustration_rate_reader))
     started_at = time.monotonic()
@@ -387,30 +390,72 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             rules = await product_snapshot(product_id, illustration_reader)
             return await asyncio.to_thread(illustration_chat, product_id, rules, data, illustration_lookup)
 
-        @calculation_routes.post('/api/products/{product_id}/illustration')
+        @business_routes.post('/api/products/{product_id}/illustration')
         async def product_illustration(data: Conditions, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
             rules = await product_snapshot(product_id, illustration_reader)
             return illustration(product_id, rules, data, illustration_lookup)
 
-        @calculation_routes.post('/api/products/{product_id}/illustration/premium')
+        @business_routes.post('/api/products/{product_id}/illustration/premium')
         async def product_premium(data: RateConditions, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
             rules = await product_snapshot(product_id, illustration_rate_reader or illustration_reader)
-            _, output = await asyncio.to_thread(calculate_premium, product_id, rules, data, illustration_lookup)
+            _, output = await asyncio.to_thread(business.calculate, product_id, calculate_premium, data, snapshot=rules)
             return output
 
-        @calculation_routes.post('/api/products/{product_id}/illustration/years')
+        @business_routes.post('/api/products/{product_id}/illustration/years')
         async def product_illustration_years(data: YearsInput, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
             rules = await product_snapshot(product_id, illustration_reader)
-            _, output = await asyncio.to_thread(query_years, product_id, rules, data, illustration_lookup)
+            _, output = await asyncio.to_thread(business.calculate, product_id, query_years, data, snapshot=rules)
             return output
 
-        @calculation_routes.post('/api/products/{product_id}/illustration/full')
+        @business_routes.post('/api/products/{product_id}/illustration/full')
         async def product_illustration_full(data: Conditions, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
             rules = await product_snapshot(product_id, illustration_reader)
-            _, output = await asyncio.to_thread(full_illustration, product_id, rules, data, illustration_lookup)
+            _, output = await asyncio.to_thread(business.calculate, product_id, full_illustration, data, snapshot=rules)
             return output
 
     if product_service is not None:
+        @business_routes.get('/api/insurance/products')
+        def search_insurance_products(
+            principal: AuthenticatedPrincipal,
+            query: Annotated[str, Query(min_length=1, max_length=255)],
+            limit: Annotated[int, Query(ge=1, le=200)] = 10,
+            offset: Annotated[int | None, Query(ge=0)] = None,
+            company_id: Annotated[int | None, Query(gt=0)] = None,
+            status: Literal['on_sale', 'off_sale', 'disabled', 'stopped', 'unknown'] | None = None,
+        ):
+            try:
+                items = business.search_products(query.strip(), limit=limit, offset=offset,
+                                                 company_id=company_id, status=status)
+            except InvalidProductQuery as exc:
+                return JSONResponse(status_code=400, content={'code': 'validation_error', 'message': str(exc)})
+            return {'items': items}
+
+        @business_routes.get('/api/insurance/products/{product_id}')
+        def get_insurance_product(principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            row = business.get_product(product_id)
+            return dict(product_identity(row), company_id=row.get('companyId'),
+                        category=row.get('categoryName'), integration_status=row.get('integrationStatus'))
+
+        @business_routes.get('/api/insurance/products/{product_id}/materials')
+        def diagnose_product_materials(principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            return business.diagnose_product_materials(product_id)
+
+        @business_routes.post('/api/insurance/products/{product_id}/materials/read')
+        async def read_product_document(data: ProductDocumentRead, principal: AuthenticatedPrincipal,
+                                        product_id: int = Path(gt=0)):
+            if document_service is None:
+                return JSONResponse(status_code=503, content={
+                    'code': 'document_storage_unavailable', 'message': '资料服务未配置。',
+                })
+            result = await business.read_product_document(product_id, data)
+            if 'error' in result:
+                status = {
+                    'document_outside_product': 404, 'document_unavailable': 404,
+                    'document_storage_unavailable': 503, 'document_parse_failed': 422,
+                }.get(result['code'], 400)
+                return JSONResponse(status_code=status, content=result)
+            return result
+
         @app.get("/api/products")
         def list_products(
             companyId: int | None = Query(default=None, gt=0),

@@ -10,7 +10,7 @@
 
 独立网页与 WorkBuddy 共用的对话、历史、回合错误及持久化见[保险 Agent 对话 HTTP 契约](保险Agent对话HTTP契约.md)。
 
-- `GET /health` 免认证。其他请求使用 `Authorization: Bearer <凭证>`。内部访问令牌 `INTERNAL_API_TOKEN` 支持中台管理和现有业务调用。租户客户端凭证允许身份自查和四个直接试算入口（`illustration`、`illustration/premium`、`illustration/years`、`illustration/full`）。凭证缺失、无效、过期或已撤销返回 `401 unauthorized`。有效租户凭证访问管理、现有对话或未登记的入口时返回 `403 forbidden`。
+- `GET /health` 免认证。其他请求使用 `Authorization: Bearer <凭证>`。内部访问令牌 `INTERNAL_API_TOKEN` 支持中台管理和现有业务调用。租户客户端凭证允许身份自查、查询公开产品、读取归属原件正文及直接试算。凭证缺失、无效、过期或已撤销返回 `401 unauthorized`。有效租户凭证访问管理、现有对话或未登记的入口时返回 `403 forbidden`。
 - 租户主体由凭证绑定决定。租户请求的查询参数或身份标头不能指定租户、主体或客户端。试算请求体沿用现有字段校验，包含额外身份字段返回 `400 validation_error`。
 - FastAPI/Pydantic 参数错误统一为 `400 {code: "validation_error", message: "请求参数无效", details: [{path, message}]}`。业务错误的专用状态码见路由表。未捕获的数据库、Redis、MinIO 异常保持 HTTP 500，不伪装成业务错误码。
 - `not_found` 为统一 404 code；以下使用 `400 code` 等简写表示 HTTP 状态及 JSON `code`。所有数据库时间序列化为 UTC ISO 字符串（毫秒、`Z`）。
@@ -47,6 +47,10 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | --- | --- | --- | --- | --- | --- |
 | `GET /health` | 无；唯一免认证路由 | `200`：`status, service, version, timestamp` | 无业务错误；不受令牌约束 | 无；仅进程内生成 UTC 时间 | `test_api.py::test_health_is_public`; `test_api_process.py` |
 | `GET /api/insurance/identity` | Bearer 凭证 | `200`：`kind, tenant_id, principal_id, client_id, scopes` | `401 unauthorized`；`403 forbidden` | 只读凭证库；不返回凭证及摘要 | `test_tenant_identity.py` |
+| `GET /api/insurance/products` | 关键字 `query`，可选 `limit`、`offset`、`company_id`、`status` | `200` 返回候选产品 ID、名称、公司、备案号及销售状态 | `400 validation_error`，`401 unauthorized`，`403 forbidden` | 只读产品索引 | `test_insurance_mcp.py` |
+| `GET /api/insurance/products/:id` | 产品 ID | `200` 返回产品身份、分类、公司及资料接入状态 | `400 validation_error`，`404 not_found` | 只读产品资料 | `test_insurance_mcp.py` |
+| `GET /api/insurance/products/:id/materials` | 产品 ID | `200` 返回披露与获取状态、当前及历史原件引用 | `400 validation_error`，`404 not_found` | 只读已记录的资料信息 | `test_insurance_mcp.py` |
+| `POST /api/insurance/products/:id/materials/read` | 产品 ID 和正文 JSON 参数 `document_id`、可选 `page`、`section`、`offset` | `200` 返回原件版本与摘要、解析状态、正文引用或章节目录及游标 | `400 validation_error` 或页码/章节无效，`404` 为产品不存在或文档不可读或越出归属，`422 document_parse_failed`，`503 document_storage_unavailable` | 校验产品及文档归属，复用正式解析布局或按需解析，无持久写入 | `test_insurance_mcp.py`、`test_conversation_materials.py` |
 | `GET /api/system` | 无 | `200`：`service, version, python, uptimeSeconds` | 无业务错误 | 无 | `test_api.py::test_system_is_accessible_with_valid_token` |
 | `GET /api/categories` | 无 | `200 {source, items:[{code,name}]}`；5 个协会类别编码 | 无业务错误 | 无 | `test_api.py::test_categories_return_association_codes` |
 | `GET /api/companies` | 无 | `200 {items}`；公司含 `id,name,officialSiteUrl,documentEntryUrl,notes,createdAt,updatedAt` | 数据库异常为 500 | 产品库 `company` 只读，按 `id` 升序 | `test_company_api.py` 列表断言 |

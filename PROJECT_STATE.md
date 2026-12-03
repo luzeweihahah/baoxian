@@ -6,7 +6,7 @@
 
 ## 保险 Agent 双入口方向
 
-2026-12-03 用户调整双入口方向。默认 MCP 为外部 Agent 提供产品、资料、保费换算、指定年度查询及完整演示等业务能力，由客户端 Agent 组织答复。业务条件与结果按租户持久化，Hermes 对话按需启用并与业务能力解耦。现行 MCP 仍包含会话工具，租户改造尚未实施。调研与后续开发建议见 [MCP 能力与租户解耦方案](新开发/docs/0.项目整体/MCP能力与租户解耦方案.md)。下文的共享聊天续接为已完成的旧阶段记录，不再作为默认 MCP 的目标。
+2026-12-03 用户调整双入口方向。默认 MCP 为外部 Agent 提供产品、资料、保费换算、指定年度查询及完整演示等业务能力，由客户端 Agent 组织答复。已接入本机租户客户端凭证及独立业务入口。方案与结果持久化、Hermes 租户运行路由由后续票接入。调研与后续开发建议见 [MCP 能力与租户解耦方案](新开发/docs/0.项目整体/MCP能力与租户解耦方案.md)。
 
 本机 Orca Run `run_7bf99bd8736d` 已登记 [保险能力与多租户分票](新开发/docs/0.项目整体/保险能力与多租户分票.md)。用户要求先合并此前改动，再按分票继续开发。登记时 HEAD `153afad` 缺少工作树中的试算、资料和 SOUL 改动。基线结算及 Worker 使用的可检出版本以 `task_ff27743978e7` 回执为准。
 
@@ -22,7 +22,14 @@
 
 ## 保险 Agent 本机 MCP 入口
 
-安装后端的 `mcp` 可选依赖后，可从 stdio 客户端运行 `python -m baoxian_api.insurance_mcp`。会话工具为 `insurance_chat`、`list_insurance_conversations` 和 `read_insurance_conversation`。试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`。网关携带环境中的内部访问令牌转发至本机 HTTP 服务。网页与 MCP 的 `conversation_id` 直接使用同一个 Hermes 原生会话 ID。旧业务 ID 的链接已停用。 [配置与验证](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)
+安装后端的 `mcp` 可选依赖后，stdio 客户端运行 `python -m baoxian_api.insurance_mcp`，使用环境中的 `INSURANCE_MCP_CLIENT_TOKEN` 访问本机业务 HTTP。
+
+- 身份和产品工具为 `get_insurance_identity`、`search_insurance_products` 和 `get_insurance_product`。
+- 资料工具为 `diagnose_product_materials` 和 `read_product_document`。正文读取可复用已经保存且通过校验的解析布局。
+- 试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`。它们按显式产品与条件执行。
+- 可选助手以 `--assistant` 启动，调用明确配置的本机原对话 API，提供 `insurance_chat`、`list_insurance_conversations` 和 `read_insurance_conversation`。网页与该入口使用同一个 Hermes 原生 `conversation_id`。
+
+使用方式、HTTP 路径及输出见[配置与验证](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)。
 
 ## 产品利益演示工具
 

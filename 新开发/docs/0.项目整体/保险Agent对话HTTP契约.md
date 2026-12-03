@@ -143,23 +143,67 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 
 ## 本机 MCP 与 WorkBuddy
 
-先按上面的配置启动本机 API。从 `新开发/` 用将供 WorkBuddy 启动的 Python 安装官方 SDK 可选依赖。
+从 `新开发/` 用将供 WorkBuddy 启动的 Python 安装官方 SDK 可选依赖。
 
 ```powershell
 & .\.venv-python\Scripts\python.exe -m pip install './apps/backend-python[mcp]'
 ```
 
-在 WorkBuddy 的自定义连接器添加本机 stdio 配置。替换 `command` 为安装了可选依赖的 Python 绝对路径。通过 WorkBuddy 的凭据配置为子进程注入 `INTERNAL_API_TOKEN`，值与本机 API 相同。使用连接器包的 token 模式时，在 `token-schema.json` 中声明同名字段。模型凭据保留在 Hermes 执行环境中。 [WorkBuddy 连接器规范](https://open.workbuddy.cn/docs/connector)
+### 默认业务连接器
+
+签发本机客户端凭证，并将同一 SQLite 文件路径设为本机 API 的 `INSURANCE_IDENTITY_DB`。API 启动后即可使用业务连接器，Hermes Gateway 可按对话需求独立启停。
+
+```powershell
+& .\.venv-python\Scripts\python.exe -m baoxian_api.client_credentials --db C:/path/to/clients.sqlite3 issue local workbuddy --principal local-user
+```
+
+替换 `command` 为已安装可选依赖的 Python 绝对路径。在 WorkBuddy 自定义连接器的凭据配置里为子进程注入签发的 `INSURANCE_MCP_CLIENT_TOKEN`。采用连接器包 token 模式时，在 `token-schema.json` 中声明该字段。 [WorkBuddy 连接器规范](https://open.workbuddy.cn/docs/connector)
 
 ```json
 {
   "mcpServers": {
-    "insurance-agent": {
+    "insurance-business": {
       "type": "stdio",
       "command": "C:/path/to/新开发/.venv-python/Scripts/python.exe",
       "args": ["-m", "baoxian_api.insurance_mcp"],
       "env": {
         "INSURANCE_MCP_BASE_URL": "http://127.0.0.1:3001",
+        "INSURANCE_MCP_CLIENT_TOKEN": "${INSURANCE_MCP_CLIENT_TOKEN}"
+      },
+      "timeout": 300000
+    }
+  }
+}
+```
+
+`INSURANCE_MCP_BASE_URL` 默认是 `http://127.0.0.1:3001`。两个连接器都使用回环 IP、固定 HTTP API 路径和 MCP 标准输出，禁用代理和重定向。
+
+| MCP 工具 | 输入与结构化输出 | HTTP 入口 |
+| --- | --- | --- |
+| `get_insurance_identity` | 空参数，读回 tenant、principal、client 与 scopes | `GET /api/insurance/identity` |
+| `search_insurance_products` | `query` 和可选 `limit`、`offset`、`company_id`、`status`，返回产品候选及备案和销售状态 | `GET /api/insurance/products` |
+| `get_insurance_product` | `product_id`，返回名称、备案、分类、公司及销售与资料接入状态 | `GET /api/insurance/products/{product_id}` |
+| `diagnose_product_materials` | `product_id`，返回披露和资料状态、当前及历史原件引用 | `GET /api/insurance/products/{product_id}/materials` |
+| `read_product_document` | `product_id` 和 `request`，内含 `document_id` 及可选 `page`、`section`、`offset`。返回版本、哈希、解析状态、原页引文和正文或目录，用 `next_offset` 翻页 | `POST /api/insurance/products/{product_id}/materials/read` |
+| `calculate_insurance_premium` | `product_id`、`conditions`，返回保费、总保费、基本保额及费率换算 | `POST /api/products/{product_id}/illustration/premium` |
+| `query_insurance_years` | `product_id`、`query`，按 `years` 和 `metrics` 返回年度值与计算口径 | `POST /api/products/{product_id}/illustration/years` |
+| `insurance_illustration` | `product_id`、`conditions`，返回完整逐年演示及演示假设 | `POST /api/products/{product_id}/illustration/full` |
+
+除身份自查使用 `identity:read`，其余业务工具沿用本机凭证的 `insurance:calculate` 权限。正文读取优先复用已保存且核验通过的解析布局。缓存未命中时按需解析并随响应返回，不写入解析缓存。每次调用使用显式产品与条件，查阅资料或试算不创建对话。金额为十进制字符串或 `null`，现价显示一位小数。完整演示从第 1 保单年度起，源表有实值的第 0 年可单独查询。试算中的缺项通过 `status` 和 `missing` 返回。
+
+### 可选助手连接器
+
+需要延续本机网页对话时，另外添加下列 stdio 配置。设定 `INSURANCE_ASSISTANT_MCP_BASE_URL` 为本机原对话 API，并注入该 API 的 `INTERNAL_API_TOKEN`。这个入口在租户会话路由接通前沿用本机原对话归属及管理端凭证。
+
+```json
+{
+  "mcpServers": {
+    "insurance-assistant": {
+      "type": "stdio",
+      "command": "C:/path/to/新开发/.venv-python/Scripts/python.exe",
+      "args": ["-m", "baoxian_api.insurance_mcp", "--assistant"],
+      "env": {
+        "INSURANCE_ASSISTANT_MCP_BASE_URL": "http://127.0.0.1:3001",
         "INTERNAL_API_TOKEN": "${INTERNAL_API_TOKEN}"
       },
       "timeout": 300000
@@ -168,22 +212,17 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 }
 ```
 
-`INSURANCE_MCP_BASE_URL` 默认是 `http://127.0.0.1:3001`。自定义地址使用回环 IP 与端口。网关使用固定 API 路径，禁用代理和重定向。标准输出用于 MCP 消息。
-
 | MCP 工具 | 输入与用途 |
 | --- | --- |
 | `insurance_chat` | `request_id`、`message`，可选 `conversation_id`、`product_id`。提交新回合或按原输入重试 |
 | `list_insurance_conversations` | 可选 `limit`、`offset`。列出最近会话及当前产品和条件 |
 | `read_insurance_conversation` | `conversation_id`。读回会话回合与证据 |
-| `calculate_insurance_premium` | `product_id`、`conditions`。调用 `/premium` 换算保费和基本保额 |
-| `query_insurance_years` | `product_id`、`query`。调用 `/years` 查询指定年度及指标 |
-| `insurance_illustration` | `product_id`、`conditions`。调用 `/full` 生成逐年演示 |
 
-工具在 `structuredContent` 返回 HTTP JSON 对象，并同时提供 JSON 文本。保险对话的 `answer` 是按本轮问题生成的答复，指定的数值和年度行在 `result` 中读取。明确请求完整演示时，网页显示逐年表和演示假设。金额以一位小数展示现金价值，表从保单年度 1 开始，有实值的源表第 0 年现价单独显示。历史回执仍可读回。HTTP 202 以正常工具结果携带 `running` 回执。HTTP 错误标记为 MCP `isError` 并保留服务的错误对象或失败回合回执。连接失败或超时使用网关错误码 `service_unreachable` 或 `service_timeout`。
+两种入口的工具均在 `structuredContent` 返回 HTTP JSON 对象，并同时提供 JSON 文本。助手对话的 `answer` 为本轮答复，数值和年度行在 `result` 中读取。HTTP 202 以正常工具结果携带 `running` 回执。HTTP 错误标记为 MCP `isError` 并保留错误对象或失败回合回执。连接失败或超时使用 `service_unreachable` 或 `service_timeout`。
 
 从网页复制会话 ID，在 `insurance_chat` 输入该 ID、新请求 ID 和追问。原请求响应丢失时，用同一请求 ID 和原输入重试。断开 MCP 连接或重新启动子进程后，仍可使用同一会话 ID 续接，并在网页读回追加回合。
 
-从 `新开发/apps/backend-python/` 运行官方 SDK 客户端测试。测试启动独立的本机 HTTP 服务，使用隔离会话目录和受控模型回执。
+从 `新开发/apps/backend-python/` 运行官方 SDK 客户端测试。测试使用独立 HTTP 服务、临时客户端凭证、隔离会话目录及受控产品和原件。配置 `BAOXIAN_TEST_HERMES_SOURCE` 和 `BAOXIAN_TEST_HERMES_DEPS` 可同时运行启动并停止固定版 Gateway 的用例。Gateway 使用另一套 Python 时设置 `BAOXIAN_TEST_HERMES_PYTHON`。
 
 ```powershell
 & ..\..\.venv-python\Scripts\python.exe -m unittest discover -s tests -p test_insurance_mcp.py -v

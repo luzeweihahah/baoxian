@@ -1,28 +1,128 @@
-"""Local stdio adapter for the insurance conversation and illustration HTTP API."""
+"""Local stdio adapters for the insurance business and optional assistant HTTP APIs."""
 
+import argparse
 import asyncio
+from inspect import signature
 from ipaddress import ip_address
 import json
 import os
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 import httpx
 from mcp.server.fastmcp import FastMCP
-from mcp.types import CallToolResult, TextContent, ToolAnnotations
-from pydantic import Field, StringConstraints
+from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
+from pydantic import BaseModel, Field, StringConstraints
 
+from .client_credentials import is_client_token
+from .conversation_materials import ProductDocumentRead
+from .identity import TenantPrincipal
 from .illustration import Conditions, RateConditions
-from .illustration_tools import YearsInput
+from .illustration_tools import YearMetric, YearsInput
 
 
 _Handle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 _Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 _ProductId = Annotated[int, Field(strict=True, gt=0)]
+_Query = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+_SalesStatus = Literal['on_sale', 'off_sale', 'disabled', 'stopped', 'unknown']
 _READ_ONLY = ToolAnnotations(readOnlyHint=True)
 
 
-def _loopback_origin(value: str) -> httpx.URL:
+class ProductIdentity(BaseModel):
+    product_id: int
+    name: str
+    company: str | None
+    filing_number: str | None
+    sales_status: str | None
+
+
+class ProductSearchResult(BaseModel):
+    items: list[ProductIdentity]
+
+
+class ProductDetail(ProductIdentity):
+    company_id: int | None
+    category: str | None
+    integration_status: str | None
+
+
+class DocumentReference(BaseModel):
+    document_id: int
+    type: str
+    version_status: str
+    snapshot_id: int | None
+    source_url: str | None
+    download_url: str | None
+    fetched_at: str | None
+    file_url: str
+    snapshot_url: str | None
+
+
+class MaterialDiagnosis(BaseModel):
+    product_id: int
+    name: str
+    company: str | None
+    integration_status: str | None
+    association_records: list[dict]
+    materials: list[dict]
+    current_documents: list[DocumentReference]
+    historical_documents: list[DocumentReference]
+
+
+class DocumentContent(BaseModel):
+    product_id: int
+    document: DocumentReference
+    document_version_id: str
+    source_sha256: str
+    layout_sha256: str | None
+    page_count: int
+    parse_status: str
+    page: dict | None = None
+    section: dict | None = None
+    sections: list[dict] | None = None
+    chunks: list[dict] | None = None
+    next_offset: int | None
+    code: Literal['section_ambiguous', 'section_not_found'] | None = None
+
+
+class CalculationResult(BaseModel):
+    product_id: int
+    conditions: RateConditions
+    status: str
+    missing: list[str]
+
+
+class PremiumResult(CalculationResult):
+    annual_premium: str | None
+    basic_amount: str | None
+    total_premium: str | None
+    issue: str | None
+    rate_conversion: dict | None
+
+
+class YearsResult(CalculationResult):
+    conditions: Conditions
+    years: list[int]
+    metrics: list[YearMetric]
+    rows: list[dict[str, int | str | None]]
+    calculation: dict
+    table_keys: list | None = None
+    exit: dict | None = None
+
+
+class IllustrationResult(CalculationResult):
+    conditions: Conditions
+    display: Literal['full']
+    annual_premium: str | None
+    basic_amount: str | None
+    assumptions: list
+    rows: list[dict[str, int | str | None]]
+    table_keys: list | None = None
+    exit: dict | None = None
+
+
+def _loopback_origin(value: str, setting: str) -> httpx.URL:
     try:
         url = httpx.URL(value)
         if (url.scheme in {'http', 'https'} and not url.userinfo and url.path == '/'
@@ -30,7 +130,7 @@ def _loopback_origin(value: str) -> httpx.URL:
             return url
     except (ValueError, httpx.InvalidURL):
         pass
-    raise ValueError('INSURANCE_MCP_BASE_URL must be a loopback origin, e.g. http://127.0.0.1:3001')
+    raise ValueError(f'{setting} must be a loopback origin, e.g. http://127.0.0.1:3001')
 
 
 def _result(payload: dict, *, error: bool = False) -> CallToolResult:
@@ -45,31 +145,63 @@ def _error(code: str, message: str, **details) -> CallToolResult:
     return _result(dict(code=code, message=message, **details), error=True)
 
 
-def build_server(api: httpx.AsyncClient) -> FastMCP:
-    server = FastMCP('Insurance Agent', log_level='WARNING', instructions=(
+async def _forward(api: httpx.AsyncClient, method: str, path: str, **kwargs) -> CallToolResult:
+    try:
+        response = await api.request(method, path, **kwargs)
+    except httpx.TimeoutException:
+        return _error('service_timeout', '本机保险服务响应超时。')
+    except httpx.RequestError:
+        return _error('service_unreachable', '无法连接本机保险服务。')
+
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict) or response.is_redirect:
+        return _error('invalid_service_response', '本机保险服务返回了无法读取的响应。',
+                      http_status=response.status_code)
+    return _result(payload, error=not response.is_success)
+
+
+class BusinessMCP(FastMCP):
+    """Publish success schemas while passing HTTP error objects through as MCP errors."""
+
+    def __init__(self):
+        self.outputs: dict[str, type[BaseModel]] = {}
+        self.arguments: dict[str, set[str]] = {}
+        super().__init__('Insurance Business', log_level='WARNING', instructions=(
+            '用产品 ID 读取资料或独立试算。金额为十进制字符串，缺项保留为 null 并附状态。'
+            '现价显示一位小数，完整演示从第 1 保单年度起，源表第 0 年可单独查询。'
+        ))
+
+    def business_tool(self, output: type[BaseModel]):
+        def register(fn):
+            self.outputs[fn.__name__] = output
+            self.arguments[fn.__name__] = set(signature(fn).parameters)
+            return self.tool(annotations=_READ_ONLY)(fn)
+        return register
+
+    async def list_tools(self) -> list[Tool]:
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.inputSchema = dict(tool.inputSchema, additionalProperties=False)
+            tool.outputSchema = self.outputs[tool.name].model_json_schema()
+        return tools
+
+    async def call_tool(self, name: str, arguments: dict):
+        # FastMCP permits additional top-level arguments by default.
+        if name in self.arguments and arguments.keys() - self.arguments[name]:
+            return _error('validation_error', '请求包含未声明的参数。')
+        return await super().call_tool(name, arguments)
+
+
+def build_assistant_server(api: httpx.AsyncClient) -> FastMCP:
+    server = FastMCP('Insurance Assistant', log_level='WARNING', instructions=(
         '使用网页或本工具返回的 conversation_id 续接会话。为每个新输入生成 request_id。'
         '响应丢失时保留原输入和请求 ID 重试。可先读回会话历史。'
         '按所问展示数值，并保留 answer 中与结果有关的条件、计算基数和换算步骤。'
-        '直接试算时按问题选择保费换算、指定年度查询或完整演示工具。'
         '现金价值显示一位小数。完整逐年表从保单年度 1 开始，源表第 0 年现价可单独显示。'
     ))
-
-    async def forward(method: str, path: str, **kwargs) -> CallToolResult:
-        try:
-            response = await api.request(method, path, **kwargs)
-        except httpx.TimeoutException:
-            return _error('service_timeout', '本机保险服务响应超时。请查历史或使用相同请求 ID 和原输入重试。')
-        except httpx.RequestError:
-            return _error('service_unreachable', '无法连接本机保险服务。')
-
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = None
-        if not isinstance(payload, dict) or response.is_redirect:
-            return _error('invalid_service_response', '本机保险服务返回了无法读取的响应。',
-                          http_status=response.status_code)
-        return _result(payload, error=not response.is_success)
 
     @server.tool()
     async def insurance_chat(
@@ -81,7 +213,7 @@ def build_server(api: httpx.AsyncClient) -> FastMCP:
         """提交保险对话回合。省略会话 ID 开始新会话，传入已有 ID 续接。每个新输入使用新的请求 ID。
         answer 是保险助手的答复，包含该问题所需的计算过程。result 是本轮试算数据。用户明确要求完整演示时，result.display 为 full。
         """
-        return await forward('POST', '/api/insurance/chat', json={
+        return await _forward(api, 'POST', '/api/insurance/chat', json={
             'request_id': request_id, 'message': message,
             'conversation_id': conversation_id, 'product_id': product_id,
         })
@@ -92,37 +224,79 @@ def build_server(api: httpx.AsyncClient) -> FastMCP:
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> CallToolResult:
         """按最近更新时间列出本机用户的保险会话，支持分页。"""
-        return await forward('GET', '/api/insurance/conversations', params={'limit': limit, 'offset': offset})
+        return await _forward(api, 'GET', '/api/insurance/conversations', params={'limit': limit, 'offset': offset})
 
     @server.tool(annotations=_READ_ONLY)
     async def read_insurance_conversation(conversation_id: _Handle) -> CallToolResult:
         """读取指定保险会话的全部回合、试算、证据和失败状态。"""
         if conversation_id in {'.', '..'} or '/' in conversation_id or '\\' in conversation_id:
             return _error('validation_error', '会话 ID 必须是单一标识。')
-        return await forward('GET', '/api/insurance/conversations/' + quote(conversation_id, safe=''))
-
-    @server.tool(annotations=_READ_ONLY)
-    async def calculate_insurance_premium(product_id: _ProductId, conditions: RateConditions) -> CallToolResult:
-        """用投保年龄、性别、交费年限及已知保额或保费换算，返回保费、总保费、基本保额和费率口径。"""
-        return await forward('POST', f'/api/products/{product_id}/illustration/premium',
-                             json=conditions.model_dump(mode='json'))
-
-    @server.tool(annotations=_READ_ONLY)
-    async def query_insurance_years(product_id: _ProductId, query: YearsInput) -> CallToolResult:
-        """查询明确指定的保单年度及指标，返回逐个年度的值与计算口径。趸交的 payment_years 为 1。"""
-        return await forward('POST', f'/api/products/{product_id}/illustration/years',
-                             json=query.model_dump(mode='json'))
-
-    @server.tool(annotations=_READ_ONLY)
-    async def insurance_illustration(product_id: _ProductId, conditions: Conditions) -> CallToolResult:
-        """按产品 ID 和试算条件直接生成完整逐年演示。用户要求完整演示时使用；此调用不创建会话。"""
-        return await forward('POST', f'/api/products/{product_id}/illustration/full',
-                             json=conditions.model_dump(mode='json'))
+        return await _forward(api, 'GET', '/api/insurance/conversations/' + quote(conversation_id, safe=''))
 
     return server
 
 
-async def _run(origin: httpx.URL, token: str) -> None:
+def build_server(api: httpx.AsyncClient) -> FastMCP:
+    server = BusinessMCP()
+
+    @server.business_tool(TenantPrincipal)
+    async def get_insurance_identity() -> CallToolResult:
+        """读取当前客户端凭证绑定的租户、主体、客户端及权限。"""
+        return await _forward(api, 'GET', '/api/insurance/identity')
+
+    @server.business_tool(ProductSearchResult)
+    async def search_insurance_products(
+        query: _Query,
+        limit: Annotated[int, Field(strict=True, ge=1, le=200)] = 10,
+        offset: Annotated[int, Field(strict=True, ge=0)] | None = None,
+        company_id: _ProductId | None = None,
+        status: _SalesStatus | None = None,
+    ) -> CallToolResult:
+        """按名称关键字查公开产品，可按公司及销售状态筛选和分页。返回产品 ID、公司、备案号及销售状态。"""
+        params = dict(query=query, limit=limit, offset=offset, company_id=company_id, status=status)
+        return await _forward(api, 'GET', '/api/insurance/products',
+                              params={key: value for key, value in params.items() if value is not None})
+
+    @server.business_tool(ProductDetail)
+    async def get_insurance_product(product_id: _ProductId) -> CallToolResult:
+        """读取指定产品的确认名称、备案、分类、销售与资料接入状态。"""
+        return await _forward(api, 'GET', f'/api/insurance/products/{product_id}')
+
+    @server.business_tool(MaterialDiagnosis)
+    async def diagnose_product_materials(product_id: _ProductId) -> CallToolResult:
+        """读取产品资料状态、披露与获取记录、当前及历史原件引用。"""
+        return await _forward(api, 'GET', f'/api/insurance/products/{product_id}/materials')
+
+    @server.business_tool(DocumentContent)
+    async def read_product_document(product_id: _ProductId, request: ProductDocumentRead) -> CallToolResult:
+        """读取归属产品的条款或说明书 PDF。按物理页码、章节及 offset 读正文和原页引文；省略页和章节列出目录。
+        返回解析状态、原件摘要与版本。复用已保存且校验通过的布局；缓存未命中按需解析，结果随响应返回。
+        """
+        return await _forward(api, 'POST', f'/api/insurance/products/{product_id}/materials/read',
+                              json=request.model_dump(mode='json'))
+
+    @server.business_tool(PremiumResult)
+    async def calculate_insurance_premium(product_id: _ProductId, conditions: RateConditions) -> CallToolResult:
+        """用投保年龄、性别、交费年限及已知保额或保费换算，返回保费、总保费、基本保额和费率口径。"""
+        return await _forward(api, 'POST', f'/api/products/{product_id}/illustration/premium',
+                              json=conditions.model_dump(mode='json'))
+
+    @server.business_tool(YearsResult)
+    async def query_insurance_years(product_id: _ProductId, query: YearsInput) -> CallToolResult:
+        """查询明确指定的保单年度及指标，返回逐个年度的值与计算口径。趸交的 payment_years 为 1。"""
+        return await _forward(api, 'POST', f'/api/products/{product_id}/illustration/years',
+                              json=query.model_dump(mode='json'))
+
+    @server.business_tool(IllustrationResult)
+    async def insurance_illustration(product_id: _ProductId, conditions: Conditions) -> CallToolResult:
+        """按产品 ID 和试算条件返回完整逐年演示、适用的给付和演示假设。"""
+        return await _forward(api, 'POST', f'/api/products/{product_id}/illustration/full',
+                              json=conditions.model_dump(mode='json'))
+
+    return server
+
+
+async def _run(origin: httpx.URL, token: str, *, assistant: bool) -> None:
     async with httpx.AsyncClient(
         base_url=origin,
         headers={'Authorization': f'Bearer {token}'},
@@ -130,18 +304,30 @@ async def _run(origin: httpx.URL, token: str) -> None:
         trust_env=False,
         follow_redirects=False,
     ) as api:
-        await build_server(api).run_stdio_async()
+        server = build_assistant_server(api) if assistant else build_server(api)
+        await server.run_stdio_async()
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--assistant', action='store_true', help='serve the configured local assistant')
+    args = parser.parse_args()
     try:
-        origin = _loopback_origin(os.environ.get('INSURANCE_MCP_BASE_URL', 'http://127.0.0.1:3001'))
-        token = os.environ.get('INTERNAL_API_TOKEN', '')
-        if not token or any(not 33 <= ord(character) <= 126 for character in token):
-            raise ValueError('INTERNAL_API_TOKEN must be set to a valid bearer token')
+        if args.assistant:
+            setting = 'INSURANCE_ASSISTANT_MCP_BASE_URL'
+            origin = _loopback_origin(os.environ.get(setting, ''), setting)
+            token = os.environ.get('INTERNAL_API_TOKEN', '')
+            if not token or is_client_token(token) or any(not 33 <= ord(character) <= 126 for character in token):
+                raise ValueError('INTERNAL_API_TOKEN must be set to the local assistant API token')
+        else:
+            setting = 'INSURANCE_MCP_BASE_URL'
+            origin = _loopback_origin(os.environ.get(setting, 'http://127.0.0.1:3001'), setting)
+            token = os.environ.get('INSURANCE_MCP_CLIENT_TOKEN', '')
+            if not is_client_token(token):
+                raise ValueError('INSURANCE_MCP_CLIENT_TOKEN must be set to an issued client credential')
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    asyncio.run(_run(origin, token))
+    asyncio.run(_run(origin, token, assistant=args.assistant))
 
 
 if __name__ == '__main__':
