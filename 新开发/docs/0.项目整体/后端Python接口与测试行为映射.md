@@ -10,7 +10,7 @@
 
 独立网页与 WorkBuddy 共用的对话、历史、回合错误及持久化见[保险 Agent 对话 HTTP 契约](保险Agent对话HTTP契约.md)。
 
-- `GET /health` 免认证。其他请求使用 `Authorization: Bearer <凭证>`。内部访问令牌 `INTERNAL_API_TOKEN` 支持中台管理和现有业务调用。租户客户端凭证允许身份自查、查询公开产品、读取归属原件正文及直接试算。凭证缺失、无效、过期或已撤销返回 `401 unauthorized`。有效租户凭证访问管理、现有对话或未登记的入口时返回 `403 forbidden`。
+- `GET /health` 免认证。其他请求使用 `Authorization: Bearer <凭证>`。内部访问令牌 `INTERNAL_API_TOKEN` 支持中台管理和现有业务调用。租户客户端凭证允许身份自查、查询公开产品、读取归属原件正文及直接试算。配置租户运行表后，租户凭证可访问本主体的会话。凭证缺失、无效、过期或已撤销返回 `401 unauthorized`。有效租户凭证访问管理或未向租户开放的入口时返回 `403 forbidden`。
 - 租户主体由凭证绑定决定。租户请求的查询参数或身份标头不能指定租户、主体或客户端。试算请求体沿用现有字段校验，包含额外身份字段返回 `400 validation_error`。
 - FastAPI/Pydantic 参数错误统一为 `400 {code: "validation_error", message: "请求参数无效", details: [{path, message}]}`。业务错误的专用状态码见路由表。未捕获的数据库、Redis、MinIO 异常保持 HTTP 500，不伪装成业务错误码。
 - `not_found` 为统一 404 code；以下使用 `400 code` 等简写表示 HTTP 状态及 JSON `code`。所有数据库时间序列化为 UTC ISO 字符串（毫秒、`Z`）。
@@ -63,9 +63,11 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | `POST /api/products/:id/illustration/years` | 试算条件、必填年度数组、可选指标数组 | `200` 返回指定年度的指标、适用退出给付和相关换算 | `400 validation_error`、`404 not_found` | 读产品及试算资料，按指定年度计算，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
 | `POST /api/products/:id/illustration/full` | 试算条件与可选退出时点 | `200` 返回逐年演示、演示假设与适用退出给付 | `400 validation_error`、`404 not_found` | 读产品及试算资料，生成完整年度表，无写入 | `test_insurance_mcp.py` |
 | `POST /api/products/:id/illustration/chat` | 问题及当前条件 | `200` 返回 Hermes 答复及此次试算 | 未配置提供方 503 | 读取同一资料快照，调用配置的模型服务 | `test_illustration_hermes.py` |
-| `POST /api/insurance/chat` | 消息、请求键、可选会话及产品 ID | `200` 完成回执，`202` 执行中回执 | 400、404、409、503，见对话 HTTP 契约 | 保存本地 Hermes 历史和应用回执，按需读取目录、公式、费率与证据 | `test_insurance_conversation.py`、`test_insurance_conversation_hermes.py` |
-| `GET /api/insurance/conversations` | `limit`、`offset` | `200` 会话列表 | 400、503 | 读取本地已归属会话 | `test_insurance_conversation.py` |
-| `GET /api/insurance/conversations/:id` | 会话 ID | `200` 会话与回合历史 | 404、503 | 读取本地回执，确认孤立执行态后标为中断 | `test_insurance_conversation.py`、`test_insurance_conversation_hermes.py` |
+| `POST /api/insurance/chat` | 消息、请求键、可选会话 ID，以及可选的产品 ID 或方案 ID 与修订。可用 `Accept: text/event-stream` 请求流式响应 | `200` 完成回执，`202` 执行中回执。流式响应包含回合结果 | 400、404、409、503，见对话 HTTP 契约 | 保存本地 Hermes 历史和应用回执，按需读取目录、公式、费率与证据 | `test_insurance_conversation.py`、`test_insurance_conversation_hermes.py` |
+| `GET /api/insurance/conversations` | `limit`、`offset` | `200` 本主体的会话列表 | 400、503 | 读取已归属会话，租户会话使用对应运行目录 | `test_insurance_conversation.py`、`test_insurance_gateway.py` |
+| `GET /api/insurance/conversations/:id` | 会话 ID | `200` 会话与回合历史 | 404 会话不存在或不归属当前主体，503 | 读取本地回执及原生历史。同步 Gateway 回合状态或恢复已中断的嵌入式回合 | `test_insurance_conversation.py`、`test_insurance_conversation_hermes.py`、`test_insurance_gateway.py` |
+| `GET /api/insurance/conversations/{conversation_id}/turns/{turn_id}/events` | 会话 ID、应用回执中的回合 ID、可选 `Last-Event-ID` | `200 text/event-stream` 转发原生回合事件，可按序号续订 | `400 validation_error`、`404 turn_not_found`、尚未绑定原生回合时 `409 events_unavailable`、`503 conversation_unavailable` | 校验会话和回合归属，订阅对应 Gateway 的原生事件 | `test_insurance_gateway_native.py`、`test_insurance_gateway.py` |
+| `POST /api/insurance/conversations/{conversation_id}/turns/{turn_id}/cancel` | 会话 ID、应用回执中的回合 ID | `200` 回合已结算，`202` 等待结算。返回 `turn_id` 与当前 `status` | `404 turn_not_found`、`503 conversation_unavailable` | 校验会话和回合归属，为执行中的回合保存取消请求并转发至对应 Gateway | `test_insurance_gateway_native.py`、`test_insurance_gateway.py` |
 | `GET /api/products/:id` | 路径 `id>0` | `200`：产品完整字段及四类 `materials`、当前 `sources`、历史 `history` | `400 validation_error`; `404 not_found` | 读取产品库产品/文档和运行库资料状态/快照；无写入 | `test_product_api.py::test_product_detail_combines_materials_and_missing_returns_404`, `test_detail_exposes_current_and_historical_sources_with_snapshot` |
 | `PATCH /api/products/:id` | 路径 `id>0`；body 至少一个非 null：`name`（trim 后 1–255）、`salesStatus`（同列表枚举）、`correctionNote`（trim 后≤2000） | `200`：更新后的产品详情 | `400 validation_error`; `404 not_found` | 仅写产品库确认字段 `confirmed_name/confirmed_sales_status/correction_note/confirmed_*`；不改采集来源值，不入队 | `test_product_api.py::test_correction_preserves_collected_values_and_filters_confirmed_values`, `test_correction_rejects_invalid_or_empty_input` |
 | `GET /api/index-overview` | 无 | `200 {items}`；5 类的 `code,name,status,productCount,cycle,nextPage,completedPages,completedAt,updatedAt,latestCompletedAt,reportedTotal,latestTask` | 产品服务未装配时 `503`（生产工厂会装配） | 读运行库进度/任务和产品库分类计数；无写入 | `test_api.py::test_index_overview_combines_progress_tasks_and_counts`, `test_product_api.py::test_index_overview_reads_actual_product_and_progress_tables` |

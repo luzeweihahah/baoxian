@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from baoxian_api.agent_runtime.gateway_client import GatewayClient
 from baoxian_api.app import create_app
+from baoxian_api.client_credentials import ClientCredentials
 from baoxian_api.insurance_conversation import ConversationService, TurnInput, TurnStream
 from baoxian_api.insurance_gateway import GatewayConversationService
 from test_insurance_conversation import ControlledRunner, Products, lookup, read
@@ -121,6 +122,41 @@ class GatewayConversationTest(unittest.TestCase):
             self.assertEqual(follow.json()['conversation_id'], cid)
             self.assertEqual(follow.json()['result']['exit']['amount'], '1838.28')
         self.assertEqual(self.requests, [])
+
+    def test_tenant_conversation_routes_reject_other_tenants_and_owners(self):
+        self.drop_ack = False
+        tenants = {tenant: GatewayConversationService(self.path / tenant, self.gateway, tenant_id=tenant,
+                                                      runtime_id=tenant, wait_seconds=0)
+                   for tenant in ('a', 'b')}
+        credentials = ClientCredentials(self.path / 'credentials.sqlite3')
+        app = create_app(internal_api_token='test', client_credentials=credentials,
+                         tenant_conversations=lambda principal: tenants[principal.tenant_id].for_principal(principal))
+        owner = credentials.issue('a', 'owner', 'web')
+        other_tokens = (credentials.issue('b', 'owner', 'web'), credentials.issue('a', 'peer', 'peer-web'))
+        with TestClient(app, headers={'Authorization': f'Bearer {owner}'}) as client:
+            chat = '/api/insurance/chat'
+            conversations = '/api/insurance/conversations'
+            pending = client.post(chat, json={'request_id': 'first', 'message': '试算'})
+            self.assertEqual(pending.status_code, 202, pending.text)
+            receipt = pending.json()
+            cid = receipt['conversation_id']
+            conversation = f'{conversations}/{cid}'
+            turn = f'{conversation}/turns/{receipt["turn_id"]}'
+            for token in other_tokens:
+                headers = {'Authorization': f'Bearer {token}'}
+                self.assertEqual(client.get(conversations, headers=headers).json(), {'items': []})
+                self.assertEqual(client.get(conversation, headers=headers).status_code, 404)
+                self.assertEqual(client.get(f'{turn}/events', headers=headers).status_code, 404)
+                self.assertEqual(client.post(f'{turn}/cancel', headers=headers).status_code, 404)
+                payload = {'request_id': 'foreign', 'message': '续聊', 'conversation_id': cid}
+                for accept in ('application/json', 'text/event-stream'):
+                    response = client.post(chat, json=payload, headers={**headers, 'Accept': accept})
+                    self.assertEqual(response.status_code, 404, response.text)
+            self.assertEqual(len(self.requests), 1)
+            self.assertFalse(self.stopped.is_set())
+            self.assertEqual(client.get(conversation).status_code, 200)
+            self.assertEqual(client.post(f'{turn}/cancel').json()['status'], 'interrupted')
+            self.assertTrue(self.stopped.is_set())
 
     def test_stream_disconnect_stops_its_native_run(self):
         self.drop_ack = False

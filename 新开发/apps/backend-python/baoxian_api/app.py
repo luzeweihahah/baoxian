@@ -245,7 +245,6 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     if quote_cases is not None:
         mount_quote_cases(business_routes, quote_cases, business, illustration_reader,
                           illustration_rate_reader or illustration_reader)
-    app.include_router(conversations)
     started_at = time.monotonic()
 
     @app.exception_handler(RequestValidationError)
@@ -753,6 +752,6 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
                 task['products'] = [{'id': product['id'], 'name': product['confirmedName'] if product['confirmedName'] is not None else product['name'], 'companyName': product['companyName'], 'salesStatus': product['confirmedSalesStatus'] if product['confirmedSalesStatus'] is not None else product['salesStatus']} for product in products if product['id'] in ids]
             return task
 
-    for _, router in tenant_routes:
+    for router in (identity_routes, business_routes, conversations):
         app.include_router(router)
     return app

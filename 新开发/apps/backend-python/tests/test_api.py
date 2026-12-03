@@ -1,4 +1,5 @@
 import unittest
+import warnings
 
 from fastapi.testclient import TestClient
 
@@ -107,6 +108,12 @@ class ApiTests(unittest.TestCase):
         from baoxian_api.main import build_from_env
         app = build_from_env({'INTERNAL_API_TOKEN': 'token', 'DATABASE_URL': 'mysql://localhost/product', 'CRAWL_DATABASE_URL': 'mysql://localhost/crawl', 'REDIS_URL': 'redis://localhost'})
         self.assertIn(('/api/index-refresh/check', 'POST'), {(route.path, method) for route in app.routes for method in getattr(route, 'methods', set())})
+
+    def test_conversation_routes_are_registered_once_with_or_without_tenants(self):
+        for tenant_lookup in (None, lambda principal: None):
+            with self.subTest(tenants_enabled=tenant_lookup is not None), warnings.catch_warnings():
+                warnings.filterwarnings('error', message='Duplicate Operation ID')
+                create_app(internal_api_token='local-fixture', tenant_conversations=tenant_lookup).openapi()
 
     def test_running_factory_matches_documented_http_contract(self):
         import re
