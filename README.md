@@ -7,3 +7,4 @@
 
 - [安装、启动和测试](新开发/README.md)
 - [项目状态与实际验收范围](PROJECT_STATE.md)
+- [现行契约与历史验收索引](新开发/docs/README.md)

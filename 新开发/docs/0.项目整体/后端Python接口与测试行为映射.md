@@ -62,6 +62,7 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | `POST /api/products/:id/illustration/premium` | 投保年龄、性别、交费年数、保额或保费、有发布费率依据时的最长护理给付期 `care_max_years` | `200` 返回保费、计划总保费、基本保额、适用费率及状态 | `400 validation_error`、`404 not_found` | 读产品及归一费率，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
 | `POST /api/products/:id/illustration/years` | 试算条件（含适用的 care_max_years）、必填年度数组、可选指标数组 | `200` 返回指定年度的指标、适用退出给付和相关换算 | `400 validation_error`、`404 not_found` | 读产品及试算资料，按指定年度计算，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
 | `POST /api/products/:id/illustration/full` | 试算条件与可选退出时点 | `200` 返回逐年演示、演示假设与适用退出给付 | `400 validation_error`、`404 not_found` | 读产品及试算资料，生成完整年度表，无写入 | `test_insurance_mcp.py` |
+| `POST /api/products/:id/illustration/benefits` | 责任组及已核实的保单事实 | `200` 返回正式公式、命中分支、给付金额或缺项及其证据 | 请求校验错误 400，产品不存在 404 | 读产品及同版试算资料，无写入 | `test_benefits.py` |
 | `POST /api/products/:id/illustration/chat` | 问题及当前条件 | `200` 返回 Hermes 答复及此次试算 | 未配置提供方 503 | 读取同一资料快照，调用配置的模型服务 | `test_illustration_hermes.py` |
 | `GET /api/dividends/disclosures` | 内部令牌 | `200 {items}` 返回本批官网公告键、来源、公司和报告期类型 | `401 unauthorized`，`403 forbidden` | 读取随应用发布的来源目录 | `test_api.py`、`test_dividends.py` |
 | `GET /api/dividends/disclosures/{key}` | 来源键，可选 `source_mode=auto/live/snapshot` 和精确的 `product_name` | `200` 返回公告行、批次、周年日区间、分类实现率和来源哈希 | `404 disclosure_source_unknown`，`503` 附原站或快照不可读原因 | 只读登记官网或本机已留存的 HTML | `test_api.py`、`test_dividends.py` |

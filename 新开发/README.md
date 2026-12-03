@@ -4,7 +4,7 @@
 > 适用日期：2026-11-19
 > 不要据此实施：否
 
-现行后端 API 和 Worker 使用 Python，前端使用 TypeScript。项目范围、验收边界及未决问题以 [PROJECT_STATE.md](../PROJECT_STATE.md) 为准。
+现行后端 API 和 Worker 使用 Python，前端使用 TypeScript。项目范围、验收边界及未决问题见 [PROJECT_STATE.md](../PROJECT_STATE.md)。业务契约与验收记录见[开发文档](docs/README.md)。
 
 ## 运行与测试
 
@@ -18,9 +18,9 @@
 - 前端测试：`pnpm test`；类型检查：`pnpm typecheck`；构建：`pnpm build:web`。
 - 后端完整测试：进入 `apps/backend-python`，运行 `..\..\.venv-python\Scripts\python.exe -m unittest discover -s tests -v`。集成测试需要隔离 MySQL、Redis 和 MinIO；运行前核对目标资源。
 - Worker 会消费配置队列并注册周期任务；启动前核对 `.env`、在途任务和计划。`ASSOCIATION_SOURCE=fixture` 使用本地样本，默认 `real` 访问协会来源。
-- [接口与副作用映射](docs/0.项目整体/后端Python接口与测试行为映射.md)记录 API 契约；友邦和国寿真实来源覆盖及浏览器验收仍待完成。
+- API 契约见[接口与副作用映射](docs/0.项目整体/后端Python接口与测试行为映射.md)。友邦和国寿的试点结果及剩余覆盖缺口见[产品接入与会话联验](docs/1.信息接入与资料获取/产品接入与会话联验.md)。
 
-正在实施[协会索引与官网原件衔接](docs/1.信息接入与资料获取/协会索引与官网原件衔接规格.md)。协会详情用于补齐备案号和四类披露清单，保司官网负责原件获取。下文的协会 OCR 试点记录可用于条款身份取证及解析能力参考。
+协会详情用于补齐备案号和四类披露清单，保司官网负责原件获取。范围和归属规则见[协会索引与官网原件衔接](docs/1.信息接入与资料获取/协会索引与官网原件衔接规格.md)。下文的协会 OCR 试点记录可用于条款身份取证及解析能力参考。
 
 ## 保险 Agent 对话
 
