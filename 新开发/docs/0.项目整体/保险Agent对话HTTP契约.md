@@ -188,8 +188,24 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 | `calculate_insurance_premium` | `product_id`、`conditions`，返回保费、总保费、基本保额及费率换算 | `POST /api/products/{product_id}/illustration/premium` |
 | `query_insurance_years` | `product_id`、`query`，按 `years` 和 `metrics` 返回年度值与计算口径 | `POST /api/products/{product_id}/illustration/years` |
 | `insurance_illustration` | `product_id`、`conditions`，返回完整逐年演示及演示假设 | `POST /api/products/{product_id}/illustration/full` |
+| `create_insurance_case` | `product_id`、`conditions`、`request_id`，创建第 1 版 | `POST /api/insurance/cases` |
+| `list_insurance_cases` | 可选 `limit`、`offset`，列出当前主体的各方案最新版本 | `GET /api/insurance/cases` |
+| `read_insurance_case` | `case_id` 和可选 `revision`，省略版本时读取最新版本 | `GET /api/insurance/cases/{case_id}` |
+| `update_insurance_case` | `case_id`、`expected_revision`、`product_id`、`conditions`、`request_id`，生成新版本 | `PUT /api/insurance/cases/{case_id}` |
+| `save_insurance_result` | `case_id`、`revision`、`calculation`、`request_id`，返回已保存的 `result_id` 及计算回执 | `POST /api/insurance/results` |
+| `read_insurance_result` | `result_id`，读回存档的输入、方案版本、演示数据版本及输出 | `GET /api/insurance/results/{result_id}` |
 
-除身份自查使用 `identity:read`，其余业务工具沿用本机凭证的 `insurance:calculate` 权限。正文读取优先复用已保存且核验通过的解析布局。缓存未命中时按需解析并随响应返回，不写入解析缓存。每次调用使用显式产品与条件，查阅资料或试算不创建对话。金额为十进制字符串或 `null`，现价显示一位小数。完整演示从第 1 保单年度起，源表有实值的第 0 年可单独查询。试算中的缺项通过 `status` 和 `missing` 返回。
+除身份自查使用 `identity:read`，其余业务工具沿用本机凭证的 `insurance:calculate` 权限。正文读取优先复用已保存且核验通过的解析布局。缓存未命中时按需解析并随响应返回，不写入解析缓存。查阅资料、试算和保存方案均独立于 Hermes 对话。金额为十进制字符串或 `null`，现价显示一位小数。完整演示从第 1 保单年度起，源表有实值的第 0 年可单独查询。试算中的缺项通过 `status` 和 `missing` 返回。
+
+#### 方案版本和结果
+
+三个试算工具也接受 `case_id` 和 `revision`，此时省略显式产品和条件。指定年度工具另传 `years` 与可选 `metrics`。HTTP 使用 `POST /api/insurance/case-calculations`，请求包含 `case_id`、`revision` 和 `calculation`。其中 `calculation.kind` 可取 `premium`、`years` 或 `full`。使用 `years` 时在同一对象内传 `years` 与可选 `metrics`。两种试算方式都是只读调用。
+
+更新请求提供完整的产品与条件快照。省略的条件使用默认值，切换产品时按本次提交的条件创建修订。旧版本保留，提交过期版本返回 HTTP 409 `revision_conflict` 和 `current_revision`。创建、更新和保存按已认证租户、主体、客户端及操作划分 `request_id` 作用域。同一作用域内以相同参数重试会读回原回执，用于不同参数则返回 HTTP 409 `request_conflict`。
+
+保存使用相同的 `calculation` 结构。服务端读取指定版本并计算，保存方案条件、计算参数、结构化结果、引擎和本次实际读取的数据快照摘要，以及适用的费率与现价来源。原始保存结果在条件或数据更新后仍可用 `result_id` 读回。
+
+配置 `INSURANCE_IDENTITY_DB` 后，API 会初始化业务 SQLite。默认将凭证库文件的扩展名换成 `.quotes.sqlite3` 并放在同一目录，可用 `INSURANCE_BUSINESS_DB` 指定路径。重启时使用同一文件。同租户同主体的客户端共享方案和结果，其他主体与租户读取时返回 HTTP 404。以上方案与结果接口均要求租户客户端凭证。
 
 ### 可选助手连接器
 

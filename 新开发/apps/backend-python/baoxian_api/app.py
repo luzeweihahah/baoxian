@@ -29,6 +29,8 @@ from .insurance_conversation import conversation_router
 from .client_credentials import ClientCredentials, is_client_token
 from .identity import ManagementPrincipal, Principal, TenantPrincipal
 from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
+from .quote_cases import CaseError, QuoteCases
+from .quote_case_routes import mount_quote_cases
 from .illustration import Conditions, RateConditions, illustration, read_external
 from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
@@ -213,7 +215,8 @@ class ScheduleUpdate(BaseModel):
 
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
-               conversation_service=None, client_credentials: ClientCredentials | None = None) -> FastAPI:
+               conversation_service=None, client_credentials: ClientCredentials | None = None,
+               quote_cases: QuoteCases | None = None) -> FastAPI:
     if not internal_api_token or is_client_token(internal_api_token):
         raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
     management = ManagementPrincipal()
@@ -235,6 +238,9 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     # Tenant credentials can only reach routes registered with an explicit scope.
     tenant_routes = (("identity:read", identity_routes), ("insurance:calculate", business_routes))
     business = InsuranceService(product_service, lookup=illustration_lookup, documents=document_service)
+    if quote_cases is not None:
+        mount_quote_cases(business_routes, quote_cases, business, illustration_reader,
+                          illustration_rate_reader or illustration_reader)
     app.include_router(conversation_router(conversation_service, product_service, illustration_reader,
                                            illustration_lookup, illustration_rate_reader))
     started_at = time.monotonic()
@@ -242,6 +248,10 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, error: RequestValidationError):
         return JSONResponse(status_code=400, content={"code": "validation_error", "message": "请求参数无效", "details": [{"path": ".".join(str(part) for part in issue["loc"] if part not in ("body", "path", "query")), "message": issue["msg"]} for issue in error.errors()]})
+
+    @app.exception_handler(CaseError)
+    async def quote_case_error(request: Request, error: CaseError):
+        return JSONResponse(status_code=error.status, content=error.payload)
 
     @app.exception_handler(ReviewItemNotFoundError)
     async def review_not_found(request: Request, error: ReviewItemNotFoundError):

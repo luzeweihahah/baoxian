@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager, closing
+from copy import deepcopy
 from datetime import timedelta
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from threading import Thread
+from threading import Barrier, Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -20,7 +21,9 @@ import uvicorn
 from baoxian_api.app import create_app
 from baoxian_api.client_credentials import ClientCredentials
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
+from baoxian_api.quote_cases import QuoteCases
 from test_conversation_materials import MaterialDocuments, MaterialProducts
+from test_illustration import RULE
 from test_insurance_conversation import ControlledRunner, RATE, lookup, read
 
 try:
@@ -56,13 +59,15 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         app = create_app(internal_api_token='mcp-test-token', product_service=self.products,
                          document_service=self.documents, client_credentials=self.credentials,
                          illustration_reader=reader, illustration_lookup=lookup,
-                         conversation_service=conversations)
+                         conversation_service=conversations,
+                         quote_cases=QuoteCases(self.directory / 'quotes.sqlite3'))
         listener = self.enterContext(socket.socket())
         listener.bind(('127.0.0.1', 0))
         listener.listen()
         server = uvicorn.Server(uvicorn.Config(app, log_level='critical', lifespan='off'))
         thread = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
         thread.start()
+        self.http_server = server, thread
         self.addCleanup(self.stop_http, server, thread)
         return f'http://127.0.0.1:{listener.getsockname()[1]}'
 
@@ -70,6 +75,9 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         server.should_exit = True
         thread.join(5)
         self.assertFalse(thread.is_alive())
+
+    def http_client(self, token):
+        return httpx.AsyncClient(base_url=self.url, headers={'Authorization': f'Bearer {token}'}, trust_env=False)
 
     @asynccontextmanager
     async def connect(self, token=None, *, assistant=True):
@@ -109,8 +117,8 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({tool.name for tool in discovered.tools}, {
                 'insurance_chat', 'list_insurance_conversations', 'read_insurance_conversation',
             })
-            async with httpx.AsyncClient(headers={'Authorization': 'Bearer mcp-test-token'}) as web:
-                response = await web.post(self.url + '/api/insurance/chat', json={
+            async with self.http_client('mcp-test-token') as web:
+                response = await web.post('/api/insurance/chat', json={
                     'request_id': 'web-first', 'message': '试算', 'product_id': 382,
                 })
             self.assertEqual(response.status_code, 200, response.text)
@@ -132,8 +140,8 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             listed = await self.call(client, 'list_insurance_conversations', {'limit': 1, 'offset': 0})
             self.assertEqual(listed['items'][0]['conversation_id'], first['conversation_id'])
 
-        async with httpx.AsyncClient(headers={'Authorization': 'Bearer mcp-test-token'}) as web:
-            response = await web.get(self.url + '/api/insurance/conversations/' + first['conversation_id'])
+        async with self.http_client('mcp-test-token') as web:
+            response = await web.get('/api/insurance/conversations/' + first['conversation_id'])
         self.assertEqual(response.json()['turns'], [first, second, third])
 
     async def test_default_business_stdio_without_gateway(self):
@@ -150,9 +158,15 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
                 'get_insurance_identity', 'search_insurance_products', 'get_insurance_product',
                 'diagnose_product_materials', 'read_product_document', 'calculate_insurance_premium',
                 'query_insurance_years', 'insurance_illustration',
+                'create_insurance_case', 'list_insurance_cases', 'read_insurance_case', 'update_insurance_case',
+                'save_insurance_result', 'read_insurance_result',
             })
             self.assertTrue(all(tool.outputSchema and tool.outputSchema['type'] == 'object' for tool in tools.values()))
-            self.assertTrue(all(tool.annotations.readOnlyHint for tool in tools.values()))
+            self.assertEqual({name for name, tool in tools.items() if not tool.annotations.readOnlyHint}, {
+                'create_insurance_case', 'update_insurance_case', 'save_insurance_result',
+            })
+            self.assertTrue(all(tool.annotations.idempotentHint for tool in tools.values()
+                                if not tool.annotations.readOnlyHint))
             identity = await self.call(client, 'get_insurance_identity', {})
             self.assertEqual((identity['tenant_id'], identity['principal_id'], identity['client_id']),
                              ('A', 'person-a', 'workbuddy'))
@@ -180,6 +194,175 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
     async def test_business_calculation_matches_http_and_hermes_projection(self):
         await self.check_business_calculations()
 
+    async def test_case_created_via_mcp_is_shared_with_same_owner_web_client(self):
+        web_token = self.credentials.issue('A', 'person-a', 'web')
+        async with self.connect(assistant=False) as client, self.http_client(web_token) as web:
+            args = dict(product_id=382, conditions=dict(age=0, annual_premium='2000'), request_id='new-case')
+            case = await self.call(client, 'create_insurance_case', args)
+            self.assertEqual(case['revision'], 1)
+            self.assertEqual(await self.call(client, 'create_insurance_case', args), case)
+            self.assertEqual(await self.call(client, 'read_insurance_case', {'case_id': case['case_id']}), case)
+            read = await web.get('/api/insurance/cases/' + case['case_id'])
+            self.assertEqual(read.status_code, 200, read.text)
+            self.assertEqual(read.json(), case)
+            listed = await web.get('/api/insurance/cases')
+            self.assertEqual(listed.json(), {'items': [case]})
+
+    async def test_quote_revisions_and_saved_results_survive_restart_and_data_changes(self):
+        web_token = self.credentials.issue('A', 'person-a', 'web')
+        initial = dict(age=0, sex='male', payment_years=1, annual_premium='2000')
+        async with self.connect(assistant=False) as client, self.http_client(web_token) as web:
+            case = await self.call(client, 'create_insurance_case', {
+                'product_id': 382, 'conditions': initial, 'request_id': 'case',
+            })
+            ref = dict(case_id=case['case_id'], revision=1)
+            update_path = '/api/insurance/cases/' + case['case_id']
+            payload = dict(expected_revision=1, product_id=382, conditions={'annual_premium': '3000'})
+            before = (self.directory / 'quotes.sqlite3').read_bytes()
+            for tool, kind, explicit, options in (
+                ('calculate_insurance_premium', 'premium', {'conditions': initial}, {}),
+                ('query_insurance_years', 'years', {'query': dict(initial, years=[0, 1], metrics=['cash_value'])},
+                 dict(years=[0, 1], metrics=['cash_value'])),
+                ('insurance_illustration', 'full', {'conditions': initial}, {}),
+            ):
+                case_output = await self.call(client, tool, dict(ref, **options))
+                self.assertEqual(case_output, await self.call(client, tool, dict(product_id=382, **explicit)))
+                http = await web.post('/api/insurance/case-calculations',
+                                      json=dict(ref, calculation=dict(kind=kind, **options)))
+                self.assertEqual(http.json(), case_output)
+            self.assertEqual((self.directory / 'quotes.sqlite3').read_bytes(), before)
+
+            save = dict(ref, calculation={'kind': 'full'}, request_id='save')
+            saved = await self.call(client, 'save_insurance_result', save)
+            self.assertEqual(saved['result']['rows'][0]['cash_value'], '1225.5')
+            self.assertEqual(saved['result']['basic_amount'], '5000')
+            self.assertEqual(saved['data_version']['rate_source']['artifact_id'], 9)
+            self.assertEqual(saved['data_version']['cash_value_source']['formula_id'], RULE['id'])
+            self.assertRegex(saved['data_version']['engine_sha256'], r'^[a-f0-9]{64}$')
+            self.assertRegex(saved['data_version']['snapshot_sha256'], r'^[a-f0-9]{64}$')
+            http_saved = await web.get('/api/insurance/results/' + saved['result_id'])
+            self.assertEqual(http_saved.json(), saved)
+
+            submit = [dict(payload, request_id=f'update-{i}', conditions={'annual_premium': str(amount)})
+                      for i, amount in enumerate((3000, 4000))]
+            replies = await asyncio.gather(*(web.put(update_path, json=data) for data in submit))
+            self.assertEqual(sorted(reply.status_code for reply in replies), [200, 409])
+            winner = next(i for i, reply in enumerate(replies) if reply.status_code == 200)
+            committed = replies[winner].json()
+            conflict = next(reply.json() for reply in replies if reply.status_code == 409)
+            self.assertEqual((conflict['code'], conflict['current_revision']), ('revision_conflict', 2))
+            self.assertEqual(committed['revision'], 2)
+            self.assertIsNone(committed['conditions']['age'])
+            self.assertEqual((await web.put(update_path, json=submit[winner])).json(), committed)
+            changed_request = await web.put(update_path, json=dict(submit[winner], product_id=383))
+            self.assertEqual((changed_request.status_code, changed_request.json()['code']), (409, 'request_conflict'))
+            third = await self.call(client, 'update_insurance_case', dict(
+                case_id=case['case_id'], expected_revision=2, product_id=383,
+                conditions={}, request_id='switch-product',
+            ))
+            self.assertEqual((third['revision'], third['product_id'], third['conditions']['annual_premium']),
+                             (3, 383, None))
+
+        self.stop_http(*self.http_server)
+        original_snapshot = self.snapshot
+
+        def changed_snapshot(product_id):
+            snapshot = deepcopy(original_snapshot(product_id))
+            snapshot['rates'][0]['artifact_id'] = 10
+            snapshot['rates'][0]['result']['observations'][0]['value'] = '3000'
+            return snapshot
+
+        with patch.object(self, 'snapshot', side_effect=changed_snapshot) as reader:
+            self.url = self.start_http(self.conversations)
+            async with self.connect(assistant=False) as client:
+                history = await self.call(client, 'read_insurance_case', ref)
+                self.assertEqual(history, case)
+                listed = await self.call(client, 'list_insurance_cases', {})
+                self.assertEqual(listed, {'items': [third]})
+                self.assertEqual(await self.call(client, 'read_insurance_result', {
+                    'result_id': saved['result_id'],
+                }), saved)
+                self.assertEqual(await self.call(client, 'save_insurance_result', save), saved)
+                reader.assert_not_called()
+                changed = await self.call(client, 'save_insurance_result', dict(save, request_id='save-again'))
+                self.assertEqual(changed['revision'], 1)
+                self.assertEqual(changed['conditions'], case['conditions'])
+                self.assertEqual(changed['result']['basic_amount'], '6000')
+                self.assertEqual(changed['data_version']['rate_source']['artifact_id'], 10)
+                self.assertNotEqual(changed['data_version']['snapshot_sha256'], saved['data_version']['snapshot_sha256'])
+        self.assertEqual(self.runner.calls, [])
+
+    async def test_quote_scope_validation_and_concurrent_save(self):
+        a2 = self.credentials.issue('A', 'person-a', 'web')
+        b = self.credentials.issue('B', 'person-a', 'workbuddy')
+        other_owner = self.credentials.issue('A', 'other-person', 'other-client')
+        case_input = dict(product_id=382, conditions=dict(age=0), request_id='shared-key')
+        async with self.http_client(self.token) as api:
+            case = (await api.post('/api/insurance/cases', json=case_input)).json()
+            case_path = '/api/insurance/cases/' + case['case_id']
+            data = dict(case_id=case['case_id'], revision=1, calculation={'kind': 'premium'}, request_id='shared-key')
+            snapshot = self.snapshot
+            both_readers = Barrier(2, timeout=8)
+
+            def concurrent_snapshot(product_id):
+                both_readers.wait()
+                return snapshot(product_id)
+
+            with patch.object(self, 'snapshot', side_effect=concurrent_snapshot):
+                replies = await asyncio.gather(*(api.post('/api/insurance/results', json=data) for _ in range(2)))
+            self.assertEqual([reply.status_code for reply in replies], [200, 200])
+            saved = replies[0].json()
+            self.assertEqual(replies[1].json(), saved)
+            with closing(sqlite3.connect(self.directory / 'quotes.sqlite3')) as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM quote_results').fetchone()[0], 1)
+            result_path = '/api/insurance/results/' + saved['result_id']
+            for token in (b, other_owner):
+                headers = {'Authorization': f'Bearer {token}'}
+                self.assertEqual((await api.get('/api/insurance/cases', headers=headers)).json(), {'items': []})
+                for method, path, payload in (
+                    ('GET', case_path, None), ('GET', result_path, None),
+                    ('PUT', case_path, dict(case_input, expected_revision=1)),
+                    ('POST', '/api/insurance/results', data),
+                    ('POST', '/api/insurance/case-calculations', {k: v for k, v in data.items() if k != 'request_id'}),
+                ):
+                    denied = await api.request(method, path, json=payload, headers=headers)
+                    self.assertEqual(denied.status_code, 404, denied.text)
+
+            conflicting = await api.post('/api/insurance/results', json=dict(data, calculation={'kind': 'full'}))
+            self.assertEqual((conflicting.status_code, conflicting.json()['code']), (409, 'request_conflict'))
+            conflicting_case = await api.post('/api/insurance/cases', json=dict(case_input, product_id=383))
+            self.assertEqual((conflicting_case.status_code, conflicting_case.json()['code']), (409, 'request_conflict'))
+            for path, invalid in (
+                ('/api/insurance/cases', dict(case_input, tenant_id='B')),
+                ('/api/insurance/cases', dict(case_input, conditions={'age': '12'})),
+                ('/api/insurance/case-calculations', dict(data, product_id=383)),
+                ('/api/insurance/results', dict(data, revision='1')),
+                ('/api/insurance/results', dict(data, calculation={'kind': 'years'})),
+                ('/api/insurance/results', dict(data, result={'annual_premium': '1'})),
+            ):
+                reply = await api.post(path, json=invalid)
+                self.assertEqual((reply.status_code, reply.json()['code']), (400, 'validation_error'))
+            self.assertEqual((await api.post('/api/insurance/results', content='{malformed')).status_code, 400)
+            self.assertEqual((await api.get(case_path, params={'tenant_id': 'B'})).status_code, 403)
+            self.assertEqual((await api.get(case_path, headers={'Authorization': 'Bearer mcp-test-token'})).status_code, 403)
+
+        async with self.connect(b, assistant=False) as client:
+            self.assertEqual(await self.call(client, 'list_insurance_cases', {}), {'items': []})
+            self.assertEqual((await self.call(client, 'read_insurance_result',
+                                             {'result_id': saved['result_id']}, error=True))['code'], 'result_not_found')
+            new = await self.call(client, 'create_insurance_case', case_input)
+            self.assertNotEqual(new['case_id'], case['case_id'])
+        async with self.connect(a2, assistant=False) as client:
+            distinct = await self.call(client, 'save_insurance_result', data)
+            self.assertNotEqual(distinct['result_id'], saved['result_id'])
+            invalid = await self.call(client, 'calculate_insurance_premium', {
+                'case_id': case['case_id'], 'revision': 1, 'product_id': 382, 'conditions': {},
+            }, error=True)
+            self.assertEqual(invalid['code'], 'validation_error')
+        rotated = self.credentials.rotate('A', 'workbuddy')
+        async with self.connect(rotated, assistant=False) as client:
+            self.assertEqual(await self.call(client, 'save_insurance_result', data), saved)
+
     async def check_business_calculations(self):
         conditions = dict(age=0, sex='male', payment_years=1, annual_premium='2000')
         query = dict(conditions, years=[0, 1], metrics=['cash_value'])
@@ -189,9 +372,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             ('insurance_illustration', 'full', 'conditions', conditions),
             ('query_insurance_years', 'years', 'query', dict(query, age=1)),
         )
-        async with self.connect(assistant=False) as client, httpx.AsyncClient(
-            base_url=self.url, headers={'Authorization': f'Bearer {self.token}'},
-        ) as api:
+        async with self.connect(assistant=False) as client, self.http_client(self.token) as api:
             outputs = []
             for name, suffix, argument, data in cases:
                 with self.subTest(name=name, age=data['age']):
@@ -280,7 +461,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         async with self.connect(expired, assistant=False) as client:
             identity = await self.call(client, 'get_insurance_identity', {}, error=True)
             self.assertEqual(identity['code'], 'unauthorized')
-        async with httpx.AsyncClient(base_url=self.url, headers={'Authorization': f'Bearer {self.token}'}) as api:
+        async with self.http_client(self.token) as api:
             spoofed = await api.get('/api/insurance/products', params={'query': '同名', 'tenant_id': 'B'})
             self.assertEqual(spoofed.status_code, 403)
             self.assertEqual((await api.get('/api/products')).status_code, 403)

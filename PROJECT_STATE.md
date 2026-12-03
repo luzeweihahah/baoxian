@@ -6,7 +6,7 @@
 
 ## 保险 Agent 双入口方向
 
-2026-12-03 用户调整双入口方向。默认 MCP 为外部 Agent 提供产品、资料、保费换算、指定年度查询及完整演示等业务能力，由客户端 Agent 组织答复。已接入本机租户客户端凭证及独立业务入口。方案与结果持久化、Hermes 租户运行路由由后续票接入。调研与后续开发建议见 [MCP 能力与租户解耦方案](新开发/docs/0.项目整体/MCP能力与租户解耦方案.md)。
+2026-12-03 用户调整双入口方向。默认 MCP 为外部 Agent 提供产品、资料、保费换算、指定年度查询及完整演示等业务能力，由客户端 Agent 组织答复。已接入本机租户客户端凭证及独立业务入口。方案与结果保存在本机业务 SQLite。Hermes 租户运行路由由后续票接入。调研与后续开发建议见 [MCP 能力与租户解耦方案](新开发/docs/0.项目整体/MCP能力与租户解耦方案.md)。
 
 本机 Orca Run `run_7bf99bd8736d` 已登记 [保险能力与多租户分票](新开发/docs/0.项目整体/保险能力与多租户分票.md)。用户要求先合并此前改动，再按分票继续开发。登记时 HEAD `153afad` 缺少工作树中的试算、资料和 SOUL 改动。基线结算及 Worker 使用的可检出版本以 `task_ff27743978e7` 回执为准。
 
@@ -26,7 +26,9 @@
 
 - 身份和产品工具为 `get_insurance_identity`、`search_insurance_products` 和 `get_insurance_product`。
 - 资料工具为 `diagnose_product_materials` 和 `read_product_document`。正文读取可复用已经保存且通过校验的解析布局。
-- 试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`。它们按显式产品与条件执行。
+- 试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`，接受显式产品与条件或指定方案版本。
+- 方案工具为 `create_insurance_case`、`list_insurance_cases`、`read_insurance_case` 和 `update_insurance_case`。
+- 结果工具为 `save_insurance_result` 和 `read_insurance_result`。服务端按指定修订计算，记录输入、计算数据摘要及来源。方案及结果按租户和主体授权，同一主体可用各自的客户端凭证跨入口读取。
 - 可选助手以 `--assistant` 启动，调用明确配置的本机原对话 API，提供 `insurance_chat`、`list_insurance_conversations` 和 `read_insurance_conversation`。网页与该入口使用同一个 Hermes 原生 `conversation_id`。
 
 使用方式、HTTP 路径及输出见[配置与验证](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)。

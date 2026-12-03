@@ -4,6 +4,7 @@ import sqlite3
 
 from .app import create_app
 from .client_credentials import ClientCredentials
+from .quote_cases import QuoteCases
 from .companies import MySQLCompanyService
 from .products import MySQLProductService
 from .settings import MySQLSettingsService
@@ -31,12 +32,15 @@ def build_from_env(env):
         raise ValueError("缺少 REDIS_URL")
     identity_db = env.get("INSURANCE_IDENTITY_DB", "").strip()
     client_credentials = None
+    quote_cases = None
     if identity_db:
         client_credentials = ClientCredentials(Path(identity_db))
         try:
             client_credentials.check_ready()
         except sqlite3.Error as error:
             raise ValueError("INSURANCE_IDENTITY_DB 必须指向已初始化的凭证库") from error
+        business_db = env.get('INSURANCE_BUSINESS_DB', '').strip()
+        quote_cases = QuoteCases(Path(business_db) if business_db else client_credentials.path.with_suffix('.quotes.sqlite3'))
     settings = MySQLSettingsService(crawl_database_url)
     queue = OnDemandBullMQTaskQueue(redis_url, env.get('CRAWL_QUEUE_NAME', '').strip() or 'crawl')
     storage = MinioStorage(env.get('MINIO_ENDPOINT', '127.0.0.1'), int(env.get('MINIO_PORT', '9000')), env.get('MINIO_USE_SSL', 'false') == 'true', env.get('MINIO_ACCESS_KEY', 'baoxian'), env.get('MINIO_SECRET_KEY', 'baoxian_minio_dev'), env.get('MINIO_BUCKET', 'baoxian-documents'))
@@ -71,6 +75,7 @@ def build_from_env(env):
         conversations = GatewayConversationService(state_dir, gateway, legacy=conversations)
     return create_app(internal_api_token=token,
                       client_credentials=client_credentials,
+                      quote_cases=quote_cases,
                       illustration_reader=prepare_reader(documents, database_url),
                       illustration_rate_reader=prepare_reader(documents, database_url, include_formulas=False),
                       illustration_chat=chat_from_env(env), conversation_service=conversations, refresh_scheduler=IndexRefreshScheduler(crawl_database_url, settings, tasks), review_service=MySQLReviewReporter(crawl_database_url, database_url), document_service=documents, company_service=MySQLCompanyService(database_url), product_service=MySQLProductService(database_url, crawl_database_url), settings_service=settings, schedule_service=MySQLScheduleService(crawl_database_url, queue), task_service=tasks)
