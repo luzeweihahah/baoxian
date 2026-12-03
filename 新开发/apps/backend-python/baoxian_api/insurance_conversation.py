@@ -217,9 +217,11 @@ class ConversationStore:
 
 
 class ConversationService(ConversationStore):
-    def __init__(self, directory, run_turn, sessions, *, crawl_tasks=None, documents=None, profile=None, cases=None):
+    def __init__(self, directory, run_turn, sessions, *, crawl_tasks=None, documents=None, profile=None, cases=None,
+                 crawl_access=None):
         super().__init__(directory, profile=profile, cases=cases)
         self.crawl_tasks = crawl_tasks
+        self.crawl_access = crawl_access
         self.documents = documents
         self.run_turn = run_turn
         self.sessions = sessions
@@ -352,12 +354,16 @@ class ConversationService(ConversationStore):
                     return JSONResponse(status_code=error.status, content=error.payload)
                 case_context = {field: selection[field] for field in ('case_id', 'revision')}
                 product_id, conditions = selection['product_id'], selection['conditions']
+            turn_id = uuid4().hex
+            crawl_tasks = self.crawl_tasks
+            if self.profile and self.crawl_access is not None:
+                crawl_tasks = self.crawl_access.for_turn(self.principal, turn_id)
             tools = ConversationTools(products, read, lookup, product_id, conditions,
-                                      read_rates=read_rates, crawl_tasks=self.crawl_tasks, documents=self.documents,
+                                      read_rates=read_rates, crawl_tasks=crawl_tasks, documents=self.documents,
                                       case_context=case_context)
             if data.product_id is not None:
                 tools.select(data.product_id)
-            receipt = dict(conversation_id=key, turn_id=uuid4().hex, request_id=data.request_id,
+            receipt = dict(conversation_id=key, turn_id=turn_id, request_id=data.request_id,
                            status='running', product_id=product_id, conditions=conditions,
                            candidates=[], result=None, evidence=[], missing=[], gaps=[], error=None,
                            started_at=_now(), finished_at=None)
@@ -448,6 +454,8 @@ class ConversationTools:
         return response
 
     def _submit_crawl_task(self, args):
+        if not getattr(self.crawl_tasks, 'can_submit', True):
+            return {'code': 'crawl_write_forbidden', 'error': '当前客户端无权发起采集任务'}
         product_ids = args.get('product_ids', [self.product_id] if self.product_id is not None else [])
         if not isinstance(product_ids, list) or not product_ids or any(
                 type(product_id) is not int or product_id <= 0 for product_id in product_ids):
@@ -524,9 +532,12 @@ class ConversationTools:
 
     def instructions(self):
         state = _json(dict(product_id=self.product_id, conditions=self.conditions, **(self.case_context or {})))
-        crawl = ('用户明确要求采集官网资料时，先确认产品版本，再提交采集任务。'
-                 '提交后向用户说明任务号和当前状态。用户询问进度时查询原任务号。'
-                 '未确认入队时请用户先核对任务列表，勿重复提交。' if self.crawl_tasks is not None else '')
+        crawl = ''
+        if self.crawl_tasks is not None:
+            crawl = '用户询问进度时查询原任务号。'
+            if getattr(self.crawl_tasks, 'can_submit', True):
+                crawl += ('用户明确要求采集官网资料时，先确认产品版本，再提交采集任务。'
+                          '提交后向用户说明任务号和当前状态。未确认入队时保留当前回执并说明状态。')
         return (
             '你是保险产品助手，当前业务状态为 ' + state + '。'
             '沿用已选产品。用户指定其他产品或当前产品不明时查询目录；'

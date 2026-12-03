@@ -89,6 +89,18 @@ class DocumentContent(BaseModel):
     code: Literal['section_ambiguous', 'section_not_found'] | None = None
 
 
+class CrawlReceipt(BaseModel):
+    task_id: int
+    status: str
+    type: str
+    company_id: int
+    product_ids: list[int]
+    read_count: int | None
+    unit_counts: dict[str, int]
+    failed_units: list[dict]
+    reason: str | None = None
+
+
 class CalculationResult(BaseModel):
     product_id: int
     conditions: RateConditions
@@ -242,7 +254,7 @@ def build_assistant_server(api: httpx.AsyncClient) -> FastMCP:
     return server
 
 
-def build_server(api: httpx.AsyncClient) -> FastMCP:
+def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> FastMCP:
     server = BusinessMCP()
 
     async def project(kind, product_id, explicit, case_id, revision, **case_options):
@@ -363,6 +375,22 @@ def build_server(api: httpx.AsyncClient) -> FastMCP:
         """读取已保存的结果、输入条件及版本。"""
         return await _forward(api, 'GET', f'/api/insurance/results/{result_id}')
 
+    if crawl_enabled:
+        @server.business_tool(CrawlReceipt, annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True,
+        ))
+        async def submit_company_document_task(
+            product_ids: Annotated[list[_ProductId], Field(min_length=1)], request_id: RequestId,
+        ) -> CallToolResult:
+            """为指定产品提交官网资料采集任务。同一请求号重试沿用原任务。"""
+            return await _forward(api, 'POST', '/api/insurance/crawl-tasks',
+                                  json=dict(product_ids=product_ids, request_id=request_id))
+
+        @server.business_tool(CrawlReceipt)
+        async def get_crawl_task(task_id: _ProductId) -> CallToolResult:
+            """读取当前主体采集任务的状态、处理数量及失败原因。"""
+            return await _forward(api, 'GET', f'/api/insurance/crawl-tasks/{task_id}')
+
     return server
 
 
@@ -374,7 +402,10 @@ async def _run(origin: httpx.URL, token: str, *, assistant: bool) -> None:
         trust_env=False,
         follow_redirects=False,
     ) as api:
-        server = build_assistant_server(api) if assistant else build_server(api)
+        if assistant:
+            server = build_assistant_server(api)
+        else:
+            server = build_server(api, crawl_enabled=os.environ.get('INSURANCE_CRAWL_ENABLED') == '1')
         await server.run_stdio_async()
 
 

@@ -67,6 +67,16 @@ class ClientCredentials:
             return None
         return TenantPrincipal(tenant_id=tenant_id, principal_id=principal_id, client_id=client_id)
 
+    def is_active(self, principal: TenantPrincipal) -> bool:
+        with closing(self._connect("ro")) as db:
+            row = db.execute(
+                """SELECT 1 FROM client_credentials
+                   WHERE tenant_id = ? AND principal_id = ? AND client_id = ? AND revoked = 0
+                     AND (expires_at IS NULL OR expires_at > ?)""",
+                (principal.tenant_id, principal.principal_id, principal.client_id, time.time()),
+            ).fetchone()
+        return row is not None
+
     def issue(self, tenant_id: str, principal_id: str, client_id: str, *, expires_in: int | None = None) -> str:
         if any(not value or value != value.strip() for value in (tenant_id, principal_id, client_id)):
             raise ValueError("租户、主体及客户端标识必须非空且无首尾空白")

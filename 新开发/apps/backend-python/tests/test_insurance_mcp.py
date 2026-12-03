@@ -53,7 +53,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         formulas = asyncio.run(read(product_id))
         return dict(formulas=formulas, rates=[RATE], gaps=[])
 
-    def start_http(self, conversations, *, tenant_conversations=None):
+    def start_http(self, conversations, *, tenant_conversations=None, crawl_access=None):
         async def reader(product_id):
             return await asyncio.to_thread(self.snapshot, product_id)
 
@@ -61,7 +61,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
                          document_service=self.documents, client_credentials=self.credentials,
                          illustration_reader=reader, illustration_lookup=lookup,
                          conversation_service=conversations, tenant_conversations=tenant_conversations,
-                         quote_cases=QuoteCases(self.directory / 'quotes.sqlite3'))
+                         quote_cases=QuoteCases(self.directory / 'quotes.sqlite3'), crawl_access=crawl_access)
         listener = self.enterContext(socket.socket())
         listener.bind(('127.0.0.1', 0))
         listener.listen()
@@ -81,12 +81,13 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         return httpx.AsyncClient(base_url=self.url, headers={'Authorization': f'Bearer {token}'}, trust_env=False)
 
     @asynccontextmanager
-    async def connect(self, token=None, *, assistant=True, tenant_assistant=False):
+    async def connect(self, token=None, *, assistant=True, tenant_assistant=False, crawl_enabled=False):
         args = ['-m', 'baoxian_api.insurance_mcp']
         environment = dict(os.environ, INSURANCE_MCP_BASE_URL=self.url,
                            INSURANCE_MCP_CLIENT_TOKEN=self.token if token is None else token,
                            INTERNAL_API_TOKEN='mcp-test-token')
         environment.pop('INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN', None)
+        environment['INSURANCE_CRAWL_ENABLED'] = '1' if crawl_enabled else '0'
         if assistant:
             args.append('--assistant')
             environment.update(INSURANCE_ASSISTANT_MCP_BASE_URL=self.url,
@@ -114,6 +115,39 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.isError, error, reply.content)
         self.assertIsNotNone(reply.structuredContent, reply.content)
         return reply.structuredContent
+
+    async def test_optional_crawl_tools_forward_trusted_credential_and_stable_request(self):
+        from baoxian_api.conversation_crawl import CrawlError
+
+        task = dict(task_id=56, status='queued', type='company_documents', company_id=7,
+                    product_ids=[382], read_count=0, unit_counts={'pending': 1}, failed_units=[])
+
+        class CrawlAccess:
+            async def submit(inner, principal, product_ids, request_id):
+                self.assertEqual((principal.tenant_id, principal.client_id), ('A', 'workbuddy'))
+                self.assertEqual((product_ids, request_id), ([382], 'crawl-request'))
+                return task
+
+            def read(inner, principal, task_id):
+                if principal.tenant_id != 'A' or task_id != 56:
+                    raise CrawlError(404, 'task_not_found', '采集任务不存在')
+                return task
+
+        self.url = self.start_http(self.conversations, crawl_access=CrawlAccess())
+        async with self.connect(assistant=False) as client:
+            self.assertNotIn('submit_company_document_task', {tool.name for tool in (await client.list_tools()).tools})
+        async with self.connect(assistant=False, crawl_enabled=True) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            self.assertFalse(tools['submit_company_document_task'].annotations.readOnlyHint)
+            self.assertTrue(tools['submit_company_document_task'].annotations.idempotentHint)
+            self.assertTrue(tools['get_crawl_task'].annotations.readOnlyHint)
+            submitted = await self.call(client, 'submit_company_document_task',
+                                        {'product_ids': [382], 'request_id': 'crawl-request'})
+            self.assertEqual(submitted, await self.call(client, 'get_crawl_task', {'task_id': 56}))
+        foreign = self.credentials.issue('B', 'person-a', 'workbuddy')
+        async with self.connect(foreign, assistant=False, crawl_enabled=True) as client:
+            denied = await self.call(client, 'get_crawl_task', {'task_id': 56}, error=True)
+            self.assertEqual(denied['code'], 'task_not_found')
 
     async def test_assistant_stdio_passes_the_tenant_credential(self):
         def service(principal):

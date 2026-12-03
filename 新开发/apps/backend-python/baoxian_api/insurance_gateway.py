@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from .agent_runtime.gateway_client import (
     GatewayError, GatewayProtocolError, GatewayReattachRequired, GatewayRefusal,
 )
+from .identity import TenantPrincipal
 from .illustration import Conditions
 from .insurance_conversation import (
     ConversationStore, TurnInput, _OWNER, _json, _now, _response, _turn_payload, _turn_response,
@@ -58,6 +59,10 @@ class GatewayReceipts(ConversationStore):
                     turn_id TEXT PRIMARY KEY REFERENCES gateway_runs(turn_id),
                     selection TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS gateway_crawl_clients (
+                    turn_id TEXT PRIMARY KEY REFERENCES gateway_runs(turn_id),
+                    client_id TEXT NOT NULL
+                );
             """)
         with self.write() as db:
             saved = db.execute('SELECT tenant_id, runtime_id FROM conversation_profile').fetchone()
@@ -96,6 +101,13 @@ class GatewayReceipts(ConversationStore):
             row = self.binding(db, key) if self.profile else self._conversation(db, key)
             selection = db.execute('SELECT selection FROM gateway_run_cases WHERE turn_id=?', (turn_id,)).fetchone()
         return row, json.loads(selection['selection']) if selection is not None else None
+
+    def crawl_principal(self, turn_id, binding):
+        with closing(self._connect()) as db:
+            row = db.execute('SELECT client_id FROM gateway_crawl_clients WHERE turn_id=?', (turn_id,)).fetchone()
+        if row is None:
+            return None
+        return TenantPrincipal(tenant_id=binding['tenant_id'], principal_id=binding['owner'], client_id=row['client_id'])
 
     def pending(self, key):
         with closing(self._connect()) as db:
@@ -234,6 +246,8 @@ class GatewayConversationService(GatewayReceipts):
                        (key, data.request_id, fingerprint, _json(receipt), 'running'))
             db.execute('INSERT INTO gateway_runs(turn_id, conversation_id, request_id, message, product_id) '
                        'VALUES(?, ?, ?, ?, ?)', (turn_id, key, data.request_id, data.message, data.product_id))
+            if self.profile:
+                db.execute('INSERT INTO gateway_crawl_clients VALUES (?, ?)', (turn_id, self.principal.client_id))
             if selection is not None:
                 db.execute('INSERT INTO gateway_run_cases VALUES (?, ?)', (turn_id, _json(selection)))
             return key, turn_id, None
