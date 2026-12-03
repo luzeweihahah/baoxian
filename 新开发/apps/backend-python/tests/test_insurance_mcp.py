@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager, closing
 from copy import deepcopy
 from datetime import timedelta
+import json
 import os
 from pathlib import Path
 import socket
@@ -207,6 +208,53 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(read.json(), case)
             listed = await web.get('/api/insurance/cases')
             self.assertEqual(listed.json(), {'items': [case]})
+
+    async def test_saved_cash_values_keep_engine_precision_only_in_sqlite(self):
+        async with self.http_client(self.token) as api:
+            created = await api.post('/api/insurance/cases', json={
+                'product_id': 382, 'request_id': 'precision-case',
+                'conditions': dict(age=0, sex='male', payment_years=1, annual_premium='2000',
+                                   scenario='surrender', exit_year=1),
+            })
+            self.assertEqual(created.status_code, 200, created.text)
+            case_id = created.json()['case_id']
+            for calculation, year_field, visible_amounts in (
+                (dict(kind='full'), 'policy_year', {1: '1225.5'}),
+                (dict(kind='years', years=[1, 0], metrics=['cash_value']), 'year', {1: '1225.5', 0: '1225.5'}),
+                (dict(kind='years', years=[1], metrics=['premium']), 'year', {}),
+            ):
+                with self.subTest(calculation=calculation):
+                    args = dict(case_id=case_id, revision=1, calculation=calculation,
+                                request_id=f'precision-{len(visible_amounts)}')
+                    response = await api.post('/api/insurance/results', json=args)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    saved = response.json()
+                    self.assertEqual(saved['result']['exit']['amount'], '1225.5')
+                    self.assertEqual({row[year_field]: row['cash_value'] for row in saved['result']['rows']
+                                      if 'cash_value' in row}, visible_amounts)
+                    self.assertNotIn('exact_cash_values', saved)
+                    result_path = '/api/insurance/results/' + saved['result_id']
+                    self.assertEqual((await api.get(result_path)).json(), saved)
+                    self.assertEqual((await api.post('/api/insurance/results', json=args)).json(), saved)
+                    with closing(sqlite3.connect(self.directory / 'quotes.sqlite3')) as db:
+                        row, = db.execute('SELECT payload FROM quote_results WHERE result_id = ?',
+                                          (saved['result_id'],)).fetchone()
+                        archived = json.loads(row)
+                    self.assertEqual(archived.pop('exact_cash_values', None), {
+                        'encoding': 'decimal-string',
+                        'rows': [dict(year=year, cash_value='1225.52') for year in visible_amounts],
+                        'surrender_exit': dict(year=1, amount='1225.52'),
+                    })
+                    self.assertEqual(archived, saved)
+                    if calculation['kind'] == 'full':
+                        # Reproduce a saved payload from before the optional precision field existed.
+                        with closing(sqlite3.connect(self.directory / 'quotes.sqlite3')) as db, db:
+                            db.execute('UPDATE quote_results SET payload = ? WHERE result_id = ?',
+                                       (json.dumps(archived), saved['result_id']))
+                        with patch.object(self, 'snapshot') as reader:
+                            self.assertEqual((await api.get(result_path)).json(), saved)
+                            self.assertEqual((await api.post('/api/insurance/results', json=args)).json(), saved)
+                            reader.assert_not_called()
 
     async def test_quote_revisions_and_saved_results_survive_restart_and_data_changes(self):
         web_token = self.credentials.issue('A', 'person-a', 'web')

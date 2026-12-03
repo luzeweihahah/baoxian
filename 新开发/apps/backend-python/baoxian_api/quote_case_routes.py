@@ -54,6 +54,21 @@ def _projection(case, calculation):
         ]) from None
 
 
+def _exact_cash_values(raw, output):
+    """Archive only monetary values rounded by the public cash value projection."""
+    year_key = 'policy_year' if output.get('display') == 'full' else 'year'
+    cash_by_year = {row.get('policy_year', row.get('source_year')): row['cash_value']
+                    for row in raw['rows'] if row.get('cash_value') is not None}
+    rows = [dict(year=row[year_key], cash_value=cash_by_year[row[year_key]])
+            for row in output.get('rows', ()) if row.get('cash_value') is not None]
+    receipt = dict(encoding='decimal-string', rows=rows)
+    exit_result = raw.get('exit')
+    if exit_result and exit_result['scenario'] == 'surrender' and exit_result['amount'] is not None:
+        receipt['surrender_exit'] = dict(year=exit_result['year'], amount=exit_result['amount'])
+        return receipt
+    return receipt if rows else None
+
+
 def mount_quote_cases(router: APIRouter, store, business, illustration_reader, rate_reader):
     @router.post('/api/insurance/cases', response_model=CaseRevision)
     def create_case(data: CaseInput, principal: Tenant):
@@ -112,7 +127,7 @@ def mount_quote_cases(router: APIRouter, store, business, illustration_reader, r
                        rate_source=raw.get('rate_source'), cash_value_source=raw.get('source'))
         return await to_thread(store.save_result, request, dict(
             case, calculation=data.calculation.model_dump(mode='json'), data_version=version, result=output,
-        ))
+        ), exact_cash_values=_exact_cash_values(raw, output))
 
     @router.get('/api/insurance/results/{result_id}', response_model=SavedResult)
     def read_result(result_id: UUID, principal: Tenant):

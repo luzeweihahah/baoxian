@@ -222,7 +222,9 @@ class QuoteCases:
         ).fetchone()
         if row is None:
             raise CaseError(404, 'result_not_found', '保存的试算结果不存在。')
-        return json.loads(row['payload'])
+        saved = json.loads(row['payload'])
+        saved.pop('exact_cash_values', None)
+        return saved
 
     def read_result(self, principal, result_id):
         with closing(self._connect()) as db:
@@ -283,13 +285,14 @@ class QuoteCases:
 
         return self._write(request, insert)
 
-    def save_result(self, request, payload):
+    def save_result(self, request, payload, *, exact_cash_values=None):
         def insert(db):
             saved = dict(payload, result_id=str(uuid4()))
+            archive = saved if exact_cash_values is None else dict(saved, exact_cash_values=exact_cash_values)
             db.execute(
                 """INSERT INTO quote_results (tenant_id, owner_principal_id, result_id, case_id, revision, payload)
                    VALUES (?, ?, ?, ?, ?, ?)""",
-                (*_owner(request.principal), saved['result_id'], saved['case_id'], saved['revision'], encode(saved)),
+                (*_owner(request.principal), saved['result_id'], saved['case_id'], saved['revision'], encode(archive)),
             )
             return saved
 
