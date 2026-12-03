@@ -461,20 +461,26 @@ class ConversationTools:
                 type(product_id) is not int or product_id <= 0 for product_id in product_ids):
             return {'code': 'invalid_products', 'error': '请先选择要采集的产品版本，或提供非空产品 ID 列表。'}
         product_ids = sorted(set(product_ids))
-        for submission in self.crawl_submissions:
+        for index, submission in enumerate(self.crawl_submissions):
             if submission['product_ids'] == product_ids:
-                return submission
-        try:
-            companies = {self.business.get_product(product_id).get('companyId') for product_id in product_ids}
-        except ProductNotFoundError:
-            return {'code': 'product_not_found', 'error': '采集范围包含不存在的产品。'}
-        if len(companies) != 1 or None in companies:
-            return {'code': 'invalid_company_scope', 'error': '请选择属于同一家保司且已有关联的产品版本。'}
-        company_id = next(iter(companies))
+                if (submission.get('code') != 'submission_unconfirmed'
+                        or getattr(self.crawl_tasks, 'can_retry_unconfirmed', False) is not True):
+                    return submission
+                company_id = submission['company_id']
+                break
+        else:
+            index = len(self.crawl_submissions)
+            try:
+                companies = {self.business.get_product(product_id).get('companyId') for product_id in product_ids}
+            except ProductNotFoundError:
+                return {'code': 'product_not_found', 'error': '采集范围包含不存在的产品。'}
+            if len(companies) != 1 or None in companies:
+                return {'code': 'invalid_company_scope', 'error': '请选择属于同一家保司且已有关联的产品版本。'}
+            company_id = next(iter(companies))
         response = self.crawl_tasks.submit(company_id, product_ids)
         if 'task_id' in response or response.get('code') == 'submission_unconfirmed':
             response = {**response, 'company_id': company_id, 'product_ids': product_ids}
-            self.crawl_submissions.append(response)
+            self.crawl_submissions[index:index + 1] = [response]
         return response
 
     def _get_crawl_task(self, args):

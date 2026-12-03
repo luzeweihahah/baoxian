@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +15,8 @@ from fastapi.testclient import TestClient
 from baoxian_api.app import create_app
 from baoxian_api.client_credentials import ClientCredentials
 from baoxian_api.conversation_crawl import ConversationCrawlTasks, TenantCrawlAccess
+from baoxian_api.identity import TenantPrincipal
+from baoxian_api.queue import BullMQTaskQueue, OnDemandBullMQTaskQueue
 from baoxian_api.tasks import MySQLTaskService
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
 from test_insurance_conversation import ControlledRunner, Products, lookup, read
@@ -168,6 +171,66 @@ class SimulatedCrawlQueue:
         if self.probe_unavailable:
             raise ConnectionError('fixture queue cannot confirm task')
         return task_id in self.jobs
+
+
+class UnconfirmedCrawlQueue(OnDemandBullMQTaskQueue):
+    def __init__(self, redis_url, queue_name, *, write_first):
+        super().__init__(redis_url, queue_name)
+        self.write_first = write_first
+        self.unconfirmed = True
+
+    async def enqueue_once(self, task_id):
+        if self.unconfirmed:
+            if self.write_first:
+                await super().enqueue_once(task_id)
+            raise ConnectionError('fixture lost enqueue confirmation')
+        await super().enqueue_once(task_id)
+
+    async def contains_task(self, task_id):
+        if self.unconfirmed:
+            self.unconfirmed = False
+            raise ConnectionError('fixture could not check the first enqueue')
+        return await super().contains_task(task_id)
+
+    async def jobs(self):
+        queue = BullMQTaskQueue(self.redis_url, self.queue_name)
+        try:
+            return [(job.id, job.data) for job in await queue.queue.getJobs(['waiting'])]
+        finally:
+            await queue.close()
+
+
+@unittest.skipUnless(os.environ.get('BAOXIAN_TEST_OWNED_CRAWL_DB') and os.environ.get('BAOXIAN_TEST_CRAWL_REDIS'),
+                     'requires isolated MySQL and Redis for crawl recovery')
+class ConversationCrawlRecoveryTests(unittest.TestCase):
+    def test_tool_recovers_original_task_and_job_in_same_turn(self):
+        database = os.environ['BAOXIAN_TEST_OWNED_CRAWL_DB']
+        for write_first in (False, True):
+            with self.subTest(write_first=write_first):
+                queue = UnconfirmedCrawlQueue(os.environ['BAOXIAN_TEST_CRAWL_REDIS'], 'mt08r2-' + uuid4().hex,
+                                             write_first=write_first)
+                tasks = fixture_task_service(database, queue)
+                access = TenantCrawlAccess(tasks, CrawlCompanies(), ScopedCrawlProducts(), {'a': {'web'}})
+                client = access.for_turn(TenantPrincipal(tenant_id='a', principal_id='owner', client_id='web'), uuid4().hex)
+                tools = ConversationTools(ScopedCrawlProducts(), None, None, None, {}, crawl_tasks=client)
+                handlers = {tool['schema']['name']: tool['handler'] for tool in tools.definitions()}
+                submit = handlers['submit_company_document_task']
+                before = {task['id'] for task in tasks.list()}
+
+                uncertain = submit({'product_ids': [382]})
+                self.assertEqual(uncertain['code'], 'submission_unconfirmed')
+                self.assertEqual(tools.receipt()['crawl_tasks'], [uncertain])
+                task_id, = {task['id'] for task in tasks.list()} - before
+                expected_jobs = [(f'crawl-{task_id}', {'taskId': task_id})]
+                self.assertEqual(asyncio.run(queue.jobs()), expected_jobs if write_first else [])
+
+                recovered = submit({'product_ids': [382, 382]})
+                self.assertEqual(recovered.get('task_id'), task_id, recovered)
+                self.assertEqual(tools.receipt()['crawl_tasks'], [recovered])
+                self.assertEqual(submit({'product_ids': [382]}), recovered)
+                self.assertEqual(handlers['get_crawl_task']({'task_id': task_id}), recovered)
+                self.assertEqual({task['id'] for task in tasks.list()} - before, {task_id})
+                self.assertEqual(asyncio.run(queue.jobs()), expected_jobs)
 
 
 @unittest.skipUnless(os.environ.get('BAOXIAN_TEST_OWNED_CRAWL_DB'), 'requires an isolated MT06 crawl database')

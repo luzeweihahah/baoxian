@@ -192,6 +192,8 @@ class TenantCrawlAccess:
 
 
 class TurnCrawlTasks:
+    can_retry_unconfirmed = True
+
     def __init__(self, access, principal, turn_id):
         self.access, self.principal, self.turn_id = access, principal, turn_id
         self.can_submit = access.can_submit(principal)

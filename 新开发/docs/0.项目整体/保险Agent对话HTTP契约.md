@@ -55,7 +55,7 @@ Gateway 对同会话的不同请求按原生队列顺序执行。后端暂时失
 | `submit_company_document_task` | 可选 `product_ids`，默认使用当前产品。显式列表须为同一保司的一个或多个正整数 ID。公司由主库产品记录确定。返回 `task_id`、状态及实际提交范围 |
 | `get_crawl_task` | 必填 `task_id`，返回任务状态、已处理数、各状态单元计数和最多十条单元失败摘要 |
 
-Worker 处理原任务队列中的作业。回合产生提交回执时填充 `crawl_tasks`，同一回合内按采集范围复用请求键。回合失败或中断后，已记录的提交回执仍可读。旧单用户会话启用同一开关后，继续通过本机 API 的管理端 `/api/crawl-tasks` 提交和查询，需要设置相同的 `INTERNAL_API_TOKEN`。旧入口遇到 `submission_unconfirmed` 时可先在中台核对任务。
+Worker 处理原任务队列中的作业。回合产生提交回执时填充 `crawl_tasks`。租户采集工具返回 `submission_unconfirmed` 后，可在同一回合再次提交同一产品范围。工具复用稳定请求键，用原任务 ID 确认已有作业或补入队，并以成功回执替换该范围的未确认回执。回合失败或中断后，已记录的提交回执仍可读。旧单用户会话启用同一开关后，继续通过本机 API 的管理端 `/api/crawl-tasks` 提交和查询，需要设置相同的 `INTERNAL_API_TOKEN`。旧入口遇到 `submission_unconfirmed` 时，同一回合内重复调用只返回已记录的未确认回执，可先在中台核对任务。
 
 ### 产品资料核查工具
 

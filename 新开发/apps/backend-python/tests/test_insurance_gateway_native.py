@@ -132,7 +132,9 @@ from baoxian_api.agent_runtime.insurance_plugin import InsurancePlugin
 from baoxian_api.client_credentials import ClientCredentials
 from baoxian_api.conversation_crawl import ConversationCrawlTasks, TenantCrawlAccess
 from baoxian_api.insurance_gateway import GatewayReceipts
-from test_conversation_crawl import CrawlCompanies, ScopedCrawlProducts, SimulatedCrawlQueue, fixture_task_service
+from test_conversation_crawl import (
+    CrawlCompanies, ScopedCrawlProducts, SimulatedCrawlQueue, UnconfirmedCrawlQueue, fixture_task_service,
+)
 from test_conversation_materials import MaterialDocuments, MaterialProducts
 from test_insurance_conversation import lookup, read
 
@@ -153,6 +155,9 @@ def register(ctx):
     if tenant and 'BAOXIAN_TEST_OWNED_CRAWL_DB' in os.environ:
         db = os.environ['BAOXIAN_TEST_OWNED_CRAWL_DB']
         queue = SimulatedCrawlQueue()
+        if 'BAOXIAN_TEST_CRAWL_QUEUE_NAME' in os.environ:
+            queue = UnconfirmedCrawlQueue(os.environ['BAOXIAN_TEST_CRAWL_REDIS'],
+                                         os.environ['BAOXIAN_TEST_CRAWL_QUEUE_NAME'], write_first=True)
         credentials = ClientCredentials(Path(os.environ['BAOXIAN_TEST_CRAWL_IDENTITY_DB']))
         access = TenantCrawlAccess(fixture_task_service(db, queue), CrawlCompanies(), ScopedCrawlProducts(),
                                    {'a': {'web', 'revoked'}}, credentials=credentials)
@@ -172,7 +177,7 @@ class InsuranceModel(_PROBE.ModelRequest):
         users = [str(m['content']) for m in messages if m['role'] == 'user']
         latest = users[-1] if users else ''
         marks = ('first', 'follow', 'hold-a', 'hold-b', 'hold-cancel', 'fail', 'queued', 'other', 'fresh',
-                 'submit-documents', 'revoked-documents', 'task-status', 'read-materials')
+                 'submit-documents', 'retry-documents', 'revoked-documents', 'task-status', 'read-materials')
         mark = next((m for m in marks if 'fixture-' + m in latest), 'filler')
         if body['model'] == 'probe-summary':
             mark = 'summary'
@@ -194,7 +199,7 @@ class InsuranceModel(_PROBE.ModelRequest):
                         function=dict(name='query_insurance_years', arguments=json.dumps(args)))
             result.update(content=None, tool_calls=[call])
             finish = 'tool_calls'
-        elif mark in {'submit-documents', 'revoked-documents', 'task-status'}:
+        elif mark in {'submit-documents', 'retry-documents', 'revoked-documents', 'task-status'}:
             if messages[-1]['role'] != 'tool':
                 if mark == 'task-status':
                     requested = re.search(r'fixture-task-status (\d+)', latest)
@@ -202,6 +207,12 @@ class InsuranceModel(_PROBE.ModelRequest):
                 else:
                     name, args = 'submit_company_document_task', {}
                 call = dict(id='call-' + mark, type='function', function=dict(name=name, arguments=json.dumps(args)))
+                result.update(content=None, tool_calls=[call])
+                finish = 'tool_calls'
+            elif (mark == 'retry-documents' and messages[-1].get('tool_call_id') == 'call-retry-documents'
+                  and json.loads(messages[-1]['content']).get('code') == 'submission_unconfirmed'):
+                call = dict(id='call-retry-confirm', type='function', function=dict(
+                    name='submit_company_document_task', arguments=json.dumps({'product_ids': [382, 382]})))
                 result.update(content=None, tool_calls=[call])
                 finish = 'tool_calls'
             else:
@@ -538,11 +549,20 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('BAOXIAN_TEST_OWNED_CRAWL_DB'), 'requires an isolated MT06 crawl database')
     def test_native_crawl_uses_admitted_tenant_client_and_private_receipt(self):
-        from test_conversation_crawl import SimulatedCrawlQueue, fixture_task_service
+        import asyncio
+        from uuid import uuid4
+
+        from test_conversation_crawl import SimulatedCrawlQueue, UnconfirmedCrawlQueue, fixture_task_service
 
         database = os.environ['BAOXIAN_TEST_OWNED_CRAWL_DB']
-        tasks = fixture_task_service(database, SimulatedCrawlQueue())
-        initial = len(tasks.list())
+        redis = os.environ.get('BAOXIAN_TEST_CRAWL_REDIS')
+        queue = UnconfirmedCrawlQueue(redis, 'mt08r2-' + uuid4().hex, write_first=True) if redis else SimulatedCrawlQueue()
+        tasks = fixture_task_service(database, queue)
+        initial_ids = {task['id'] for task in tasks.list()}
+        initial = len(initial_ids)
+        submit_marker = 'retry-documents' if redis else 'submit-documents'
+        if redis:
+            self.probe.env.update(BAOXIAN_TEST_CRAWL_REDIS=redis, BAOXIAN_TEST_CRAWL_QUEUE_NAME=queue.queue_name)
         other_dir = self.directory.parent / 'profile-b'
         other_probe, other_gateway = self.make_profile(other_dir)
         for probe, tenant in ((self.probe, 'a'), (other_probe, 'b')):
@@ -574,13 +594,17 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
             denied = self.finished(reader, self.submit(reader, 'deny', 'submit-documents', product_id=382))
             self.assertEqual(json.loads(denied['answer'])['code'], 'crawl_write_forbidden')
             self.assertEqual(len(tasks.list()), initial)
-            first = self.finished(writer, self.submit(writer, 'submit', 'submit-documents', product_id=382))
+            first = self.finished(writer, self.submit(writer, 'submit', submit_marker, product_id=382))
             self.assert_completed(first)
             task, = first['crawl_tasks']
             task_id = task['task_id']
             self.assertEqual((task['status'], task['product_ids']), ('queued', [382]))
-            self.assertEqual(self.submit(writer, 'submit', 'submit-documents', product_id=382), first)
-            self.assertEqual(len(tasks.list()), initial + 1)
+            self.assertEqual(json.loads(first['answer'])['task_id'], task_id)
+            self.assertEqual(self.submit(writer, 'submit', submit_marker, product_id=382), first)
+            self.assertEqual(self.history(writer, first['conversation_id'])['turns'][0]['crawl_tasks'], [task])
+            self.assertEqual({task['id'] for task in tasks.list()} - initial_ids, {task_id})
+            if redis:
+                self.assertEqual(asyncio.run(queue.jobs()), [(f'crawl-{task_id}', {'taskId': task_id})])
             held = threading.Event()
             self.model.release['revoked-documents'] = held
             self.addCleanup(held.set)
