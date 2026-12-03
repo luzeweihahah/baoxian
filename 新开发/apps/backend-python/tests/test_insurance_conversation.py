@@ -13,7 +13,10 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from fastapi.testclient import TestClient
 
 from baoxian_api.app import create_app
+from baoxian_api.illustration import Conditions, RateConditions
+from baoxian_api.illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools, TurnStream
+from baoxian_api.insurance_service import InsuranceService
 from baoxian_api.products import ProductNotFoundError
 from test_illustration import KEY, RULE, TABLE
 
@@ -38,6 +41,15 @@ class Products:
 async def read(product_id):
     definition = dict(RULE['definition'], tables={KEY: dict(TABLE, sex='男')})
     return [dict(RULE, product_id=product_id, document_id=product_id + 1, definition=definition)]
+
+
+RATE = dict(
+    artifact_id=9, source=dict(product_id=382),
+    result=dict(document_type='premium_rate', observations=[dict(
+        conditions=dict(age=0, sex='male', payment_years=1), status='value', value='2500', source={},
+        measure=dict(quantity='sum_assured', denominator='annual_premium', basis=1000, unit='CNY'),
+    )]),
+)
 
 
 class ControlledRunner:
@@ -164,10 +176,7 @@ class InsuranceConversationTest(unittest.TestCase):
         self.assertEqual(tools.receipt()['result']['display'], 'full')
 
     def test_focused_surrender_includes_rate_used_to_derive_premium(self):
-        rates = [dict(artifact_id=9, source=dict(product_id=382), result=dict(document_type='premium_rate',
-                     observations=[dict(conditions=dict(age=0, sex='male', payment_years=1), status='value',
-                                        value='2500', source={}, measure=dict(quantity='sum_assured',
-                                        denominator='annual_premium', basis=1000, unit='CNY'))]))]
+        rates = [RATE]
         read_snapshot = Mock(side_effect=lambda product_id: dict(formulas=asyncio.run(read(product_id)), rates=rates))
         read_rates = Mock(return_value=dict(rates=rates))
         tools = ConversationTools(Products(), read_snapshot, lookup, None, {}, read_rates=read_rates)
@@ -191,6 +200,65 @@ class InsuranceConversationTest(unittest.TestCase):
         self.assertEqual(direct['calculation']['cash_value']['basis']['amount'], precise_premium)
         self.assertEqual(direct['exit']['amount'], '1838.4')
         self.assertNotIn('rate_conversion', direct['calculation'])
+
+    def test_direct_search_and_evidence_do_not_require_a_selected_product(self):
+        products = Products()
+        rule, = asyncio.run(read(382))
+        snapshot = {'formulas': [rule, {**rule, 'id': 13, 'product_id': 383},
+                                 {**rule, 'id': 14, 'evidence_pages': [{'status': 'stale'}]}]}
+        service = InsuranceService(products, Mock(return_value=snapshot))
+        self.assertEqual([item['product_id'] for item in service.search_products('同名')], [382, 383])
+        evidence = service.read_insurance_evidence(382)
+        self.assertEqual([item['formula_id'] for item in evidence['formulas']], [12])
+        self.assertEqual(evidence['formulas'][0]['document_id'], 383)
+        self.assertEqual(service.read_insurance_evidence(382, 13)['formulas'], [])
+        self.assertEqual([item['formula_id'] for item in service.read_insurance_evidence(383)['formulas']], [13])
+        with self.assertRaises(ProductNotFoundError):
+            service.read_insurance_evidence(384)
+
+    def test_direct_calculations_match_product_http_and_conversation(self):
+        async def snapshot(product_id):
+            return dict(formulas=await read(product_id), rates=[RATE])
+
+        def read_snapshot(product_id):
+            return asyncio.run(snapshot(product_id))
+
+        products = Products()
+        service = InsuranceService(products, read_snapshot, lookup)
+        app = create_app(internal_api_token='test', product_service=products, illustration_reader=snapshot,
+                         illustration_lookup=lookup)
+        tools = ConversationTools(products, read_snapshot, lookup, 382, {})
+        handlers = {item['schema']['name']: item['handler'] for item in tools.definitions()}
+        conditions = dict(age=0, sex='male', payment_years=1, basic_amount='5000')
+        cases = (
+            ('premium', 'calculate_insurance_premium', calculate_premium, RateConditions, {}),
+            ('years', 'query_insurance_years', query_years, YearsInput, dict(years=[0], metrics=['cash_value'])),
+            ('full', 'insurance_illustration', full_illustration, Conditions, {}),
+        )
+        with TestClient(app, headers={'Authorization': 'Bearer test'}) as client:
+            for path, name, projection, model, extra in cases:
+                with self.subTest(tool=name):
+                    args = {**conditions, **extra}
+                    result, output = service.calculate(382, projection, model(**args))
+                    response = client.post(f'/api/products/382/illustration/{path}', json=args)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json(), output)
+                    self.assertEqual(handlers[name](args), output)
+                    self.assertEqual(tools.receipt()['result'], result)
+                    if path == 'premium':
+                        self.assertEqual(output['annual_premium'], '2000')
+                        self.assertEqual(output['rate_conversion']['per_amount'], '1000')
+                    else:
+                        self.assertEqual(result['rows'][0]['cash_value'], '1225.52')
+                        self.assertEqual(output['rows'][0]['cash_value'], '1225.5')
+                        if path == 'years':
+                            self.assertEqual(output['rows'], [{'year': 0, 'cash_value': '1225.5'}])
+                        else:
+                            self.assertEqual([row['policy_year'] for row in output['rows']], [1])
+
+        _, missing = service.calculate(382, calculate_premium, RateConditions())
+        self.assertEqual(missing['status'], 'needs_conditions')
+        self.assertIsNone(missing['annual_premium'])
 
     def test_native_id_and_transcript_are_public_and_legacy_link_is_rejected(self):
         first = self.send('native', '试算', product_id=382)

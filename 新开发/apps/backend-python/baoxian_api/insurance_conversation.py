@@ -18,10 +18,10 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
-from .conversation_materials import ProductDocumentRead, material_diagnostics, read_product_document
-from .illustration import Conditions, RateConditions, supported
+from .conversation_materials import ProductDocumentRead
+from .illustration import Conditions, RateConditions
 from .illustration_tools import CALCULATION_REPLY, calculation_definitions, calculation_inputs
-from .illustration_rules import digest
+from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
 from .products import ProductNotFoundError
 
 
@@ -298,16 +298,10 @@ class ConversationService(ConversationStore):
             return {'status': 'failed'}
 
 
-def _product(row):
-    return dict(product_id=row['id'], name=row.get('confirmedName') or row['name'],
-                company=row.get('companyName'), filing_number=row.get('filingNumber'),
-                sales_status=row.get('confirmedSalesStatus') or row.get('salesStatus'))
-
-
 class ConversationTools:
     def __init__(self, products, read, lookup, product_id, conditions, *, read_rates=None, crawl_tasks=None,
                  documents=None):
-        self.products, self.read, self.lookup = products, read, lookup
+        self.business = InsuranceService(products, read, lookup, read_rates=read_rates, documents=documents)
         self.read_rates = read_rates
         self.crawl_tasks = crawl_tasks
         self.documents = documents
@@ -320,7 +314,7 @@ class ConversationTools:
         self.lock = Lock()
 
     def select(self, product_id):
-        product = _product(self.products.get(product_id))
+        product = product_identity(self.business.get_product(product_id))
         if product_id != self.product_id:
             self.product_id = product_id
             self.conditions = Conditions().model_dump(mode='json')
@@ -339,33 +333,22 @@ class ConversationTools:
             return {'error': '产品不存在'}
 
     def _search(self, args):
-        query = args.get('query')
-        if not isinstance(query, str) or not 0 < len(query.strip()) <= 255:
-            return {'error': '请输入有效的产品名称或关键字'}
-        self.candidates = [_product(row) for row in self.products.list(q=query, limit=10)]
+        try:
+            self.candidates = self.business.search_products(args.get('query'))
+        except InvalidProductQuery as error:
+            return {'error': str(error)}
         return self.candidates
 
     def _snapshot(self):
         if self.snapshot is None:
-            self.snapshot = self.read(self.product_id)
+            self.snapshot = self.business.read_snapshot(self.product_id)
         return self.snapshot
 
     def _evidence(self, args):
         if self.product_id is None:
             return {'error': '请先确定产品版本'}
-        snapshot = self._snapshot()
-        rules = snapshot if isinstance(snapshot, list) else snapshot['formulas']
-        formula_id = args.get('formula_id')
-        formulas = [
-            dict(formula_id=rule['id'], document_id=rule['document_id'], title=rule.get('title'),
-                 source_sha256=rule['definition'].get('source_sha256'), definition_sha256=digest(rule['definition']),
-                 pages=[{key: page[key] for key in ('document_id', 'page_number', 'layout_key', 'reference', 'status')
-                         if key in page} for page in rule.get('evidence_pages', [])],
-                 citations=rule.get('evidence', []))
-            for rule in rules if supported(self.product_id, rule)
-            and (formula_id is None or rule['id'] == formula_id)
-        ]
-        response = dict(product_id=self.product_id, formulas=formulas[:10])
+        response = self.business.read_insurance_evidence(
+            self.product_id, args.get('formula_id'), snapshot=self._snapshot())
         if response not in self.evidence:
             self.evidence.append(response)
         return response
@@ -380,7 +363,7 @@ class ConversationTools:
             if submission['product_ids'] == product_ids:
                 return submission
         try:
-            companies = {self.products.get(product_id).get('companyId') for product_id in product_ids}
+            companies = {self.business.get_product(product_id).get('companyId') for product_id in product_ids}
         except ProductNotFoundError:
             return {'code': 'product_not_found', 'error': '采集范围包含不存在的产品。'}
         if len(companies) != 1 or None in companies:
@@ -402,7 +385,7 @@ class ConversationTools:
         if self.product_id is None:
             return {'code': 'product_required', 'error': '请先选择要核查的产品版本。'}
         try:
-            return material_diagnostics(self.products.get(self.product_id))
+            return self.business.diagnose_product_materials(self.product_id)
         except ProductNotFoundError:
             return {'code': 'product_not_found', 'error': '当前产品不存在。'}
 
@@ -414,10 +397,9 @@ class ConversationTools:
         except ValidationError:
             return {'code': 'invalid_document_request', 'error': '请提供有效的文档 ID、物理页码或章节。'}
         try:
-            product = self.products.get(self.product_id)
+            result = asyncio.run(self.business.read_product_document(self.product_id, request))
         except ProductNotFoundError:
             return {'code': 'product_not_found', 'error': '当前产品不存在。'}
-        result = asyncio.run(read_product_document(self.documents, product, request))
         pages = sorted({chunk['page_number'] for chunk in result.get('chunks', [])})
         if pages:
             citation = {'kind': 'product_document', 'product_id': self.product_id, 'document_id': request.document_id,
@@ -434,10 +416,10 @@ class ConversationTools:
             return {'error': '请先确定产品版本'}
         base, data = calculation_inputs(model, self.conditions, args)
         if model is RateConditions and self.read_rates and self.snapshot is None:
-            snapshot = self.read_rates(self.product_id)
+            snapshot = self.business.read_snapshot(self.product_id, rates_only=True)
         else:
             snapshot = self._snapshot()
-        result, output = calculate(self.product_id, snapshot, data, self.lookup)
+        result, output = self.business.calculate(self.product_id, calculate, data, snapshot=snapshot)
         self.conditions = {**Conditions().model_dump(mode='json'), **base, **result['conditions']}
         full = self.result and self.result.get('display') == 'full'
         if (result['display'] == 'full' or not full or

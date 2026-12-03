@@ -1,3 +1,4 @@
+import asyncio
 from hashlib import sha256
 import json
 import tempfile
@@ -6,8 +7,10 @@ import unittest
 from fastapi.testclient import TestClient
 
 from baoxian_api.app import create_app
+from baoxian_api.conversation_materials import ProductDocumentRead
 from baoxian_api.documents import DocumentService
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
+from baoxian_api.insurance_service import InsuranceService
 from test_conversation_crawl import CrawlProducts
 from test_insurance_conversation import ControlledRunner, lookup, read
 from test_numeric_pdf_layout import pdf_with_content
@@ -69,6 +72,25 @@ class MaterialDocuments(DocumentService):
 
 
 class ConversationMaterialsTests(unittest.TestCase):
+    def test_direct_reads_are_scoped_to_the_explicit_product_version(self):
+        documents = MaterialDocuments()
+        products = MaterialProducts()
+        service = InsuranceService(products, documents=documents)
+        self.assertEqual(service.get_product(382), products.get(382))
+        diagnosis = service.diagnose_product_materials(382)
+        self.assertEqual(diagnosis['current_documents'][0]['document_id'], 51)
+        self.assertEqual(diagnosis['historical_documents'][0]['document_id'], 52)
+        read_args = dict(document_id=52, section='1.2', page=1)
+        request = ProductDocumentRead(**read_args)
+        self.assertEqual(asyncio.run(service.read_product_document(383, request))['code'], 'document_outside_product')
+        direct = asyncio.run(service.read_product_document(382, request))
+        handlers = tools_by_name(ConversationTools(products, None, None, 382, {}, documents=documents))
+        self.assertEqual(direct, handlers['read_product_document'](read_args))
+        self.assertEqual(diagnosis, handlers['diagnose_product_materials']({}))
+        self.assertEqual(direct['source_sha256'], documents.digest)
+        self.assertEqual(direct['document']['snapshot_id'], 18)
+        self.assertEqual(direct['chunks'][0]['file_url'], '/api/documents/52/file#page=1')
+
     def test_diagnosis_keeps_disclosure_official_result_and_document_versions_separate(self):
         tools = ConversationTools(MaterialProducts(), None, None, None, {})
         handlers = tools_by_name(tools)
