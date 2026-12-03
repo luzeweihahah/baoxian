@@ -49,7 +49,10 @@ class ApiTests(unittest.TestCase):
                       'INSURANCE_CONVERSATION_DIR': directory}
             with self.assertRaisesRegex(ValueError, 'INSURANCE_GATEWAY_API_KEY'):
                 build_from_env(config)
-            with patch('baoxian_api.agent_runtime.gateway_client.GatewayClient', wraps=GatewayClient) as gateway:
+            with (
+                patch('baoxian_api.agent_runtime.gateway_client.GatewayClient', wraps=GatewayClient) as gateway,
+                patch('baoxian_api.schedules.MySQLScheduleService.sync_schedulers'),
+            ):
                 app = build_from_env({**config, 'INSURANCE_GATEWAY_API_KEY': 'gateway-key'})
                 gateway.assert_called_once_with('http://127.0.0.1:8642', 'gateway-key', timeout=10)
                 with TestClient(app) as client:

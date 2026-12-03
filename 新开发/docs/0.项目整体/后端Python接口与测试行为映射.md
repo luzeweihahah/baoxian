@@ -10,10 +10,24 @@
 
 独立网页与 WorkBuddy 共用的对话、历史、回合错误及持久化见[保险 Agent 对话 HTTP 契约](保险Agent对话HTTP契约.md)。
 
-- 除 `GET /health` 外，所有路由（包括未登记路径）要求 `Authorization: Bearer <INTERNAL_API_TOKEN>`。缺失或错误返回 `401 {code: "unauthorized", message}`；认证在路由分发前执行。
+- `GET /health` 免认证。其他请求使用 `Authorization: Bearer <凭证>`。内部访问令牌 `INTERNAL_API_TOKEN` 支持中台管理和现有业务调用。租户客户端凭证允许身份自查和四个直接试算入口（`illustration`、`illustration/premium`、`illustration/years`、`illustration/full`）。凭证缺失、无效、过期或已撤销返回 `401 unauthorized`。有效租户凭证访问管理、现有对话或未登记的入口时返回 `403 forbidden`。
+- 租户主体由凭证绑定决定。租户请求的查询参数或身份标头不能指定租户、主体或客户端。试算请求体沿用现有字段校验，包含额外身份字段返回 `400 validation_error`。
 - FastAPI/Pydantic 参数错误统一为 `400 {code: "validation_error", message: "请求参数无效", details: [{path, message}]}`。业务错误的专用状态码见路由表。未捕获的数据库、Redis、MinIO 异常保持 HTTP 500，不伪装成业务错误码。
 - `not_found` 为统一 404 code；以下使用 `400 code` 等简写表示 HTTP 状态及 JSON `code`。所有数据库时间序列化为 UTC ISO 字符串（毫秒、`Z`）。
 - `DATABASE_URL` 是产品库；`CRAWL_DATABASE_URL` 是任务、设置、调度、快照、失败和待确认运行库；队列固定沿用 BullMQ/Redis，默认队列名 `crawl`；文件与 HTML 快照对象沿用 MinIO。接口不改 schema。
+
+### 初始化和管理本机客户端
+
+从后端目录运行以下命令，将 `INSURANCE_IDENTITY_DB` 配置为同一凭证库的绝对路径。数据库的父目录应已存在。首次签发会建立凭证表。未配置时，内部访问令牌仍可调用现有 HTTP 入口。
+
+```powershell
+python -m baoxian_api.client_credentials --db PATH issue tenant-a workbuddy --principal person-a
+python -m baoxian_api.client_credentials --db PATH issue tenant-a web --principal person-a
+python -m baoxian_api.client_credentials --db PATH rotate tenant-a workbuddy
+python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
+```
+
+`issue` 和 `rotate` 可传 `--expires-in SECONDS`。签发和轮换仅在命令输出中交付新凭证，库内保存摘要及绑定。轮换保留三个主体标识并停用旧凭证。撤销只影响指定租户的指定客户端。API 以只读模式查凭证，管理命令负责写入独立凭证库。
 
 ### 协会索引详情证据
 
@@ -32,6 +46,7 @@
 | 方法与路径 | 请求字段及校验 | 成功响应 | 错误响应 | 数据库 / 队列 / 对象存储副作用 | 行为测试 |
 | --- | --- | --- | --- | --- | --- |
 | `GET /health` | 无；唯一免认证路由 | `200`：`status, service, version, timestamp` | 无业务错误；不受令牌约束 | 无；仅进程内生成 UTC 时间 | `test_api.py::test_health_is_public`; `test_api_process.py` |
+| `GET /api/insurance/identity` | Bearer 凭证 | `200`：`kind, tenant_id, principal_id, client_id, scopes` | `401 unauthorized`；`403 forbidden` | 只读凭证库；不返回凭证及摘要 | `test_tenant_identity.py` |
 | `GET /api/system` | 无 | `200`：`service, version, python, uptimeSeconds` | 无业务错误 | 无 | `test_api.py::test_system_is_accessible_with_valid_token` |
 | `GET /api/categories` | 无 | `200 {source, items:[{code,name}]}`；5 个协会类别编码 | 无业务错误 | 无 | `test_api.py::test_categories_return_association_codes` |
 | `GET /api/companies` | 无 | `200 {items}`；公司含 `id,name,officialSiteUrl,documentEntryUrl,notes,createdAt,updatedAt` | 数据库异常为 500 | 产品库 `company` 只读，按 `id` 升序 | `test_company_api.py` 列表断言 |

@@ -4,14 +4,16 @@ import logging
 from contextlib import asynccontextmanager
 import json
 import platform
+from secrets import compare_digest
 import time
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Request, Path, Query
+from fastapi import APIRouter, Depends, FastAPI, Request, Path, Query
 from fastapi.responses import JSONResponse, StreamingResponse, Response, HTMLResponse
 from urllib.parse import quote
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, field_validator, model_validator
+from starlette.routing import Match
 
 from .review_reporter import ReviewItemNotFoundError, ReviewItemAlreadyResolvedError, InvalidReviewResolutionError
 from .documents import (
@@ -23,10 +25,22 @@ from .companies import CompanyNotFoundError, DuplicateCompanyError
 from .products import ProductNotFoundError
 from .illustration_chat import ChatInput
 from .insurance_conversation import conversation_router
+from .client_credentials import ClientCredentials, is_client_token
+from .identity import ManagementPrincipal, Principal, TenantPrincipal
 from .illustration import Conditions, RateConditions, illustration, read_external
 from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
 from .tasks import AssociationDisabledError, QueueUnavailableError, TaskNotControllableError, TaskNotFoundError
+
+
+def authenticated_principal(request: Request) -> Principal:
+    return request.state.principal
+
+
+AuthenticatedPrincipal = Annotated[Principal, Depends(authenticated_principal)]
+
+_IDENTITY_QUERY = {"tenant_id", "tenantId", "principal_id", "principalId", "client_id", "clientId"}
+_IDENTITY_HEADERS = {"x-tenant-id", "x-principal-id", "x-client-id"}
 
 
 class CompanyInput(BaseModel):
@@ -197,7 +211,12 @@ class ScheduleUpdate(BaseModel):
 
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
-               conversation_service=None) -> FastAPI:
+               conversation_service=None, client_credentials: ClientCredentials | None = None) -> FastAPI:
+    if not internal_api_token or is_client_token(internal_api_token):
+        raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
+    management = ManagementPrincipal()
+    management_token = f"Bearer {internal_api_token}".encode("utf-8")
+
     @asynccontextmanager
     async def lifespan(app):
         sync = getattr(schedule_service, 'sync_schedulers', None)
@@ -209,6 +228,10 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         yield
 
     app = FastAPI(lifespan=lifespan)
+    identity_routes = APIRouter()
+    calculation_routes = APIRouter()
+    # Tenant credentials can only reach routes registered with an explicit scope.
+    tenant_routes = (("identity:read", identity_routes), ("insurance:calculate", calculation_routes))
     app.include_router(conversation_router(conversation_service, product_service, illustration_reader,
                                            illustration_lookup, illustration_rate_reader))
     started_at = time.monotonic()
@@ -279,13 +302,36 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
-        if request.url.path != "/health":
-            if request.headers.get("authorization") != f"Bearer {internal_api_token}":
-                return JSONResponse(
-                    status_code=401,
-                    content={"code": "unauthorized", "message": "缺少或无效的内部访问令牌"},
-                )
+        if request.method == "GET" and request.url.path == "/health":
+            return await call_next(request)
+
+        authorization = request.headers.get("authorization", "")
+        principal: Principal | None = None
+        if compare_digest(authorization.encode("utf-8"), management_token):
+            principal = management
+        elif client_credentials is not None and authorization.startswith("Bearer "):
+            principal = await asyncio.to_thread(client_credentials.resolve, authorization.removeprefix("Bearer "))
+        if principal is None:
+            return JSONResponse(
+                status_code=401,
+                content={"code": "unauthorized", "message": "缺少或无效的访问凭证"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if isinstance(principal, TenantPrincipal):
+            if _IDENTITY_QUERY.intersection(request.query_params) or _IDENTITY_HEADERS.intersection(request.headers):
+                return JSONResponse(status_code=403, content={"code": "forbidden", "message": "请求不能指定调用者身份"})
+            if not any(
+                scope in principal.scopes and any(route.matches(request.scope)[0] is Match.FULL for route in router.routes)
+                for scope, router in tenant_routes
+            ):
+                return JSONResponse(status_code=403, content={"code": "forbidden", "message": "当前凭证无权访问此接口"})
+        request.state.principal = principal
         return await call_next(request)
+
+    @identity_routes.get("/api/insurance/identity")
+    def read_identity(principal: AuthenticatedPrincipal) -> Principal:
+        return principal
 
     if refresh_scheduler is not None:
         @app.post('/api/index-refresh/check')
@@ -341,25 +387,25 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             rules = await product_snapshot(product_id, illustration_reader)
             return await asyncio.to_thread(illustration_chat, product_id, rules, data, illustration_lookup)
 
-        @app.post('/api/products/{product_id}/illustration')
-        async def product_illustration(data: Conditions, product_id: int = Path(gt=0)):
+        @calculation_routes.post('/api/products/{product_id}/illustration')
+        async def product_illustration(data: Conditions, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
             rules = await product_snapshot(product_id, illustration_reader)
             return illustration(product_id, rules, data, illustration_lookup)
 
-        @app.post('/api/products/{product_id}/illustration/premium')
-        async def product_premium(data: RateConditions, product_id: int = Path(gt=0)):
+        @calculation_routes.post('/api/products/{product_id}/illustration/premium')
+        async def product_premium(data: RateConditions, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
             rules = await product_snapshot(product_id, illustration_rate_reader or illustration_reader)
             _, output = await asyncio.to_thread(calculate_premium, product_id, rules, data, illustration_lookup)
             return output
 
-        @app.post('/api/products/{product_id}/illustration/years')
-        async def product_illustration_years(data: YearsInput, product_id: int = Path(gt=0)):
+        @calculation_routes.post('/api/products/{product_id}/illustration/years')
+        async def product_illustration_years(data: YearsInput, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
             rules = await product_snapshot(product_id, illustration_reader)
             _, output = await asyncio.to_thread(query_years, product_id, rules, data, illustration_lookup)
             return output
 
-        @app.post('/api/products/{product_id}/illustration/full')
-        async def product_illustration_full(data: Conditions, product_id: int = Path(gt=0)):
+        @calculation_routes.post('/api/products/{product_id}/illustration/full')
+        async def product_illustration_full(data: Conditions, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
             rules = await product_snapshot(product_id, illustration_reader)
             _, output = await asyncio.to_thread(full_illustration, product_id, rules, data, illustration_lookup)
             return output
@@ -649,4 +695,6 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
                 task['products'] = [{'id': product['id'], 'name': product['confirmedName'] if product['confirmedName'] is not None else product['name'], 'companyName': product['companyName'], 'salesStatus': product['confirmedSalesStatus'] if product['confirmedSalesStatus'] is not None else product['salesStatus']} for product in products if product['id'] in ids]
             return task
 
+    for _, router in tenant_routes:
+        app.include_router(router)
     return app
