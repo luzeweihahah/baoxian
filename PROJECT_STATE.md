@@ -177,7 +177,8 @@ MT09 真实模型联验通过。初次连接失败来自测试夹具的回环 DN
 | `read_insurance_evidence` | 当前产品、可选公式 ID → 核验通过的原件、布局引用和公式版本 |
 | `calculate_insurance_premium` | 当前产品、投保及交费条件、已知基本保额或保费 → 保费、计划总保费、基本保额、已使用的费率换算及缺项诊断 |
 | `query_insurance_years` | 当前产品、试算条件、必填 `years` 和可选 `metrics` → 指定年度指标、计算口径和同版费率缺项 |
-| `calculate_insurance_benefits` | 产品、责任组、合同及事件事实、可选情景模式 → 正式公式及分支、给付组成、净额或缺项、证据和所用假设 |
+| `get_insurance_benefit_requirements` | 当前产品、可选责任组 → 已核责任、分支事实、正常情景可用假设和估值证据 |
+| `calculate_insurance_benefits` | 当前产品、责任组、合同及事件事实、可选情景模式 → 正式公式及分支、给付组成、净额或缺项、证据和所用假设 |
 | `insurance_illustration` | 当前产品与试算条件 → 完整逐年演示、演示假设、适用的退出给付及费率诊断。用户明确要求整表时调用 |
 | `submit_company_document_task` | 当前已选产品或同一保司的明确产品 ID 列表 → 采集任务 ID 和状态。复用既有任务 API，由 BullMQ Worker 执行 |
 | `get_crawl_task` | 采集任务 ID → 状态、已处理数量、任务单元计数及失败原因 |

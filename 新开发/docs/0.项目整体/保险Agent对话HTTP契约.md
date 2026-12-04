@@ -57,6 +57,17 @@ Gateway 对同会话的不同请求按原生队列顺序执行。后端暂时失
 
 Worker 处理原任务队列中的作业。回合产生提交回执时填充 `crawl_tasks`。租户采集工具返回 `submission_unconfirmed` 后，可在同一回合再次提交同一产品范围。工具复用稳定请求键，用原任务 ID 确认已有作业或补入队，并以成功回执替换该范围的未确认回执。回合失败或中断后，已记录的提交回执仍可读。旧单用户会话启用同一开关后，继续通过本机 API 的管理端 `/api/crawl-tasks` 提交和查询，需要设置相同的 `INTERNAL_API_TOKEN`。旧入口遇到 `submission_unconfirmed` 时，同一回合内重复调用只返回已记录的未确认回执，可先在中台核对任务。
 
+### 合同给付工具
+
+用户可以直接提出给付演示、真实合同核算或明确要求严格核算。Hermes 按当前选定的产品发现责任并调用同一业务服务。
+
+| 工具 | 输入与回执 |
+| --- | --- |
+| `get_insurance_benefit_requirements` | 可选 `group_keys`。返回现行责任、分支事实、适用假设、依赖和估值证据要求 |
+| `calculate_insurance_benefits` | 必填 `group_keys`，可选 `mode`、`facts`、`valuations`。字段和结果沿用 [HTTP 与业务 MCP 给付契约](后端Python接口与测试行为映射.md#合同给付情景与计算回执) |
+
+省略模式时使用正常情景，并明确说明实际采用的假设和待核事项。用户明确要求按已核事实或不用假设时使用 `strict`。显式输入优先，显式 `null` 保留未知。工具读取选定产品及同版资料，已完成回合在 `benefit_result` 中返回最后一次给付试算的结构化回执，历史读回使用同一字段。普通利益演示仍在 `result` 中返回。
+
 ### 产品资料核查工具
 
 两个只读工具使用当前所选产品，供原生 Gateway 和进程内会话调用。WorkBuddy 从 `insurance_chat` 使用。
@@ -106,6 +117,7 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 | `product_id`, `conditions` | 当前选择的产品 ID（可为 `null`）和确定性试算接口接受的条件对象 |
 | `candidates` | 本轮目录搜索候选。每项有 `product_id`、`name`、`company`、`filing_number`、`sales_status` |
 | `result` | 本轮试算结果。保费换算和年度查询标为 `display: focused`，年度查询的 `rows` 只含目标年度。显式完整演示标为 `display: full`。未试算为 `null` |
+| `benefit_result` | 可选。完成回合的合同给付回执，包括情景和假设版本、责任组结算、组成及依赖、命中分支、金额或缺项和来源。网页从此字段展示给付 |
 | `evidence` | 回合读回的证据和试算来源。可包含公式与原件引用、现价表及计价基数、费率产物与格坐标、给付事件摘要。先前回合的证据可随历史读取 |
 | `missing`, `gaps` | 缺失输入字段及业务缺项说明，均为字符串数组 |
 | `started_at`, `finished_at`, `error` | UTC ISO 时间，未结束时 `finished_at` 为 `null`。失败或中断时 `error` 含 `code` 和 `message`。原生完成历史暂不可读时，接口返回 503 `history_unavailable` |

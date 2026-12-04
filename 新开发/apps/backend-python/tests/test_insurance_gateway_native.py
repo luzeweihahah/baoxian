@@ -1,6 +1,8 @@
 """Opt-in public API test using the pinned native Gateway and a loopback provider."""
 
+import asyncio
 from contextlib import closing, contextmanager
+from decimal import Decimal
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
@@ -11,7 +13,9 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 from baoxian_api.agent_runtime.gateway_client import GatewayClient, GatewayRefusal
@@ -19,6 +23,8 @@ from baoxian_api.app import create_app
 from baoxian_api.client_credentials import ClientCredentials
 from baoxian_api.insurance_gateway import GatewayConversationService
 from baoxian_api.quote_cases import QuoteCases
+from test_benefits import DEATH_ASSUMPTIONS, DEATH_FACTS, DEATH_GROUP, PRODUCT, death_fixture
+from test_conversation_materials import MaterialProducts
 from test_insurance_conversation import ControlledRunner, Products, lookup, read
 from test_illustration import KEY
 
@@ -29,6 +35,30 @@ _PROBE = module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_PROBE)
 _SOURCE = os.environ.get('BAOXIAN_TEST_HERMES_SOURCE')
 _DEPS = os.environ.get('BAOXIAN_TEST_HERMES_DEPS')
+
+
+class BenefitProducts(MaterialProducts):
+    def get(self, product_id):
+        if product_id == PRODUCT:
+            return {'id': PRODUCT, 'name': '受控身故给付样本'}
+        return super().get(product_id)
+
+
+async def read_with_benefits(product_id):
+    return death_fixture()[0] if product_id == PRODUCT else await read(product_id)
+
+
+def benefit_app(directory, gateway, **options):
+    return create_app(internal_api_token='test', product_service=BenefitProducts(),
+                      illustration_reader=read_with_benefits, illustration_lookup=lookup,
+                      conversation_service=GatewayConversationService(directory, gateway, wait_seconds=8), **options)
+
+
+def prepare_benefit_profile(probe):
+    probe.env['BAOXIAN_TEST_BENEFIT_FIXTURE'] = '1'
+    config = probe.home / 'config.yaml'
+    settings = config.read_text(encoding='utf-8')
+    config.write_text(settings.replace('threshold_tokens: 8500', 'threshold_tokens: 48000'), encoding='utf-8')
 
 
 class TenantConversationHttpTest(unittest.TestCase):
@@ -127,6 +157,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from unittest.mock import patch
 import httpx
 from baoxian_api.agent_runtime.insurance_plugin import InsurancePlugin
 from baoxian_api.client_credentials import ClientCredentials
@@ -147,6 +178,12 @@ def task_api(request):
     return httpx.Response(200, json=dict(id=56, type='company_documents', status='completed', readCount=4))
 
 def register(ctx):
+    products, reader = MaterialProducts(), read
+    if os.environ.get('BAOXIAN_TEST_BENEFIT_FIXTURE') == '1':
+        from test_insurance_gateway_native import BenefitProducts, death_fixture, read_with_benefits
+
+        patch('baoxian_api.benefits._registry', return_value=death_fixture()[1]).start()
+        products, reader = BenefitProducts(), read_with_benefits
     home = Path(__file__).parents[2]
     tenant = os.environ.get('BAOXIAN_GATEWAY_TENANT')
     tasks = ConversationCrawlTasks('http://127.0.0.1:3001', 'fixture-crawl', transport=httpx.MockTransport(task_api))
@@ -161,8 +198,9 @@ def register(ctx):
         credentials = ClientCredentials(Path(os.environ['BAOXIAN_TEST_CRAWL_IDENTITY_DB']))
         access = TenantCrawlAccess(fixture_task_service(db, queue), CrawlCompanies(), ScopedCrawlProducts(),
                                    {'a': {'web', 'revoked'}}, credentials=credentials)
-    InsurancePlugin(store, home, MaterialProducts(),
-                    lambda product_id: asyncio.run(read(product_id)), lookup, crawl_tasks=tasks if not tenant else None,
+    InsurancePlugin(store, home, products,
+                    lambda product_id: asyncio.run(reader(product_id)), lookup,
+                    crawl_tasks=tasks if not tenant else None,
                     documents=MaterialDocuments(), crawl_access=access).register(ctx)
 """
 
@@ -176,11 +214,14 @@ class InsuranceModel(_PROBE.ModelRequest):
         messages = body.get('messages', [])
         users = [str(m['content']) for m in messages if m['role'] == 'user']
         latest = users[-1] if users else ''
+        question = latest.partition('\n')[0]
         marks = ('first', 'follow', 'hold-a', 'hold-b', 'hold-cancel', 'fail', 'queued', 'other', 'fresh',
                  'submit-documents', 'retry-documents', 'revoked-documents', 'task-status', 'read-materials')
         mark = next((m for m in marks if 'fixture-' + m in latest), 'filler')
         if body['model'] == 'probe-summary':
             mark = 'summary'
+        elif '合同' in question and '给付' in question:
+            mark = 'benefit'
         tools = [item['function']['name'] for item in body.get('tools', [])]
         with self.server.lock:
             self.server.calls.append(dict(mark=mark, tools=tools, users=users))
@@ -217,6 +258,40 @@ class InsuranceModel(_PROBE.ModelRequest):
                 finish = 'tool_calls'
             else:
                 result['content'] = messages[-1]['content']
+        elif mark == 'benefit':
+            last = messages[-1]
+            try:
+                previous = json.loads(last['content']) if last['role'] == 'tool' else None
+            except (TypeError, ValueError):
+                self.send_error(400, 'Expected a structured benefit tool receipt')
+                return
+            if previous is not None and 'mode' in previous:
+                settlement = previous['groups'][0]['settlement']
+                assumptions = '、'.join(rule['description'] for rule in settlement['used_assumptions'].values())
+                missing = '、'.join(settlement['missing_inputs'])
+                amount = settlement['amount']
+                result['content'] = ('已按合同给付工具核算。' + (f'结算金额 {amount} 元。' if amount is not None else '')
+                                     + (f'采用假设和待核事项：{assumptions}。' if assumptions else '')
+                                     + (f'待核事实：{missing}。' if missing else ''))
+            else:
+                if previous is None:
+                    name, args = 'get_insurance_benefit_requirements', {'group_keys': [DEATH_GROUP]}
+                else:
+                    group, = previous['groups']
+                    fact_text = next((message.split('已知事实：', 1)[1].lstrip()
+                                      for message in reversed(users) if '已知事实：' in message), None)
+                    if fact_text is None:
+                        self.send_error(400, 'Expected explicit fixture facts in native history')
+                        return
+                    facts = json.JSONDecoder().raw_decode(fact_text)[0]
+                    if '投保人故意行为导致' in question:
+                        facts['applicant_intent_caused_event'] = True
+                    name, args = 'calculate_insurance_benefits', dict(group_keys=[group['group_key']], facts=facts)
+                    if '不使用假设' in question:
+                        args['mode'] = 'strict'
+                call = dict(id='call-' + name, type='function', function=dict(name=name, arguments=json.dumps(args)))
+                result.update(content=None, tool_calls=[call])
+                finish = 'tool_calls'
         elif mark == 'read-materials':
             previous = json.loads(messages[-1]['content']) if messages[-1]['role'] == 'tool' else None
             if previous and 'chunks' in previous:
@@ -532,6 +607,7 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
             self.assertCountEqual(available, ('search_insurance_products', 'select_insurance_product',
                                                'read_insurance_evidence', 'calculate_insurance_premium',
                                                'query_insurance_years', 'insurance_illustration',
+                                               'get_insurance_benefit_requirements', 'calculate_insurance_benefits',
                                                'submit_company_document_task', 'get_crawl_task',
                                                'diagnose_product_materials', 'read_product_document'))
 
@@ -640,6 +716,67 @@ class NativeInsuranceGatewayTest(unittest.TestCase):
             self.assertEqual(result['section']['clause_number'], '1.2')
             self.assertIn('No payment for the excluded events.', result['chunks'][0]['raw_text'])
             self.assertEqual(self.history(api, turn['conversation_id'])['turns'][0]['evidence'], [evidence])
+
+    def test_native_benefit_turns_resume_and_match_business_mcp(self):
+        from baoxian_api.insurance_mcp import build_server
+
+        prepare_benefit_profile(self.probe)
+        credentials = ClientCredentials(self.directory / 'benefits-identity.sqlite3')
+        token = credentials.issue('tenant', 'subject', 'business-mcp')
+        app = benefit_app(self.directory, self.native, client_credentials=credentials)
+
+        async def mcp_request(name, **arguments):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                         headers={'Authorization': f'Bearer {token}'}) as http:
+                response = await build_server(http).call_tool(name, arguments)
+                self.assertFalse(response.isError, response)
+                return response.structuredContent
+
+        scenarios = [
+            ('normal', '请做合同给付演示。已知事实：' + json.dumps(DEATH_FACTS), {}, 'covered_death', '12400'),
+            ('exclusion', '沿用事实重算合同给付，确认是投保人故意行为导致。',
+             {'facts': dict(DEATH_FACTS, applicant_intent_caused_event=True)}, 'excluded_death_applicant_intent', '10200'),
+            ('real', '请按真实合同核算合同给付，沿用首轮事实并说明实际假设及待核事项。', {}, 'covered_death', '12400'),
+            ('strict', '请只按已核事实核算合同给付，不使用假设。', {'mode': 'strict'}, 'covered_death', None),
+        ]
+        with self.probe.gateway('benefit-tools'), patch('baoxian_api.benefits._registry', return_value=death_fixture()[1]):
+            with TestClient(app, headers={'Authorization': 'Bearer test'}) as api:
+                cid = None
+                turns = []
+                for key, message, overrides, branch, amount in scenarios:
+                    with self.subTest(key=key):
+                        turn = self.finished(api, self.submit(api, key, message, cid, PRODUCT if cid is None else None))
+                        self.assert_completed(turn)
+                        cid = turn['conversation_id']
+                        actual = turn['benefit_result']
+                        request = {'group_keys': [DEATH_GROUP], 'facts': DEATH_FACTS, **overrides}
+                        expected = asyncio.run(mcp_request(
+                            'calculate_insurance_benefits', product_id=PRODUCT, request=request))
+                        self.assertEqual(actual, expected)
+                        settlement = actual['groups'][0]['settlement']
+                        self.assertEqual(settlement['branch_id'], branch)
+                        if amount is None:
+                            self.assertIsNone(settlement['amount'])
+                            self.assertEqual(settlement['status'], 'missing_input')
+                            self.assertIn('contract_in_force', settlement['missing_inputs'])
+                            self.assertFalse(settlement['used_assumptions'])
+                        else:
+                            self.assertEqual(Decimal(settlement['amount']), Decimal(amount))
+                        if key in {'normal', 'real'}:
+                            self.assertEqual(set(settlement['used_assumptions']), set(DEATH_ASSUMPTIONS))
+                            self.assertIn('采用假设和待核事项', turn['answer'])
+                        self.assertEqual({call['name'] for call in self.tool_calls(turn)}, {
+                            'get_insurance_benefit_requirements', 'calculate_insurance_benefits',
+                        })
+                        native = self.native.read_session_history(cid, order='oldest')['data']
+                        tool_message = next(msg for msg in reversed(native) if msg['role'] == 'tool'
+                                            and msg['tool_call_id'] == 'call-get_insurance_benefit_requirements')
+                        schema = asyncio.run(mcp_request(
+                            'get_insurance_benefit_requirements', product_id=PRODUCT, group_keys=[DEATH_GROUP]))
+                        self.assertEqual(json.loads(tool_message['content']), schema)
+                        self.assertIsNone(turn['result'])
+                        turns.append(actual)
+                self.assertEqual([turn['benefit_result'] for turn in self.history(api, cid)['turns']], turns)
 
     def test_failed_cancelled_and_hard_kill_do_not_replace_published_conditions(self):
         with self.probe.gateway('first'), self.api() as api:

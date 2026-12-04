@@ -19,6 +19,8 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
+from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
+from .benefit_requirements import BenefitRequirements
 from .conversation_materials import ProductDocumentRead
 from .illustration import Conditions, RateConditions
 from .illustration_tools import CALCULATION_REPLY, calculation_definitions, calculation_inputs
@@ -31,6 +33,12 @@ from .quote_cases import CaseError, Revision
 _OWNER = 'local'
 _ID = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 _LOG = logging.getLogger(__name__)
+
+
+class BenefitSelection(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    group_keys: list[BenefitGroupKey] = Field(default_factory=list, max_length=30)
+
 
 _BINDING_SCHEMA = (
     """CREATE TABLE IF NOT EXISTS conversation_profile (
@@ -408,6 +416,7 @@ class ConversationTools:
         self.case_context = case_context
         self.snapshot = None
         self.result = None
+        self.benefit_result = None
         self.evidence = []
         self.candidates = []
         self.lock = Lock()
@@ -418,6 +427,7 @@ class ConversationTools:
             self.product_id = product_id
             self.conditions = Conditions().model_dump(mode='json')
             self.snapshot = self.result = None
+            self.benefit_result = None
             self.case_context = None
             self.evidence = []
         self.candidates = []
@@ -536,6 +546,29 @@ class ConversationTools:
             self.result = result
         return output
 
+    def _benefit_requirements(self, args):
+        if self.product_id is None:
+            return {'error': '请先确定产品版本'}
+        try:
+            selection = BenefitSelection.model_validate(args)
+        except ValidationError:
+            return {'error': '请提供有效的责任组列表'}
+        result = self.business.benefit_requirements(self.product_id, self._snapshot(), selection.group_keys or None)
+        return BenefitRequirements.model_validate(result).model_dump(mode='json')
+
+    def _calculate_benefits(self, args):
+        if self.product_id is None:
+            return {'error': '请先确定产品版本'}
+        try:
+            request = BenefitInput.model_validate(args)
+        except ValidationError as error:
+            return {'error': '给付试算输入无效', 'issues': [
+                {'field': issue['loc'], 'message': issue['msg']} for issue in error.errors()
+            ]}
+        result = self.business.calculate_benefits(self.product_id, self._snapshot(), request)
+        self.benefit_result = BenefitResult.model_validate(result).model_dump(mode='json')
+        return self.benefit_result
+
     def instructions(self):
         state = _json(dict(product_id=self.product_id, conditions=self.conditions, **(self.case_context or {})))
         crawl = ''
@@ -554,6 +587,11 @@ class ConversationTools:
             '用户明确询问依据时，引用相关的已核验记录。'
             '用户询问资料是否齐全或缺失原因时，核对协会披露、官网最新结果及当前与历史原件。'
             '查阅条款正文时先核对正式原件版本，再按章节或 PDF 物理页取证；引用文档号和页码。解析不完整时保留缺口。'
+            '用户询问合同给付演示或实际合同给付核算时，先发现当前产品的责任组及事实要求，再用给付工具计算。'
+            '给付试算默认采用正常情景。用户强调严谨或真实核算时仍采用正常情景，并列明实际采用的假设和待核事实。'
+            '仅在用户明确要求按已核事实计算、不用假设或选择严格模式时传 mode=strict。'
+            '事实只填用户明确提供或已核验的值，保留明确未知为 null，省略未给的事实。'
+            '事件、时点、关键金额和估值证据须有依据。说明给付分支、金额或缺项、条款来源及此次试算的口径。'
             + CALCULATION_REPLY + crawl
         )
 
@@ -577,6 +615,16 @@ class ConversationTools:
                  'formula_id', {'type': 'integer'}, required=False),
             tool('diagnose_product_materials', '查询当前产品的协会备案、逐类披露、官网查证结果及现行与历史原件。',
                  self._diagnose_materials),
+            dict(schema=dict(
+                name='get_insurance_benefit_requirements',
+                description='读取当前产品的已核验给付责任、分支事实、可用假设及估值证据要求。',
+                parameters=BenefitSelection.model_json_schema(),
+            ), handler=serial(self._benefit_requirements)),
+            dict(schema=dict(
+                name='calculate_insurance_benefits',
+                description='计算当前产品指定责任组的合同给付。省略模式使用正常情景。仅按用户明确要求使用 strict。',
+                parameters=BenefitInput.model_json_schema(),
+            ), handler=serial(self._calculate_benefits)),
             *calculation_definitions(serial(self._calculate)),
         ]
         if self.crawl_tasks is not None:
@@ -604,6 +652,8 @@ class ConversationTools:
         receipt = dict(product_id=self.product_id, conditions=self.conditions, candidates=self.candidates,
                        result=self.result, evidence=evidence + list(events.values()),
                        missing=result.get('missing', []), gaps=result.get('gaps', []))
+        if self.benefit_result is not None:
+            receipt['benefit_result'] = self.benefit_result
         if self.crawl_submissions:
             receipt['crawl_tasks'] = self.crawl_submissions
         if self.case_context:

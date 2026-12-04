@@ -2,6 +2,8 @@
 
 from asyncio import to_thread
 
+from .benefits import calculate_benefits
+from .benefit_requirements import discover_benefit_requirements
 from .conversation_materials import ProductDocumentRead, material_diagnostics, read_product_document
 from .illustration import RateConditions, read_external, supported
 from .illustration_rules import digest
@@ -78,3 +80,9 @@ class InsuranceService:
             self.get_product(product_id)
             snapshot = self.read_snapshot(product_id, rates_only=projection is calculate_premium)
         return projection(product_id, snapshot, data, self._lookup)
+
+    def benefit_requirements(self, product_id, snapshot, group_keys):
+        return discover_benefit_requirements(product_id, snapshot, group_keys)
+
+    def calculate_benefits(self, product_id, snapshot, request):
+        return calculate_benefits(product_id, snapshot, request, lookup=self._lookup)

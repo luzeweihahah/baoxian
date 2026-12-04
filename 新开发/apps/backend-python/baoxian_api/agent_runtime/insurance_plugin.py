@@ -163,6 +163,7 @@ class InsurancePlugin:
                                       if candidate.get('case_id') else None)
             tools.candidates = candidate['candidates']
             tools.result = candidate['result']
+            tools.benefit_result = candidate.get('benefit_result')
             tools.evidence = [source for source in candidate['evidence']
                               if 'formulas' in source or source.get('kind') == 'product_document']
             tools.crawl_submissions = candidate.get('crawl_tasks', [])
