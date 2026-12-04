@@ -124,6 +124,7 @@ class YearsResult(CalculationResult):
     metrics: list[YearMetric]
     rows: list[dict[str, int | str | None]]
     calculation: dict
+    issue: str | None = None
     table_keys: list | None = None
     exit: dict | None = None
 
@@ -136,6 +137,7 @@ class IllustrationResult(CalculationResult):
     basic_amount: str | None
     assumptions: list
     rows: list[dict[str, int | str | None]]
+    issue: str | None = None
     table_keys: list | None = None
     cash_value_source: dict | None = None
     exit: dict | None = None

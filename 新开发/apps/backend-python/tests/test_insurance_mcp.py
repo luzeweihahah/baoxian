@@ -247,6 +247,23 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
     async def test_business_calculation_matches_http_and_hermes_projection(self):
         await self.check_business_calculations()
 
+    async def test_business_calculation_issue_schema(self):
+        async with self.connect(assistant=False) as client:
+            schemas = {tool.name: tool.outputSchema for tool in (await client.list_tools()).tools}
+        for name, required in (('calculate_insurance_premium', True),
+                               ('query_insurance_years', False),
+                               ('insurance_illustration', False)):
+            with self.subTest(tool=name):
+                schema = schemas[name]
+                self.assertIn('issue', schema['properties'])
+                self.assertEqual({variant['type'] for variant in schema['properties']['issue']['anyOf']},
+                                 {'string', 'null'})
+                self.assertEqual('issue' in schema['required'], required)
+        self.assertEqual(set(schemas['calculate_insurance_premium']['required']), {
+            'product_id', 'conditions', 'status', 'missing', 'annual_premium', 'basic_amount',
+            'total_premium', 'issue', 'rate_conversion',
+        })
+
     async def test_case_created_via_mcp_is_shared_with_same_owner_web_client(self):
         web_token = self.credentials.issue('A', 'person-a', 'web')
         async with self.connect(assistant=False) as client, self.http_client(web_token) as web:
@@ -489,6 +506,9 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             premium, years, full, missing = outputs
             self.assertEqual((premium['annual_premium'], premium['total_premium']), ('2000', '2000'))
             self.assertEqual(premium['rate_conversion']['derived_amount'], '5000')
+            self.assertIsNone(premium['issue'])
+            self.assertNotIn('issue', years)
+            self.assertNotIn('issue', full)
             self.assertEqual(years['rows'], [{'year': 0, 'cash_value': '1225.5'}, {'year': 1, 'cash_value': '1225.5'}])
             self.assertEqual([row['policy_year'] for row in full['rows']], [1])
             self.assertEqual([row['cash_value'] for row in missing['rows']], [None, None])
