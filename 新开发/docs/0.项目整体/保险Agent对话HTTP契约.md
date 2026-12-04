@@ -246,6 +246,7 @@ python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --
 | `get_insurance_identity` | 空参数，读回 tenant、principal、client 与 scopes | `GET /api/insurance/identity` |
 | `search_insurance_products` | `query` 和可选 `limit`、`offset`、`company_id`、`status`，返回产品候选及备案和销售状态 | `GET /api/insurance/products` |
 | `get_insurance_product` | `product_id`，返回名称、备案、分类、公司及销售与资料接入状态 | `GET /api/insurance/products/{product_id}` |
+| `get_insurance_product_distribution` | 必填 `company_id`，可选 `sales_status`，返回本地险种与销售状态分布和每格产品明细 | `GET /api/insurance/products/distribution` |
 | `diagnose_product_materials` | `product_id`，返回披露和资料状态、当前及历史原件引用 | `GET /api/insurance/products/{product_id}/materials` |
 | `read_product_document` | `product_id` 和 `request`，内含 `document_id` 及可选 `page`、`section`、`offset`。返回版本、哈希、解析状态、原页引文和正文或目录，用 `next_offset` 翻页 | `POST /api/insurance/products/{product_id}/materials/read` |
 | `calculate_insurance_premium` | `product_id`、`conditions`，返回保费、总保费、基本保额及费率换算 | `POST /api/products/{product_id}/illustration/premium` |
@@ -261,6 +262,14 @@ python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --
 除身份自查使用 `identity:read`，其余业务工具沿用本机凭证的 `insurance:calculate` 权限。正文读取优先复用已保存且核验通过的解析布局。缓存未命中时按需解析并随响应返回，不写入解析缓存。查阅资料、试算和保存方案均独立于 Hermes 对话。金额为十进制字符串或 `null`，现价显示一位小数。完整演示从第 1 保单年度起，源表有实值的第 0 年可单独查询。试算中的缺项通过 `status` 和 `missing` 返回。
 
 保费与年度试算沿用 `missing` 返回待补输入。已发布费率格可以证明当前条件还需要填写保险期间或最长护理给付期时，返回对应字段。年度试算按现价模型绑定的费率版本判定缺项。原表明确标为不适用的组合返回 `issue: rate_not_applicable`，其他无唯一可用格的情况返回 `issue: rate_unavailable`。需要同版费率的现价，在费率未命中时保留 `calculation.cash_value.values_per_unit`，对应年度金额留空。
+
+#### 本地产品险种与销售状态分布
+
+分布查询使用正整数法人 `company_id`，沿用产品查询的 `insurance:calculate` 权限。`observed_at` 是本次读取的 UTC 时点。每格返回 `category_code`、`category_name`、归并后的 `sales_status`、`count` 和 `products`。明细包含 `product_id`、名称、备案号、主库的有效销售状态、来源状态采集时间 `status_fetched_at` 和人工更正时间 `confirmed_at`。可用同一产品 ID 读取详情。
+
+同一法人的主库产品以稳定的 `product.id` 为计数单位。关联的协会记录、条款修订和历史原件不增加计数。主库中同名不同 ID 各计一次，备案号为空仍沿用产品 ID。人工更正的销售状态优先。在售归 `on_sale`，停售、停用和合并状态 `stopped` 归 `off_sale`，其余归 `unknown`。分类沿用 `/api/categories` 的协会代码和名称，缺失或未识别代码归未归类（`category_code: null`）。可单选 `on_sale`、`off_sale` 或 `unknown`，省略时包含全部状态。只返回有明细的统计格，格子计数之和等于所选范围的 `total_products`。该范围无产品时返回空明细和零计数。
+
+`source` 为 `product_master`，`catalog_coverage` 为 `not_assessed`。分母覆盖当前库内该法人的产品，官网目录、互联网样本和新书留存的 478 条对照样本均在此范围之外。`pending_identity_review_count` 是采集库中显式绑定该法人的待处理产品身份复核回执数，同一候选的多次回执可各计一次。该计数独立读取、适用于整个法人、无需随销售状态筛选，且不增加产品分母。复核服务未配置时该字段为 `null`。
 
 #### 方案版本和结果
 

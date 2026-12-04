@@ -29,6 +29,7 @@ from .insurance_conversation import conversation_router
 from .client_credentials import ClientCredentials, is_client_token
 from .identity import ManagementPrincipal, Principal, TenantPrincipal
 from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
+from .product_distribution import ASSOCIATION_CATEGORIES, DistributionSalesStatus, ProductDistribution
 from .quote_cases import CaseError, QuoteCases
 from .quote_case_routes import mount_quote_cases
 from .dividend.notices import NoticeReader
@@ -383,8 +384,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     @app.get("/api/categories")
     async def categories():
-        names = ("人寿保险", "年金保险", "健康保险", "意外伤害保险", "委托管理业务")
-        return {"source": "association", "items": [{"code": f"PubNewProdTypeCode_{index:02d}", "name": name} for index, name in enumerate(names)]}
+        return {"source": "association", "items": [{"code": code, "name": name} for code, name in ASSOCIATION_CATEGORIES.items()]}
 
     if company_service is not None:
         @app.get("/api/companies")
@@ -465,6 +465,14 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             except InvalidProductQuery as exc:
                 return JSONResponse(status_code=400, content={'code': 'validation_error', 'message': str(exc)})
             return {'items': items}
+
+        @business_routes.get('/api/insurance/products/distribution', response_model=ProductDistribution)
+        def get_insurance_product_distribution(
+            principal: AuthenticatedPrincipal,
+            company_id: Annotated[int, Query(gt=0)],
+            sales_status: DistributionSalesStatus | None = None,
+        ):
+            return business.product_distribution(company_id, sales_status=sales_status, reviews=review_service)
 
         @business_routes.get('/api/insurance/products/{product_id}')
         def get_insurance_product(principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):

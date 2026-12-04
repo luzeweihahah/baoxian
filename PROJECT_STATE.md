@@ -110,7 +110,7 @@ MT09 真实模型联验通过。初次连接失败来自测试夹具的回环 DN
 
 安装后端的 `mcp` 可选依赖后，stdio 客户端运行 `python -m baoxian_api.insurance_mcp`，使用环境中的 `INSURANCE_MCP_CLIENT_TOKEN` 访问本机业务 HTTP。
 
-- 身份和产品工具为 `get_insurance_identity`、`search_insurance_products` 和 `get_insurance_product`。
+- 身份和产品工具为 `get_insurance_identity`、`search_insurance_products`、`get_insurance_product` 和 `get_insurance_product_distribution`。分布按法人及主库产品 ID 读取险种与销售状态，可回查每格明细。 [统计口径](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#本地产品险种与销售状态分布)
 - 资料工具为 `diagnose_product_materials` 和 `read_product_document`。正文读取可复用已经保存且通过校验的解析布局。
 - 试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`，接受显式产品与条件或指定方案版本。
 - 责任及事实发现工具为 `get_insurance_benefit_requirements`，按产品和可选责任组读取同版绑定、分支事实、适用的正常情景假设、跨组依赖、结算和估值来源。 [接口契约](新开发/docs/0.项目整体/后端Python接口与测试行为映射.md#合同给付责任及事实发现)

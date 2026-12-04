@@ -22,6 +22,7 @@ from .conversation_materials import ProductDocumentRead
 from .identity import TenantPrincipal
 from .illustration import Conditions, RateConditions
 from .illustration_tools import Year, YearMetric, YearsInput, YEAR_METRICS
+from .product_distribution import DistributionSalesStatus, ProductDistribution
 from .quote_cases import Calculation, CaseList, CaseRevision, RequestId, Revision, SavedResult
 
 
@@ -304,6 +305,17 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
     async def get_insurance_product(product_id: _ProductId) -> CallToolResult:
         """读取指定产品的确认名称、备案、分类、销售与资料接入状态。"""
         return await _forward(api, 'GET', f'/api/insurance/products/{product_id}')
+
+    @server.business_tool(ProductDistribution)
+    async def get_insurance_product_distribution(
+        company_id: _ProductId,
+        sales_status: DistributionSalesStatus | None = None,
+    ) -> CallToolResult:
+        """读取指定法人的本地已入库产品险种与销售状态分布，以及每格的产品明细。"""
+        params = {'company_id': company_id}
+        if sales_status is not None:
+            params['sales_status'] = sales_status
+        return await _forward(api, 'GET', '/api/insurance/products/distribution', params=params)
 
     @server.business_tool(MaterialDiagnosis)
     async def diagnose_product_materials(product_id: _ProductId) -> CallToolResult:

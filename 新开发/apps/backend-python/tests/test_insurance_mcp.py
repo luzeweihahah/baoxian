@@ -56,7 +56,8 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         formulas = asyncio.run(read(product_id))
         return dict(formulas=formulas, rates=[RATE], gaps=[])
 
-    def start_http(self, conversations, *, tenant_conversations=None, crawl_access=None, illustration_lookup=lookup):
+    def start_http(self, conversations, *, tenant_conversations=None, crawl_access=None, illustration_lookup=lookup,
+                   review_service=None):
         async def reader(product_id):
             return await asyncio.to_thread(self.snapshot, product_id)
 
@@ -64,7 +65,8 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
                          document_service=self.documents, client_credentials=self.credentials,
                          illustration_reader=reader, illustration_lookup=illustration_lookup,
                          conversation_service=conversations, tenant_conversations=tenant_conversations,
-                         quote_cases=QuoteCases(self.directory / 'quotes.sqlite3'), crawl_access=crawl_access)
+                         quote_cases=QuoteCases(self.directory / 'quotes.sqlite3'), crawl_access=crawl_access,
+                         review_service=review_service)
         listener = self.enterContext(socket.socket())
         listener.bind(('127.0.0.1', 0))
         listener.listen()
@@ -205,11 +207,73 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runner.calls, [])
         self.assertEqual(self.runner.transcripts, {})
 
+    async def test_company_product_distribution_via_http_and_stdio(self):
+        stamp = '2026-11-28T14:00:00.000Z'
+        base = dict(companyId=7, name='同名产品', categoryCode='PubNewProdTypeCode_00',
+                    filingNumber=None, statusFetchedAt=stamp)
+        rows = [
+            dict(base, id=382, salesStatus='off_sale', confirmedSalesStatus='on_sale', confirmedAt=stamp),
+            dict(base, id=383, salesStatus='stopped'),
+            dict(base, id=384, salesStatus='other', categoryCode='unmapped'),
+        ]
+        reviews = {7: 2, 8: 4}
+        self.url = self.start_http(None, review_service=SimpleNamespace(
+            count_pending_product_identities=lambda company_id: reviews.get(company_id, 0)))
+        path = '/api/insurance/products/distribution'
+        args = {'company_id': 7}
+        def list_products(*, company_id=None, q=None, limit=None):
+            matches = rows if company_id in (None, 7) else []
+            return matches[:limit]
+
+        with patch.object(self.products, 'list', side_effect=list_products) as product_list:
+            async with self.http_client(self.token) as api:
+                response = await api.get(path, params=args)
+                self.assertEqual(response.status_code, 200, response.text)
+                report = response.json()
+                self.assertEqual(report['company_id'], 7)
+                self.assertEqual(report['source'], 'product_master')
+                self.assertEqual(report['catalog_coverage'], 'not_assessed')
+                self.assertTrue(report['observed_at'].endswith('Z'))
+                self.assertEqual(report['pending_identity_review_count'], 2)
+                self.assertEqual(report['total_products'], 3)
+                product_list.assert_called_once_with(company_id=7)
+                cells = {(cell['category_code'], cell['sales_status']): cell for cell in report['cells']}
+                self.assertEqual({key: [p['product_id'] for p in cell['products']] for key, cell in cells.items()}, {
+                    ('PubNewProdTypeCode_00', 'on_sale'): [382],
+                    ('PubNewProdTypeCode_00', 'off_sale'): [383],
+                    (None, 'unknown'): [384],
+                })
+                for cell in cells.values():
+                    self.assertEqual(cell['count'], len(cell['products']))
+                product = cells['PubNewProdTypeCode_00', 'on_sale']['products'][0]
+                self.assertEqual((product['status_fetched_at'], product['confirmed_at'], product['sales_status']),
+                                 (stamp, stamp, 'on_sale'))
+                detail = await api.get('/api/insurance/products/382')
+                self.assertEqual(detail.status_code, 200, detail.text)
+                self.assertEqual((detail.json()['product_id'], detail.json()['filing_number']), (382, None))
+                for status in ('on_sale', 'off_sale', 'unknown'):
+                    params = dict(args, sales_status=status)
+                    selected = (await api.get(path, params=params)).json()
+                    self.assertEqual(selected['total_products'], 1)
+                    self.assertEqual(selected['cells'], [cell for cell in report['cells'] if cell['sales_status'] == status])
+                    self.assertEqual(selected['pending_identity_review_count'], 2)
+                self.assertEqual((await api.get(path, params={'company_id': 8})).json()['total_products'], 0)
+                self.assertEqual((await api.get(path, params=dict(args, tenant_id='B'))).status_code, 403)
+            async with self.http_client('invalid-token') as api:
+                self.assertEqual((await api.get(path, params=args)).status_code, 401)
+            async with self.connect(assistant=False) as client:
+                mcp_report = await self.call(client, 'get_insurance_product_distribution', args)
+                self.assertTrue(mcp_report['observed_at'].endswith('Z'))
+                mcp_report.pop('observed_at')
+                report.pop('observed_at')
+                self.assertEqual(mcp_report, report)
+
     async def check_business_reads(self):
         async with self.connect(assistant=False) as client:
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             self.assertEqual(set(tools), {
                 'get_insurance_identity', 'search_insurance_products', 'get_insurance_product',
+                'get_insurance_product_distribution',
                 'diagnose_product_materials', 'read_product_document', 'calculate_insurance_premium',
                 'query_insurance_years', 'insurance_illustration', 'calculate_insurance_benefits',
                 'get_insurance_benefit_requirements',

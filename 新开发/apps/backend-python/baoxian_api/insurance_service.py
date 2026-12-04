@@ -8,6 +8,7 @@ from .conversation_materials import ProductDocumentRead, material_diagnostics, r
 from .illustration import RateConditions, read_external, supported
 from .illustration_rules import digest
 from .illustration_tools import calculate_premium
+from .product_distribution import DistributionSalesStatus, summarize_distribution
 
 
 class InvalidProductQuery(ValueError):
@@ -41,6 +42,12 @@ class InsuranceService:
 
     def get_product(self, product_id: int):
         return self._products.get(product_id)
+
+    def product_distribution(self, company_id: int, *, sales_status: DistributionSalesStatus | None = None,
+                             reviews=None):
+        rows = self._products.list(company_id=company_id)
+        pending = reviews.count_pending_product_identities(company_id) if reviews is not None else None
+        return summarize_distribution(company_id, rows, sales_status=sales_status, pending_review_count=pending)
 
     def diagnose_product_materials(self, product_id: int):
         return material_diagnostics(self.get_product(product_id))
