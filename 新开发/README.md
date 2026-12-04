@@ -102,6 +102,14 @@ if report["submitted_this_run"]:
 
 含扫描页的文档会尝试本地 RapidOCR。安装 `apps/backend-python[ocr]` 并通过 `BAOXIAN_OCR_MODEL_DIR` 指定权重目录，已在 Windows Python 3.14 上验证。扫描页会保留 OCR 坐标、识别置信度和模型哈希。依赖或模型不可用时，扫描页标为 `needs_ocr`，页面诊断记录原因。解析结构及来源可供核查，业务表头含义和跨页归属仍需复核。 [OCR 安装、权重与评估](apps/backend-python/tests/fixtures/association_ocr_eval/engine-measurement.md)
 
+## 保司资料覆盖清单
+
+`baoxian_api.company_material_coverage.CompanyMaterialCoverage` 复用法人、产品主库和红利快照的只读服务。调用 `read(company_id, categories=..., product_id=..., series_name=..., report_year=...)`。类别为 `product_catalog`、`clause`、`prospectus`、`rate_table`、`cash_value_table` 和 `dividend`。省略类别时查询全部。系列或年度条件限定红利范围，产品 ID 和系列名称可分别用于精确产品或系列查询。
+
+有留存目录时，通过 `catalog_acceptance.read_catalog_report(Path(...))` 离线复核，然后以法人 ID 为键传入构造参数 `catalog_reports`，值为该法人报告的列表。报告的保司标识须使用法人全名。目录行、主库产品、协会详情记录、原件、红利选项与红利字段分别计数。目录声明分母按在售、停售及子目录范围保留。红利选项分母只适用于原目录枚举，年度红利字段的分母仍为未知。
+
+每个范围提供发现数、分母口径、条目状态及可用的原件、快照或任务引用。已有产品原件保留现行及历史标记，红利覆盖读取当前快照，旧版可由现有红利查询按快照 ID 回读。关联待核可与已存在的来源信息并列。未取回、缺字段和有依据的未披露具有各自状态。存储读取异常由调用方处理。该入口不发起采集或写入。
+
 ## 红利资料
 
 红利说明书场景和官网公告的只读联查见[红利信息接口](docs/0.项目整体/红利信息接口.md)。
