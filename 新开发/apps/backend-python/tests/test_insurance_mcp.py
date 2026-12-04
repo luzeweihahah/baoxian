@@ -21,9 +21,11 @@ import httpx
 import uvicorn
 from baoxian_api.app import create_app
 from baoxian_api.client_credentials import ClientCredentials
+from baoxian_api.illustration import read_external
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
 from baoxian_api.quote_cases import QuoteCases
 from test_conversation_materials import MaterialDocuments, MaterialProducts
+from test_cash_value_model import sample
 from test_illustration import RULE
 from test_insurance_conversation import ControlledRunner, RATE, lookup, read
 
@@ -53,13 +55,13 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         formulas = asyncio.run(read(product_id))
         return dict(formulas=formulas, rates=[RATE], gaps=[])
 
-    def start_http(self, conversations, *, tenant_conversations=None, crawl_access=None):
+    def start_http(self, conversations, *, tenant_conversations=None, crawl_access=None, illustration_lookup=lookup):
         async def reader(product_id):
             return await asyncio.to_thread(self.snapshot, product_id)
 
         app = create_app(internal_api_token='mcp-test-token', product_service=self.products,
                          document_service=self.documents, client_credentials=self.credentials,
-                         illustration_reader=reader, illustration_lookup=lookup,
+                         illustration_reader=reader, illustration_lookup=illustration_lookup,
                          conversation_service=conversations, tenant_conversations=tenant_conversations,
                          quote_cases=QuoteCases(self.directory / 'quotes.sqlite3'), crawl_access=crawl_access)
         listener = self.enterContext(socket.socket())
@@ -492,6 +494,59 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([row['cash_value'] for row in missing['rows']], [None, None])
             invalid = await client.call_tool('query_insurance_years', dict(product_id=382, query=conditions))
             self.assertTrue(invalid.isError)
+
+    async def test_rate_diagnosis_agrees_with_http(self):
+        _, _, snapshot = sample()
+        active, = snapshot['rates']
+        active['source']['product_id'] = snapshot['formulas'][0]['product_id'] = 382
+        observation, = active['result']['observations']
+        observation['conditions']['coverage_years'] = 10
+        active['result']['observations'].append(dict(
+            observation, conditions=dict(observation['conditions'], coverage_years=11),
+            status='not_applicable', value=None))
+        other = deepcopy(active)
+        other['artifact_id'] += 1
+        other['result']['observations'] = [dict(
+            observation, conditions=dict(observation['conditions'], coverage_years=12, care_max_years=5))]
+        snapshot['rates'].append(other)
+        self.snapshot = lambda _: snapshot
+        self.url = self.start_http(self.conversations, illustration_lookup=read_external)
+        base = dict(age=21, sex='male', payment_years=3, basic_amount='1000')
+
+        async with self.connect(assistant=False) as client, self.http_client(self.token) as api:
+            async def check(suffix, name, argument, data):
+                response = await api.post('/api/products/382/illustration/' + suffix, json=data)
+                self.assertEqual(response.status_code, 200, response.text)
+                result = await self.call(client, name, dict(product_id=382, **{argument: data}))
+                self.assertEqual(result, response.json())
+                return result
+
+            for coverage, missing, issue in ((None, ['coverage_years'], None), (10, [], None),
+                                             (11, [], 'rate_not_applicable'), (12, [], 'rate_unavailable')):
+                with self.subTest(coverage=coverage):
+                    data = dict(base, coverage_years=coverage)
+                    years = await check('years', 'query_insurance_years', 'query',
+                                        dict(data, years=[3], metrics=['premium', 'cash_value']))
+                    self.assertEqual(years['missing'], missing)
+                    self.assertEqual(years.get('issue'), issue)
+                    self.assertEqual(years['rows'], [dict(
+                        year=3, premium='200' if coverage == 10 else None,
+                        cash_value='62.0' if coverage == 10 else None)])
+                    self.assertEqual(years['calculation']['cash_value']['values_per_unit'][0]['amount'], '31')
+                    premium = await check('premium', 'calculate_insurance_premium', 'conditions', data)
+                    self.assertEqual(premium['missing'], ['care_max_years'] if coverage == 12 else missing)
+                    self.assertEqual(premium['issue'], None if coverage == 12 else issue)
+                    self.assertEqual(premium['annual_premium'], '200' if coverage == 10 else None)
+                    self.assertEqual(premium['total_premium'], '600' if coverage == 10 else None)
+
+            denied = dict(base, coverage_years=11, basic_amount=None, annual_premium='200')
+            premium = await check('premium', 'calculate_insurance_premium', 'conditions', denied)
+            self.assertEqual(premium['annual_premium'], '200')
+            self.assertIsNone(premium['total_premium'])
+            full = await check('full', 'insurance_illustration', 'conditions', denied)
+            self.assertEqual(full['issue'], 'rate_not_applicable')
+            self.assertTrue(full['rows'])
+            self.assertTrue(all(row['cash_value'] is None and row['premium'] is None for row in full['rows']))
 
     @unittest.skipUnless(os.environ.get('BAOXIAN_TEST_HERMES_SOURCE') and os.environ.get('BAOXIAN_TEST_HERMES_DEPS'),
                          'set BAOXIAN_TEST_HERMES_SOURCE and BAOXIAN_TEST_HERMES_DEPS')

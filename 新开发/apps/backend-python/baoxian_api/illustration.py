@@ -54,6 +54,7 @@ class Conditions(RateConditions):
 
 
 ADDITION_TABLE_TYPES = ('增额红利现金价值', '交清增额现金价值')
+OPTIONAL_RATE_AXES = frozenset({'coverage_years', 'care_max_years'})
 UNVERIFIED_PREMIUM_BASIS = '该表交费方式与保费分母待同版核证。请提供指定时点的实际保单现价或已核实的分母，当前仅提供表单位值。'
 
 
@@ -138,45 +139,58 @@ def supported(product_id, rule):
             and all(r['status'] == 'read' for r in refs + numeric))
 
 
-def rate_for(product_id, rates, coordinates):
-    matches = []
+def _rate_observations(product_id, rates, coordinates):
     premium_quantity = 'single_premium' if coordinates.get('payment_mode') == 'single' else 'annual_premium'
     for artifact in rates:
         if artifact['source']['product_id'] != product_id or artifact['result']['document_type'] != 'premium_rate':
             continue
         for obs in artifact['result']['observations']:
-            if obs['status'] != 'value' or obs['conditions'] != coordinates:
-                continue
             measure = obs['measure']
             if measure['unit'] != 'CNY' or {measure['denominator'], measure['quantity']} != {premium_quantity, 'sum_assured'}:
                 continue
-            matches.append((artifact, obs))
-    return matches[0] if len(matches) == 1 else (None, None)
+            yield artifact, obs
 
 
-def missing_rate_conditions(product_id, rates, coordinates):
+def _find_rate(product_id, rates, coordinates):
     missing = [key for key, value in coordinates.items() if value is None]
-    if 'care_max_years' in coordinates or missing:
-        return missing
-    for artifact in rates:
-        if (artifact['source']['product_id'] != product_id
-                or artifact['result']['document_type'] != 'premium_rate'):
-            continue
-        for observation in artifact['result']['observations']:
-            axes = observation['conditions']
-            if ('care_max_years' in axes and observation['status'] == 'value'
-                    and {k: v for k, v in axes.items() if k != 'care_max_years'} == coordinates):
-                return ['care_max_years']
-    return missing
+    known = {key: value for key, value in coordinates.items() if value is not None}
+    askable_axes = OPTIONAL_RATE_AXES.union(missing)
+    exact = []
+    required = None
+    for artifact, obs in _rate_observations(product_id, rates, coordinates):
+        axes = obs['conditions']
+        if axes == coordinates:
+            exact.append((artifact, obs))
+        elif obs['status'] == 'value' and known.items() <= axes.items():
+            extra = axes.keys() - known.keys()
+            if (extra <= askable_axes and all(axes[key] is not None for key in extra)
+                    and Decimal(obs['value']) > 0 and Decimal(str(obs['measure']['basis'])) > 0):
+                # Only ask for axes shared by every compatible, usable rate.
+                required = extra if required is None else required & extra
+    if exact:
+        matches = [(artifact, obs) for artifact, obs in exact if obs['status'] == 'value']
+        if len(matches) == 1:
+            return matches[0], missing, None
+        if all(obs['status'] == 'not_applicable' for _, obs in exact):
+            return None, missing, 'rate_not_applicable'
+    elif required:
+        missing.extend(sorted(required.difference(missing)))
+    return None, missing, 'rate_unavailable'
+
+
+def rate_conditions_unmet(coords, source, issue, missing):
+    return (issue == 'rate_not_applicable' or not OPTIONAL_RATE_AXES.isdisjoint(missing)
+            or ('care_max_years' in coords and source is None))
 
 
 def resolve_rate(product_id, rates, coords, premium, basic):
-    artifact, obs = rate_for(product_id, rates, coords)
-    if obs is None:
-        return premium, basic, None, 'rate_unavailable'
+    match, missing, issue = _find_rate(product_id, rates, coords)
+    if match is None:
+        return premium, basic, None, issue, missing
+    artifact, obs = match
     value, basis = Decimal(obs['value']), Decimal(str(obs['measure']['basis']))
     if value <= 0 or basis <= 0:
-        return premium, basic, None, 'rate_unavailable'
+        return premium, basic, None, 'rate_unavailable', missing
 
     measure = obs['measure']
     source = dict(**artifact['source'], artifact_id=artifact['artifact_id'], cell=obs['source'],
@@ -187,9 +201,9 @@ def resolve_rate(product_id, rates, coords, premium, basic):
     elif premium is not None:
         estimated = premium * basis / value if premium_per_basic else premium * value / basis
         if basic is not None and estimated != basic:
-            return None, None, source, 'amount_mismatch'
+            return None, None, source, 'amount_mismatch', missing
         basic = estimated
-    return premium, basic, source, None
+    return premium, basic, source, None, missing
 
 
 def illustration(product_id, snapshot, conditions, lookup=read_external, *, years=None, include_cash=True):
@@ -247,18 +261,22 @@ def illustration(product_id, snapshot, conditions, lookup=read_external, *, year
                     return dict(product_id=product_id, conditions=conditions.model_dump(mode='json'), status='needs_conditions',
                                 rows=[], missing=[key], table_keys=[conditions.table_key], gaps=['所选表条件与输入冲突'])
                 coords[key] = value
-    missing_rate = missing_rate_conditions(product_id, rates, coords) if rates else []
+    missing_rate = []
     if rate_applicable:
         if rate_reference is not None:
             rates = [rate for rate in rates if all(
                 (rate['artifact_id'] if key == 'artifact_id' else rate['source'].get(key)) == value
                 for key, value in rate_reference.items())]
-        premium, basic, rate_source, rate_issue = resolve_rate(
+        premium, basic, rate_source, rate_issue, missing_rate = resolve_rate(
             product_id, rates, coords, given_premium, conditions.basic_amount)
+        if not rates:
+            missing_rate = []
     else:
         premium, basic, rate_source, rate_issue = None, conditions.basic_amount, None, 'rate_unavailable'
     if rate_issue == 'rate_unavailable':
         gaps.append('无唯一匹配的已发布费率格')
+    elif rate_issue == 'rate_not_applicable':
+        gaps.append('已发布费率表标明该条件组合不适用')
     elif rate_issue == 'amount_mismatch':
         gaps.append('给定保费与保额不符合已发布费率')
     effective = conditions.model_copy(update={premium_field: premium, 'basic_amount': basic})
@@ -270,6 +288,8 @@ def illustration(product_id, snapshot, conditions, lookup=read_external, *, year
               dict(product_id=product_id, table_keys=[], missing=[], rows=[], gaps=[], status='partial'))
     if rate_source:
         result['rate_source'] = rate_source
+    if rate_issue and not missing_rate:
+        result['issue'] = rate_issue
     result.update(basic_amount=money(basic), annual_premium=money(premium) if not conditions.is_single else None,
                   conditions=conditions.model_dump(mode='json'))
     if conditions.is_single:
@@ -288,9 +308,8 @@ def illustration(product_id, snapshot, conditions, lookup=read_external, *, year
             apply_reviewed(result, reviewed, coords['age'], coords['payment_years'], premium, basic,
                            through_year=max(needed) if needed is not None else None)
     duration = coords['payment_years']
-    care_condition_unmatched = ('care_max_years' in missing_rate or
-                                ('care_max_years' in coords and rate_source is None))
-    if (duration and premium is not None and coords['age'] is not None and not care_condition_unmatched
+    if (duration and premium is not None and coords['age'] is not None
+            and not rate_conditions_unmet(coords, rate_source, rate_issue, missing_rate)
             and (not conditions.is_single or rate_source)):
         end = coords['coverage_years'] if conditions.is_single else duration
         if not result['rows']:

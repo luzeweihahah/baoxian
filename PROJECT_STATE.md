@@ -170,8 +170,8 @@ MT09 真实模型联验通过。初次连接失败来自测试夹具的回环 DN
 | `search_insurance_products` | 名称关键字 → 库内候选产品、公司、备案及销售状态 |
 | `select_insurance_product` | 产品 ID → 库内产品身份。切换产品清除本会话延续的条件和当前工具证据 |
 | `read_insurance_evidence` | 当前产品、可选公式 ID → 核验通过的原件、布局引用和公式版本 |
-| `calculate_insurance_premium` | 当前产品、年龄、性别、缴费年限、已知基本保额或保费 → 保费、计划总保费、基本保额和已使用的费率换算 |
-| `query_insurance_years` | 当前产品、试算条件、必填 `years` 和可选 `metrics` → 每个指定年度的指标值和相关计算口径 |
+| `calculate_insurance_premium` | 当前产品、投保及交费条件、已知基本保额或保费 → 保费、计划总保费、基本保额、已使用的费率换算及缺项诊断 |
+| `query_insurance_years` | 当前产品、试算条件、必填 `years` 和可选 `metrics` → 指定年度指标、计算口径和同版费率缺项 |
 | `calculate_insurance_benefits` | 产品、责任组和已核实际合同及事件事实 → 正式公式及分支、给付组成、净额或缺项、证据 |
 | `insurance_illustration` | 当前产品与试算条件 → 完整逐年演示、演示假设及适用的退出给付。用户明确要求整表时调用 |
 | `submit_company_document_task` | 当前已选产品或同一保司的明确产品 ID 列表 → 采集任务 ID 和状态。复用既有任务 API，由 BullMQ Worker 执行 |

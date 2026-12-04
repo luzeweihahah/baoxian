@@ -6,7 +6,7 @@ from typing import Annotated, Literal, get_args
 
 from pydantic import Field, ValidationError, model_validator
 
-from .illustration import Conditions, RateConditions, illustration, missing_rate_conditions, money, resolve_rate
+from .illustration import Conditions, RateConditions, illustration, money, rate_conditions_unmet, resolve_rate
 
 
 Year = Annotated[int, Field(strict=True, ge=0, le=130)]
@@ -67,15 +67,14 @@ def calculate_premium(product_id, snapshot, data, _lookup):
     premium_field = 'single_premium' if data.is_single else 'annual_premium'
     given_premium = getattr(data, premium_field)
     rates = snapshot['rates'] if isinstance(snapshot, dict) else []
-    premium, basic, source, issue = resolve_rate(product_id, rates, coords, given_premium, data.basic_amount)
-    missing = missing_rate_conditions(product_id, rates, coords)
+    premium, basic, source, issue, missing = resolve_rate(product_id, rates, coords, given_premium, data.basic_amount)
     if given_premium is None and data.basic_amount is None:
         missing.append(f'basic_amount_or_{premium_field}')
     status = 'needs_conditions' if missing else 'partial' if issue else 'ok'
     duration = coords['payment_years']
-    care_condition_unmatched = ('care_max_years' in missing or
-                                ('care_max_years' in coords and source is None))
-    total = money(premium * duration) if premium is not None and duration is not None and not care_condition_unmatched else None
+    total = None
+    if premium is not None and duration is not None and not rate_conditions_unmet(coords, source, issue, missing):
+        total = money(premium * duration)
     output = dict(product_id=product_id, conditions=data.model_dump(mode='json'), status=status, missing=missing,
                   annual_premium=money(premium) if not data.is_single else None,
                   basic_amount=money(basic), total_premium=total,
@@ -166,6 +165,8 @@ def query_years(product_id, snapshot, data, lookup):
     output = dict(product_id=product_id, conditions=result['conditions'], status=status, missing=result['missing'],
                   years=years, metrics=list(metrics), rows=rows,
                   calculation=_year_calculation(result, include_cash, metrics))
+    if 'issue' in result:
+        output['issue'] = result['issue']
     if 'table_key' in result['missing']:
         output['table_keys'] = result['table_keys']
     exit_result = _display_exit(result)
@@ -182,6 +183,8 @@ def full_illustration(product_id, snapshot, data, lookup):
     output = dict(product_id=product_id, conditions=result['conditions'], status=result['status'],
                   missing=result['missing'], display='full', annual_premium=result.get('annual_premium'),
                   basic_amount=result.get('basic_amount'), assumptions=result.get('assumptions', []), rows=rows)
+    if 'issue' in result:
+        output['issue'] = result['issue']
     if data.is_single:
         output['single_premium'] = result.get('single_premium')
     if 'table_key' in result['missing']:
