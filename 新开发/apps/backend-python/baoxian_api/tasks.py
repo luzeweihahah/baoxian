@@ -323,7 +323,7 @@ class MySQLTaskService(MySQLCompanyService):
         task_id = await asyncio.to_thread(find)
         return None if task_id is None else await self._company_submission_receipt(task_id)
 
-    async def create_company_task(self, company, products, *, submission=None):
+    async def create_company_task(self, company, products, *, submission=None, acquisition=None):
         settings = await asyncio.to_thread(self.settings.get)
         config = {key: settings[key] for key in ('globalConcurrency', 'domainIntervalMs', 'requestTimeoutMs', 'retryAttempts', 'associationCrawlEnabled')}
         task_products = []
@@ -336,6 +336,8 @@ class MySQLTaskService(MySQLCompanyService):
                 'salesStatus': confirmed_status if confirmed_status is not None else product.get('salesStatus') or 'unknown',
             })
         scope = {'category': {'code': f"company:{company['id']}", 'name': company['name']}, 'company': {'id': company['id'], 'name': company['name'], 'officialSiteUrl': company.get('officialSiteUrl'), 'documentEntryUrl': company.get('documentEntryUrl')}, 'products': task_products}
+        if acquisition is not None:
+            scope['acquisition'] = acquisition
         if submission is not None:
             # The worker already preserves private scope fields on the original task row.
             scope['_insuranceSubmission'] = asdict(submission)
@@ -400,16 +402,27 @@ class MySQLTaskService(MySQLCompanyService):
                 try:
                     connection.begin()
                     with connection.cursor() as cursor:
-                        cursor.execute('SELECT * FROM crawl_task WHERE id=%s', (task_id,))
+                        cursor.execute('SELECT * FROM crawl_task WHERE id=%s FOR UPDATE', (task_id,))
                         row = cursor.fetchone()
                         if row is None:
                             raise TaskNotFoundError(task_id)
                         task = public_row(row)
+                        acquisition = task['scope'].get('acquisition')
+                        if acquisition:
+                            if task['status'] not in ('failed', 'partial_failed'):
+                                raise TaskNotControllableError(f'任务 {task_id} 当前没有可重试的失败回执')
+                            cursor.execute('SELECT id FROM crawl_task WHERE parent_task_id=%s ORDER BY id LIMIT 1',
+                                           (task_id,))
+                            child = cursor.fetchone()
+                            if child is not None:
+                                return child['id'], True
                         cursor.execute("SELECT * FROM crawl_task_unit WHERE task_id=%s AND state='failed' ORDER BY page", (task_id,))
                         failed = cursor.fetchall()
                         if not failed:
                             raise TaskNotControllableError(f'任务 {task_id} 当前不可操作：没有失败单元')
                         scope = dict(task['scope'])
+                        if acquisition:
+                            scope = {key: scope[key] for key in ('category', 'company', 'products', 'acquisition')}
                         product_ids = set()
                         company_ids = set()
                         for unit in failed:
@@ -425,10 +438,12 @@ class MySQLTaskService(MySQLCompanyService):
                         child_id = cursor.lastrowid
                         cursor.executemany("INSERT INTO crawl_task_unit (task_id,unit_key,page,state,`cursor`) VALUES (%s,%s,%s,'pending',%s)", [(child_id, unit['unit_key'], unit['page'], unit['cursor']) for unit in failed])
                     connection.commit()
-                    return child_id
+                    return child_id, bool(acquisition)
                 except Exception:
                     connection.rollback()
                     raise
-        child_id = await asyncio.to_thread(create_child)
+        child_id, scoped = await asyncio.to_thread(create_child)
+        if scoped:
+            return await self._company_submission_receipt(child_id)
         await self._enqueue_task(child_id)
         return await asyncio.to_thread(self.get, child_id)

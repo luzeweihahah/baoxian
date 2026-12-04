@@ -254,6 +254,9 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             raise ValueError('candidate_identity_has_not_been_resolved')
         ids = candidate['productIds']
         task = await self.validate_acquisition_scope(company_id, ids, task_id=task_id)
+        acquisition = task['scope'].get('acquisition') if task is not None else None
+        if acquisition and (not ids or candidate['type'] not in acquisition['categories']):
+            raise ValueError('acquisition_candidate_outside_task_scope')
         if config is None and task is not None:
             config = task.get('config')
         config = config or {}
@@ -372,7 +375,44 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                     'unsearchedProductIds': [product['id'] for product in products]}
         return await ProductCatalog(self.adapter, company, catalog_products).resolve(writable_ids=writable_ids)
 
-    def _finish_aborted(self, task_id, company_id, previous_statuses, reason, *, directory_failed):
+    def _finish_scoped_task(self, task_id, company_id, failed_errors, candidate_count, coverage):
+        with self._connect() as conn, conn.cursor() as cursor:
+            conn.begin()
+            try:
+                cursor.execute('SELECT status FROM crawl_task WHERE id=%s FOR UPDATE', (task_id,))
+                if cursor.fetchone()['status'] == 'cancelled':
+                    conn.rollback()
+                    return
+                for product_id, error in failed_errors.items():
+                    cursor.execute(
+                        "UPDATE crawl_task_unit SET state='failed',last_error=%s,updated_at=UTC_TIMESTAMP() "
+                        'WHERE task_id=%s AND unit_key=%s',
+                        (error, task_id, f'company:{company_id}:product:{product_id}'),
+                    )
+                cursor.execute(
+                    "UPDATE crawl_task_unit SET state='completed',last_error=NULL,updated_at=UTC_TIMESTAMP() "
+                    "WHERE task_id=%s AND state IN ('pending','running')", (task_id,),
+                )
+                status = 'completed'
+                if failed_errors:
+                    cursor.execute(
+                        "SELECT EXISTS(SELECT 1 FROM crawl_task_unit WHERE task_id=%s AND state='completed') "
+                        'OR EXISTS(SELECT 1 FROM document_snapshot WHERE task_id=%s) AS has_success',
+                        (task_id, task_id),
+                    )
+                    status = 'partial_failed' if cursor.fetchone()['has_success'] else 'failed'
+                cursor.execute(
+                    "UPDATE crawl_task SET status=%s,read_count=%s,unique_count=%s,finished_at=UTC_TIMESTAMP(),"
+                    "updated_at=UTC_TIMESTAMP(),scope=JSON_SET(scope,'$.catalogCoverage',CAST(%s AS JSON)) WHERE id=%s",
+                    (status, candidate_count, candidate_count, json.dumps(coverage, ensure_ascii=False), task_id),
+                )
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+
+    def _finish_aborted(self, task_id, company_id, previous_statuses, reason, *, directory_failed,
+                        scoped=False):
         # Hold ownership and the integration claim while writing the result across both databases.
         product_database = qualified_database(self, self.ingestion.product)
         with self._connect() as connection, connection.cursor() as cursor:
@@ -410,9 +450,10 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                         (*state, product_id),
                     )
                 if task is not None:
+                    unfinished = " AND state<>'completed'" if scoped else ''
                     cursor.execute(
                         "UPDATE crawl_task_unit SET state=IF(%s,state,'failed'),last_error=%s,"
-                        'updated_at=UTC_TIMESTAMP() WHERE task_id=%s', (cancelled, reason, task_id),
+                        'updated_at=UTC_TIMESTAMP() WHERE task_id=%s' + unfinished, (cancelled, reason, task_id),
                     )
                     if not cancelled:
                         cursor.execute(
@@ -433,6 +474,14 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         task_products = task['scope'].get('products', [])
         if not company:
             raise ValueError('公司资料任务缺少公司范围')
+        acquisition = task['scope'].get('acquisition')
+        material_types = set(acquisition['categories']) if acquisition else MATERIAL_LABELS
+        if acquisition:
+            if task['status'] in ('failed', 'partial_failed'):
+                return
+            completed_keys = {unit['unitKey'] for unit in task['units'] if unit['state'] == 'completed'}
+            task_products = [product for product in task_products
+                             if f"company:{company['id']}:product:{product['id']}" not in completed_keys]
         task_product_ids = {product['id'] for product in task_products}
         products = []
         previous_statuses = {}
@@ -449,6 +498,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             products = [product for product in task_products if product['id'] in owned_ids]
             for product in products:
                 await self._check_cancelled(task_id)
+                if acquisition:
+                    continue
                 previous_statuses[product['id']] = await self.ingestion.begin_product_integration(
                     product['id'], task_id, company_id=company['id'],
                 )
@@ -467,6 +518,11 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                 raise
             owned_ids = await self._owned_product_ids(company['id'], owned_ids)
             stale_ids.update(task_product_ids - owned_ids)
+            if acquisition:
+                candidates = [candidate for candidate in result['candidates']
+                              if candidate['type'] in material_types and owned_ids.intersection(candidate['productIds'])]
+            else:
+                candidates = result['candidates']
             failed_count = 0
             failed_ids, failed_errors, downloaded_ids, pending_ids = set(), {}, set(), set()
             checked_materials = set()
@@ -483,11 +539,14 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                     search_errors.setdefault(product_id, f"{failure['url']}: {failure['message']}")
             attachment_failures = [
                 projected for failure in result.get('attachmentFailures', [])
-                if (projected := project_catalog_candidate(failure, owned_ids))['productIds']
+                if (not acquisition or failure['type'] in material_types)
+                and (projected := project_catalog_candidate(failure, owned_ids))['productIds']
             ]
             attachment_errors = {(product_id, failure['type']): f"{failure['url']}: {failure['message']}"
                                  for failure in attachment_failures for product_id in failure['productIds']}
             historical_failures = result.get('historicalAttachmentFailures', [])
+            if acquisition:
+                historical_failures = [item for item in historical_failures if item['type'] in material_types]
             historical_pending = result.get('historicalUnconfirmed', [])
             unconfirmed = [item for item in result.get('unconfirmedOfficialIdentities', [])
                            if item['productId'] in owned_ids]
@@ -498,12 +557,12 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             gap_proofs = catalog_gap_proofs(result['candidates'], (
                 (product_id, kind) for product_id in searched_ids - unsearched_ids
                 if product_id not in search_errors and product_id not in pending_reasons
-                for kind in MATERIAL_LABELS if (product_id, kind) not in present and (product_id, kind) not in attachment_errors
+                       for kind in material_types if (product_id, kind) not in present and (product_id, kind) not in attachment_errors
             ))
             invalidated_gaps = {}
             row_checks = {}
             active_row = None
-            for candidate in result['candidates']:
+            for candidate in candidates:
                 if stale_ids.intersection(candidate['productIds']):
                     continue
                 row = (candidate.get('matchEvidence') or {}).get('rowKey')
@@ -557,7 +616,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                     if previous is not None:
                         await self.ingestion.restore_product_integration(product_id, task_id, previous)
                     continue
-                for kind in MATERIAL_LABELS:
+                for kind in material_types:
                     if kind in invalidated_gaps.get(product_id, {}).get('types', ()):
                         continue
                     if (product_id, kind) in attachment_errors:
@@ -581,7 +640,6 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                         else:
                             await self.ingestion.mark_not_found(product_id, kind, task_id, company_id=company['id'])
             await self._check_cancelled(task_id)
-            await asyncio.to_thread(self._execute, "UPDATE crawl_task_unit SET state='completed',updated_at=UTC_TIMESTAMP() WHERE task_id=%s", (task_id,))
             failed_ids.update(search_errors)
             failed_errors.update(search_errors)
             for (product_id, _), error in attachment_errors.items():
@@ -590,10 +648,20 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             for product_id in stale_ids:
                 failed_ids.add(product_id)
                 failed_errors[product_id] = '产品当前不属于任务保司'
+            if acquisition:
+                for failure in historical_failures:
+                    for product_id in owned_ids.intersection(failure['productIds']):
+                        failed_errors.setdefault(product_id, f"{failure['url']}: {failure['message']}")
+                for product_id in unsearched_ids:
+                    failed_errors.setdefault(product_id, '本轮未搜索该产品销售状态')
+                await asyncio.to_thread(self._finish_scoped_task, task_id, company['id'], failed_errors,
+                                        len(candidates), result.get('catalogCoverage', []))
+                return
+            await asyncio.to_thread(self._execute, "UPDATE crawl_task_unit SET state='completed',updated_at=UTC_TIMESTAMP() WHERE task_id=%s", (task_id,))
             for failed_id in failed_ids:
                 await asyncio.to_thread(self._execute, "UPDATE crawl_task_unit SET state='failed',last_error=%s,updated_at=UTC_TIMESTAMP() WHERE task_id=%s AND unit_key=%s", (failed_errors.get(failed_id, '候选文件下载失败'), task_id, f"company:{company['id']}:product:{failed_id}"))
-            final_status = 'partial_failed' if page_failures or attachment_failures or unsearched_ids or stale_ids else 'completed' if failed_count == 0 else 'failed' if failed_count >= len(result['candidates']) else 'partial_failed'
-            await asyncio.to_thread(self._execute, "UPDATE crawl_task SET status=%s,read_count=%s,unique_count=%s,finished_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s AND status<>'cancelled'", (final_status, len(result['candidates']), len(result['candidates']), task_id))
+            final_status = 'partial_failed' if page_failures or attachment_failures or unsearched_ids or stale_ids else 'completed' if failed_count == 0 else 'failed' if failed_count >= len(candidates) else 'partial_failed'
+            await asyncio.to_thread(self._execute, "UPDATE crawl_task SET status=%s,read_count=%s,unique_count=%s,finished_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s AND status<>'cancelled'", (final_status, len(candidates), len(candidates), task_id))
             final_task = await asyncio.to_thread(self.tasks.get, task_id)
             if final_task['status'] != final_status:
                 await restore_previous()
@@ -623,7 +691,7 @@ class CompanyDocumentProcessor(MySQLCompanyService):
         except Exception as error:
             cancelled = await asyncio.to_thread(
                 self._finish_aborted, task_id, company['id'], previous_statuses, str(error) or type(error).__name__,
-                directory_failed=directory_failed,
+                directory_failed=directory_failed, scoped=bool(acquisition),
             )
             if not cancelled:
                 raise

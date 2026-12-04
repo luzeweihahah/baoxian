@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import asdict
+from datetime import datetime, timezone
 from hashlib import sha256
 from json import dumps
 from math import ceil
@@ -157,6 +158,7 @@ class ProductCatalog:
 
     async def resolve(self, *, writable_ids=None, page_size=100, name_key=None):
         catalog = await self.reader.walk(page_size=page_size)
+        observed_at = datetime.now(timezone.utc).isoformat()
         writable_ids = {p['id'] for p in self.products} if writable_ids is None else set(writable_ids)
 
         async def read_filing(url):
@@ -165,6 +167,15 @@ class ProductCatalog:
             return await read_official_filing(self.gateway, url)
 
         receipt = await resolve_catalog(catalog, self.products, read_filing, writable_ids=writable_ids, name_key=name_key)
+        receipt['catalogCoverage'] = [
+            {'catalogKey': scope.entry.key, 'sourceUrl': scope.entry.url,
+             'salesStatus': scope.entry.sales_status, 'parent': asdict(scope.parent) if scope.parent else None,
+             'targeted': scope.entry.scoped, 'unit': 'directory_row', 'observedAt': observed_at,
+             'observedCount': scope.observed_rows, 'declaredTotal': scope.reported_total,
+             'observedPages': len(scope.pages), 'reportedPages': scope.reported_pages,
+             'complete': scope.complete}
+            for scope in catalog.coverage
+        ]
         scoped_pages = [page for scope in catalog.coverage if scope.entry.scoped for _, page in scope.pages]
         if scoped_pages:
             receipt['coverageComplete'] = False

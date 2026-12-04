@@ -6,12 +6,14 @@ import logging
 from weakref import WeakValueDictionary
 
 from .companies import MySQLCompanyService
+from .database_helpers import qualified_database
 from .products import ProductNotFoundError
 from .tasks import public_row
 
 
 class DocumentNotFoundError(Exception): pass
 class DocumentSourceNotFoundError(Exception): pass
+class DocumentOriginalIntegrityError(Exception): pass
 class UnsupportedNumericDocumentError(Exception): pass
 class NumericLayoutError(Exception): pass
 class UnsupportedTextDocumentError(Exception): pass
@@ -297,6 +299,39 @@ class DocumentService:
         sql = 'SELECT id,document_id,task_id,snapshot_kind,source_url,download_url,snapshot_key,page_title,supporting_text,fetched_at FROM document_snapshot WHERE task_id=%s ORDER BY id DESC'
         return [public_row(row) for row in await asyncio.to_thread(self._query, self.crawl, sql, (task_id,))]
 
+    async def _task_material_sources(self, task_id, source_id=None):
+        product_database = qualified_database(self.crawl, self.product)
+        sql = f"""SELECT s.id AS source_id, s.task_id, s.document_id, s.product_ids, s.source_url,
+                         s.download_url, s.fetched_at, s.snapshot_key, s.snapshot_kind, s.page_title,
+                         s.supporting_text, d.product_id, d.type, d.link_status, d.sha256,
+                         d.storage_key, d.filename, d.mime_type, d.size
+                  FROM document_snapshot s LEFT JOIN {product_database}.document d ON d.id=s.document_id
+                  WHERE s.task_id=%s"""
+        args = (task_id,)
+        if source_id is not None:
+            sql += ' AND s.id=%s'
+            args += (source_id,)
+        rows = await asyncio.to_thread(self._query, self.crawl, sql + ' ORDER BY s.id', args)
+        for row in rows:
+            row['product_ids'] = json.loads(row['product_ids'])
+        return [public_row(row) for row in rows]
+
+    async def list_task_material_sources(self, task_id):
+        return await self._task_material_sources(task_id)
+
+    async def get_task_material_original(self, task_id, source_id):
+        rows = await self._task_material_sources(task_id, source_id)
+        if not rows:
+            raise DocumentSourceNotFoundError(source_id)
+        source = rows[0]
+        if not source['storageKey']:
+            raise DocumentNotFoundError(source['documentId'])
+        obj = await self.storage.get(source['storageKey'])
+        if sha256(obj['body']).hexdigest() != source['sha256']:
+            raise DocumentOriginalIntegrityError(source_id)
+        return {'body': obj['body'], 'contentType': source['mimeType'],
+                'filename': source['filename'], 'source': source}
+
     async def get_snapshot(self, source_id):
         rows = await asyncio.to_thread(self._query, self.crawl, 'SELECT snapshot_key FROM document_snapshot WHERE id=%s', (source_id,))
         if not rows: raise DocumentSourceNotFoundError(source_id)
@@ -309,8 +344,12 @@ class DocumentService:
         sql = 'SELECT * FROM document_failure'
         if conditions:
             sql += ' WHERE ' + ' AND '.join(column + '=%s' for column, _ in conditions)
-        sql += ' ORDER BY id DESC LIMIT %s'
-        rows = await asyncio.to_thread(self._query, self.crawl, sql, tuple(value for _, value in conditions) + (limit,))
+        sql += ' ORDER BY id DESC'
+        args = tuple(value for _, value in conditions)
+        if limit is not None:
+            sql += ' LIMIT %s'
+            args += (limit,)
+        rows = await asyncio.to_thread(self._query, self.crawl, sql, args)
         async def names(table, ids):
             if not ids: return {}
             sql = 'SELECT id,name FROM ' + table + ' WHERE id IN (' + ','.join(['%s'] * len(ids)) + ')'

@@ -140,6 +140,18 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | Redis 入队已写入但确认丢失 | 先以随机 Redis 队列复现，`enqueue` 抛错后检查确定性 job ID/taskId；存在则不重复创建。若检查本身无法连接，API 返回 `503 queue_unavailable`，但数据库任务保留 queued；恢复器随后检查同一 job ID，无活作业时幂等补入队 | Redis 写与读同时不可用时 API 不能同步确认结果；客户端应按 503 处理，任务由周期恢复器收敛 |
 | 硬中断后的孤儿运行状态 | Worker 启动时执行 reconciliation，之后 BullMQ 每分钟调度 `task_state_recovery_check`。运行库 queued 且队列缺作业则补入队；running 且作业仍 active/waiting/delayed 则保留给 BullMQ 接管；running 且 BullMQ 已无可恢复作业（缺失/终态）则把任务及 pending/running units 标 failed。公司产品只在仍是 `running` 且 `integrationLastTaskId` 属于该任务时置 failed | `test_worker_recovery.py` 4 项覆盖 queued 补入队、running 清理/产品归属保护、active 作业保留、周期 job 调用；无新表或数据迁移 |
 
+## 按保司补采官网附件
+
+`baoxian_api.company_material_acquisition.CompanyMaterialAcquisition` 是后端业务入口。构造时传入公司、产品、任务和文档服务。调用 `submit(company_id, product_ids=..., categories=..., request_id=...)` 时显式选择同一法人名下的产品版本和资料类别。来源为 `official_documents`，支持 `clause`、`prospectus`、`cash_value_table` 和 `rate_table`。官网目录和条款身份核对仍沿用既有适配器。
+
+提交在运行库建立原 `company_documents` 任务，并以该任务 ID 入现有 BullMQ 队列。同一请求号及同一范围返回同一回执。请求号已用于其他范围时返回冲突。调用方只需在有意发起新一次采集时更换请求号。
+
+`read(task_id)` 读回任务状态、请求范围、产品单元、目录发现量、声明分母、来源索引和下载失败。来源索引关联原任务、来源快照、原件、候选及实际产品归属、获取时间和 SHA-256。目录分母未由来源声明时为空。目录页、附件字段和归属失败详见任务范围，下载失败另有失败记录。索引的 `linkStatus` 显示读回时的当前或历史状态。通过 `read_original(task_id, source_id)` 从 MinIO 读指定回执中的原件并校验 SHA-256，历史来源仍可读取。来源快照及归属证据可用现有 `DocumentService.get_snapshot(source_id)` 读回。
+
+`retry_failed(task_id)` 为失败产品生成带 `parentTaskId` 的子任务。并发或重复续跑同一回执返回同一个子任务。子任务仍有失败时，以该子任务 ID 续跑。续跑单位沿用产品，同一失败产品涉及的多个已选类别可重新查询。本轮限定官网附件，红利、偿付能力及面向租户的公开入口由后续票处理。
+
+隔离环境配置见[新开发运行说明](../../README.md#隔离后端验证)。在后端目录运行 `python -X utf8 -m unittest discover -s tests -p "test_company_material_acquisition.py" -v`，验证同请求重放、部分失败、失败产品续跑、修订后读取新旧原件及原件摘要校验。案例使用受控官网响应，实际运行 Redis、Python Worker、MySQL 和 MinIO。
+
 ## 尚未覆盖的验收边界
 
 - 接口的输入/响应字段、显式校验、业务错误码和数据库/队列副作用已逐项记录，并有路由测试或服务集成测试支撑。
