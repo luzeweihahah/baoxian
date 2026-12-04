@@ -11,6 +11,7 @@ def _json(value):
 
 class MySQLDividendHistory(MySQLCompanyService):
     def publish(self, company_id, name, source, rows, association):
+        association_json = _json(association)
         with self._connect() as connection, connection.cursor() as cursor:
             connection.begin()
             try:
@@ -19,7 +20,8 @@ class MySQLDividendHistory(MySQLCompanyService):
                     ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)''', (company_id, name))
                 disclosure_id = cursor.lastrowid
                 cursor.execute('''SELECT id, version FROM dividend_snapshot
-                    WHERE disclosure_id=%s AND source_sha256=%s''', (disclosure_id, source['sha256']))
+                    WHERE disclosure_id=%s AND source_sha256=%s AND association=CAST(%s AS JSON)''',
+                               (disclosure_id, source['sha256'], association_json))
                 snapshot = cursor.fetchone()
                 created = snapshot is None
                 if created:
@@ -29,7 +31,7 @@ class MySQLDividendHistory(MySQLCompanyService):
                     cursor.execute('''INSERT INTO dividend_snapshot
                         (disclosure_id, version, source_sha256, source, rows_json, association)
                         VALUES (%s, %s, %s, %s, %s, %s)''',
-                                   (disclosure_id, version, source['sha256'], _json(source), _json(rows), _json(association)))
+                                   (disclosure_id, version, source['sha256'], _json(source), _json(rows), association_json))
                     snapshot = {'id': cursor.lastrowid, 'version': version}
                 cursor.execute('UPDATE dividend_disclosure SET current_snapshot_id=%s WHERE id=%s',
                                (snapshot['id'], disclosure_id))

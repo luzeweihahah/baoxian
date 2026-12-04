@@ -130,13 +130,17 @@ class DividendWorkerIntegrationTests(unittest.IsolatedAsyncioTestCase):
             cursor.execute('''INSERT INTO company (name, official_site_url) VALUES (%s, %s)
                 ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)''', (COMPANY, 'https://www.aia.com.cn'))
             company_id = cursor.lastrowid
+
+        def add_products():
             product_ids = []
-            for name in names:
-                cursor.execute('''INSERT INTO product (company_id, name, normalized_name, sales_status,
-                    status_fetched_at, source_url, category_code, category_name)
-                    VALUES (%s,%s,%s,'on_sale',UTC_TIMESTAMP(),'https://example.test','test','联验')''',
-                               (company_id, name, name))
-                product_ids.append(cursor.lastrowid)
+            with store._connect() as connection, connection.cursor() as cursor:
+                for name in names:
+                    cursor.execute('''INSERT INTO product (company_id, name, normalized_name, sales_status,
+                        status_fetched_at, source_url, category_code, category_name)
+                        VALUES (%s,%s,%s,'on_sale',UTC_TIMESTAMP(),'https://example.test','test','联验')''',
+                                   (company_id, name, name))
+                    product_ids.append(cursor.lastrowid)
+            return product_ids
 
         queue = BullMQTaskQueue(env['REDIS_URL'], env['DIVIDEND_QUEUE_NAME'])
 
@@ -154,17 +158,40 @@ class DividendWorkerIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 async with dividend_worker(env, client=client, fetch=fetch):
                     initial = await collect()
                     self.assertEqual(initial['status'], 'completed')
+                    unresolved, = store.read(company_id, name=series)
+                    self.assertEqual(unresolved['association'][0]['productIds'], [])
+                    product_ids = add_products()
+                    self.assertEqual(store.read(company_id, product_id=product_ids[0]), [])
+
+                    associated = await collect()
+                    self.assertEqual(associated['status'], 'completed')
+                    self.assertEqual([item['id'] for item in store.read(company_id, product_id=product_ids[0])],
+                                     [associated['snapshots'][0]['id']])
+                    self.assertEqual([item['created'] for item in associated['snapshots']], [True, True])
+                    linked, old = store.read(company_id, name=series, history=True)
+                    self.assertEqual((linked['version'], old['version']), (2, 1))
+                    self.assertEqual((linked['current'], old['current']), (True, False))
+                    self.assertEqual(old['id'], unresolved['id'])
+                    self.assertEqual(old['association'], unresolved['association'])
+                    self.assertEqual(linked['association'][0]['productIds'], product_ids)
+                    self.assertEqual(linked['source']['sha256'], old['source']['sha256'])
+                    self.assertEqual(linked['source']['storageKey'], old['source']['storageKey'])
+                    self.assertEqual(await read_dividend_original(storage, linked['source']), first)
+
                     repeat = await collect()
                     self.assertFalse(repeat['catalog']['created'])
                     self.assertEqual([item['created'] for item in repeat['snapshots']], [False, False])
+                    self.assertEqual([item['id'] for item in repeat['snapshots']],
+                                     [item['id'] for item in associated['snapshots']])
                     responses.update({series: revised, names[1]: body({'error': 'unavailable'})})
                     partial = await collect()
                     self.assertEqual(partial['status'], 'partial')
                     self.assertEqual(partial['failures'][0]['productName'], names[1])
-                    latest, previous = store.read(company_id, name=series, history=True)
-                    self.assertEqual((latest['version'], previous['version']), (2, 1))
+                    latest, previous, old = store.read(company_id, name=series, history=True)
+                    self.assertEqual((latest['version'], previous['version'], old['version']), (3, 2, 1))
                     self.assertEqual((latest['current'], previous['current']), (True, False))
                     self.assertEqual(latest['source']['url'], previous['source']['url'])
+                    self.assertNotEqual(latest['source']['storageKey'], previous['source']['storageKey'])
                     self.assertEqual(await read_dividend_original(storage, latest['source']), revised)
                     self.assertEqual(await read_dividend_original(storage, previous['source']), first)
                     self.assertEqual(await read_dividend_original(storage, partial['failures'][0]), responses[names[1]])
@@ -178,7 +205,7 @@ class DividendWorkerIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(matched['rows'][0]['locator'], '/0/yearAccountList/0/bonusRate')
                     self.assertEqual(json.loads(revised)[0]['yearAccountList'][0]['bonusRate'],
                                      matched['rows'][0]['rates']['cash']['raw'])
-                    self.assertEqual(kept['version'], 1)
+                    self.assertEqual(kept['version'], 2)
                     self.assertEqual(await read_dividend_original(storage, kept['source']), second)
                     self.assertEqual([record['rates']['cash']['status'] for record in kept['rows']],
                                      ['published', 'not_applicable'])
@@ -189,4 +216,4 @@ class DividendWorkerIntegrationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await queue.close()
         self.assertEqual(received, [(CATALOG_URL, {}), (RATES_URL, {'productName': series}),
-                                    (RATES_URL, {'productName': names[1]})] * 4)
+                                    (RATES_URL, {'productName': names[1]})] * 5)
