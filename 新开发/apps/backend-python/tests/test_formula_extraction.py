@@ -3,9 +3,11 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import create_autospec, patch
 
 from baoxian_api.agent_runtime import formula_extraction
+from baoxian_api.documents import DocumentService
+from baoxian_api.storage import MinioStorage
 
 
 def document(number, kind, layout, *, expected=1):
@@ -380,14 +382,9 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
         body = (Path(__file__).with_name('fixtures') / 'numeric_agent_eval' / 'continuation.pdf').read_bytes()
         key = 'documents/source.pdf'
 
-        class RetainedDocuments:
-            storage = SimpleNamespace(exists=lambda requested: requested == key)
-
-            async def _storage_call(self, call, *args):
-                return call(*args)
-
-            async def _read_saved_layout(self, requested):
-                return body
+        storage = create_autospec(MinioStorage, instance=True, spec_set=True)
+        storage.get_if_present.return_value = {'body': body}
+        documents = DocumentService('mysql://localhost/product', 'mysql://localhost/crawl', storage)
 
         terms = {**text_document(3, 'clause', 'for original read'),
                  'source_pdf_key': key, 'source_sha256': sha256(body).hexdigest()}
@@ -400,4 +397,7 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(Path(original['image_path']).read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
 
         await self.run_task([terms], script, output_dir=output_dir,
-                            input_service=SimpleNamespace(documents=RetainedDocuments()))
+                            input_service=SimpleNamespace(documents=documents))
+        storage.get_if_present.assert_awaited_once_with(key)
+        storage.exists.assert_not_awaited()
+        storage.get.assert_not_awaited()
