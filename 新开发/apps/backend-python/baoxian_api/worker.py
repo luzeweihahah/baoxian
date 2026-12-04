@@ -3,6 +3,28 @@ import asyncio
 from bullmq import Worker
 
 
+DIVIDEND_JOB = 'company_dividend_history'
+
+
+def create_dividend_worker(queue_name, redis_url, processor, company_lock):
+    async def consume(job, token):
+        if job.name != DIVIDEND_JOB:
+            raise ValueError(f'不支持的红利队列作业：{job.name}')
+        company_id = job.data.get('companyId')
+        if type(company_id) is not int or company_id <= 0:
+            raise ValueError('红利任务缺少有效的 companyId')
+        names = job.data.get('productNames')
+        if names is not None and (not isinstance(names, list) or not names
+                                  or any(not isinstance(name, str) or not name.strip() for name in names)):
+            raise ValueError('红利任务的 productNames 必须为非空名称列表')
+        release = await company_lock.acquire(f'dividend:{company_id}')
+        try:
+            return await processor.process(company_id, names)
+        finally:
+            await release()
+
+    return Worker(queue_name, consume, {'connection': redis_url, 'concurrency': 1})
+
 
 def create_worker(queue_name, redis_url, tasks, processors, concurrency=1, company_lock=None, refresh_scheduler=None, schedule_service=None, worker_options=None):
     async def consume(job, token):
