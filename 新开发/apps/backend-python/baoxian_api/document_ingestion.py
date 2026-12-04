@@ -210,12 +210,17 @@ class DocumentIngestionService:
                                        (candidate['officialProductUrl'], document['id']))
             await asyncio.to_thread(update_source)
         snapshot_html = candidate['snapshotHtml']
-        if candidate.get('matchEvidence'):
-            evidence = json.dumps(candidate['matchEvidence'], ensure_ascii=False, sort_keys=True)
-            snapshot_html += '\n<pre data-kind="identity-evidence">' + html.escape(evidence) + '</pre>'
-        if candidate.get('archiveEvidence'):
-            evidence = json.dumps(candidate['archiveEvidence'], ensure_ascii=False, sort_keys=True)
-            snapshot_html += '\n<pre data-kind="archive-evidence">' + html.escape(evidence) + '</pre>'
+        catalog_reference = None
+        if candidate.get('sourceRef') or candidate.get('attachmentRef'):
+            catalog_reference = {field: candidate[field] for field in (
+                'sourceRef', 'attachmentRef', 'salesStatus', 'versionStatus', 'versionEvidence',
+            ) if candidate.get(field) is not None}
+        for kind, evidence in (('identity-evidence', candidate.get('matchEvidence')),
+                               ('archive-evidence', candidate.get('archiveEvidence')),
+                               ('catalog-reference', catalog_reference)):
+            if evidence:
+                encoded = html.escape(json.dumps(evidence, ensure_ascii=False, sort_keys=True))
+                snapshot_html += f'\n<pre data-kind="{kind}">{encoded}</pre>'
         snapshot_body = snapshot_html.encode('utf-8')
         snapshot_key = f"snapshots/{hashlib.sha256(snapshot_body).hexdigest()}.html"
         await self.storage.put(snapshot_key, snapshot_body, 'text/html; charset=utf-8')

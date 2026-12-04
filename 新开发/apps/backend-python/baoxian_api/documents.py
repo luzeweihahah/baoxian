@@ -319,6 +319,36 @@ class DocumentService:
     async def list_task_material_sources(self, task_id):
         return await self._task_material_sources(task_id)
 
+    async def list_product_material_sources(self, company_id, product_id=None):
+        """Read linked originals and unassigned originals retained by the company's tasks."""
+        return await self._product_material_sources(company_id, product_id=product_id)
+
+    async def _product_material_sources(self, company_id, *, product_id=None, document_id=None):
+        product_database = qualified_database(self.crawl, self.product)
+        sql = f"""SELECT d.id AS document_id, d.product_id, d.type, d.link_status, d.sha256,
+                         d.storage_key, d.filename, d.mime_type, d.size,
+                         d.source_url AS product_url, COALESCE(s.download_url,d.download_url) AS download_url,
+                         s.id AS source_id, s.task_id, s.product_ids,
+                         COALESCE(s.source_url,d.source_url) AS source_url, s.snapshot_key, s.snapshot_kind,
+                         COALESCE(s.page_title,d.page_title) AS page_title, s.supporting_text,
+                         COALESCE(s.fetched_at,d.created_at) AS fetched_at
+                  FROM {product_database}.document d
+                  LEFT JOIN {product_database}.product p ON d.product_id=p.id
+                  LEFT JOIN document_snapshot s ON s.document_id=d.id
+                  LEFT JOIN crawl_task t ON t.id=s.task_id AND d.product_id IS NULL
+                  WHERE (p.company_id=%s OR (d.product_id IS NULL AND t.scope->'$.company.id'=%s))"""
+        args = (company_id, company_id)
+        if product_id is not None:
+            sql += ' AND (p.id=%s OR (d.product_id IS NULL AND JSON_CONTAINS(s.product_ids, CAST(%s AS JSON))))'
+            args += (product_id, str(product_id))
+        if document_id is not None:
+            sql += ' AND d.id=%s'
+            args += (document_id,)
+        rows = await asyncio.to_thread(self._query, self.crawl, sql + ' ORDER BY d.id,s.id', args)
+        for row in rows:
+            row['product_ids'] = json.loads(row['product_ids']) if row['product_ids'] is not None else []
+        return [public_row(row) for row in rows]
+
     async def get_task_material_original(self, task_id, source_id):
         rows = await self._task_material_sources(task_id, source_id)
         if not rows:
@@ -326,11 +356,20 @@ class DocumentService:
         source = rows[0]
         if not source['storageKey']:
             raise DocumentNotFoundError(source['documentId'])
+        return {**await self._read_material_original(source, source_id), 'source': source}
+
+    async def get_product_material_original(self, company_id, document_id):
+        rows = await self._product_material_sources(company_id, document_id=document_id)
+        if not rows:
+            raise DocumentNotFoundError(document_id)
+        return await self._read_material_original(rows[0], document_id)
+
+    async def _read_material_original(self, source, reference_id):
         obj = await self.storage.get(source['storageKey'])
         if sha256(obj['body']).hexdigest() != source['sha256']:
-            raise DocumentOriginalIntegrityError(source_id)
+            raise DocumentOriginalIntegrityError(reference_id)
         return {'body': obj['body'], 'contentType': source['mimeType'],
-                'filename': source['filename'], 'source': source}
+                'filename': source['filename']}
 
     async def get_snapshot(self, source_id):
         rows = await asyncio.to_thread(self._query, self.crawl, 'SELECT snapshot_key FROM document_snapshot WHERE id=%s', (source_id,))
