@@ -62,8 +62,8 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | `POST /api/products/:id/illustration/premium` | 投保年龄、性别、交费年数、保额或保费、有发布费率依据时的最长护理给付期 `care_max_years` | `200` 返回保费、计划总保费、基本保额、适用费率及状态 | `400 validation_error`、`404 not_found` | 读产品及归一费率，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
 | `POST /api/products/:id/illustration/years` | 试算条件（含适用的 care_max_years）、必填年度数组、可选指标数组 | `200` 返回指定年度的指标、适用退出给付和相关换算 | `400 validation_error`、`404 not_found` | 读产品及试算资料，按指定年度计算，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
 | `POST /api/products/:id/illustration/full` | 试算条件与可选退出时点 | `200` 返回逐年演示、演示假设与适用退出给付 | `400 validation_error`、`404 not_found` | 读产品及试算资料，生成完整年度表，无写入 | `test_insurance_mcp.py` |
-| `GET /api/products/:id/illustration/benefits/schema` | 产品 ID，可重复传入 `group_keys` | `200` 返回责任、分支事实、估值与来源状态 | `400 validation_error`、`401 unauthorized`、`403 forbidden`、`404 not_found` | 读产品及当前公式证据，无写入 | `test_benefits.py`、`test_insurance_mcp.py` |
-| `POST /api/products/:id/illustration/benefits` | 责任组及已核实的保单事实 | `200` 返回正式公式、命中分支、给付金额或缺项及其证据 | 请求校验错误 400，产品不存在 404 | 读产品及同版试算资料，无写入 | `test_benefits.py` |
+| `GET /api/products/:id/illustration/benefits/schema` | 产品 ID，可重复传入 `group_keys` | `200` 返回责任、分支事实、正常情景假设、估值与来源状态 | `400 validation_error`、`401 unauthorized`、`403 forbidden`、`404 not_found` | 读产品及当前公式证据，无写入 | `test_benefits.py`、`test_insurance_mcp.py` |
+| `POST /api/products/:id/illustration/benefits` | 责任组、可选 `mode`、合同事实及估值输入 | `200` 返回计算情景、所用假设、正式公式、命中分支、给付金额或缺项及其证据 | 请求校验错误 400，产品不存在 404 | 读产品及同版试算资料，无写入 | `test_benefits.py` |
 | `POST /api/products/:id/illustration/chat` | 问题及当前条件 | `200` 返回 Hermes 答复及此次试算 | 未配置提供方 503 | 读取同一资料快照，调用配置的模型服务 | `test_illustration_hermes.py` |
 | `GET /api/dividends/disclosures` | 内部令牌 | `200 {items}` 返回本批官网公告键、来源、公司和报告期类型 | `401 unauthorized`，`403 forbidden` | 读取随应用发布的来源目录 | `test_api.py`、`test_dividends.py` |
 | `GET /api/dividends/disclosures/{key}` | 来源键，可选 `source_mode=auto/live/snapshot` 和精确的 `product_name` | `200` 返回公告行、批次、周年日区间、分类实现率和来源哈希 | `404 disclosure_source_unknown`，`503` 附原站或快照不可读原因 | 只读登记官网或本机已留存的 HTML | `test_api.py`、`test_dividends.py` |
@@ -114,9 +114,20 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 - 每组列出 `components` 和 `settlement`。单组件结算以 `kind=component` 引用其 `result_key`。显式结算按顺序返回分支。未绑定、组件版本未通过或没有净额结算计划时，结算返回 `kind=unavailable` 和原因。单独请求未绑定组时，该组返回 `not_bound`。
 - 通过公式定义及证据双摘要、审核和原页校验后，组件返回官方公式来源与分支。核验失败保留该组件的绑定标识、摘要和原因，分支为空。分支的条件与金额分别列出 `*_facts`、`*_results` 和 `*_valuations`。事实使用表达式原有的 `key` 与 `type`。十进制事实可传整数或十进制字符串，日期使用 `YYYY-MM-DD`。
 - `required=true` 表示该引用在进入此组件或结算节点时无需先满足其他分支条件即可被检查。后续分支、带条件分支的金额、表达式内的短路位置及 `if` 的结果臂以 `required=false` 表示可能需要。实际所需事实随求值路径确定。同一分支中的重复引用按键和类型合并。引用所选组之外的结果时，`dependencies` 按结果键列出传递依赖的组件，依赖内的 `required` 相对该依赖自身求值。组通过核验表示其自身的组件绑定已通过，跨组依赖和估值的状态仍需按分支读回。
+- `default_mode` 和 `assumption_version` 表示执行器采用的默认模式和假设版本。每个分支的 `normal_assumptions` 只列出适用于该分支的值、含义和来源。事实的 `required` 仍描述表达式读取路径，严格模式须按路径提供事实。
 - 年末估值按 `target` 填入给付试算的 `valuations`。发现响应提供 `valuation_input_schema`，以及同版模型来源、可用表键、坐标和缩放所需的 `basis_input`。估值要求实际时点与年末等价已核实，使用 `verified_year_end_equivalence=true` 表达。缺少同版模型、摘要变化或结算直接引用估值时保留原因和空表列表。
 
 发现只读取已登记的要求及证据，既不执行分支、求值或估算，也不保存事实或启动采集。
+
+## 合同给付情景与计算回执
+
+`POST /api/products/{product_id}/illustration/benefits` 与业务 MCP `calculate_insurance_benefits` 接受相同的给付请求。省略 `mode` 或传入 `normal` 时计算正常情景。传入 `strict` 时只使用调用方提供的事实和同版核验通过的来源。
+
+- 正常情景 v1 假设合同有效、事件未触发已审免责分支、无可扣欠款。规则按已核公式中的事实键及类型适用。结算直接使用的默认值须得到该组经核验组件的支持。具体值、来源和适用分支可用发现接口读回。 [假设清单](../../apps/backend-python/baoxian_api/benefit_scenarios.py)
+- 显式输入优先，`false` 和 `0` 是已提供值。`null` 表示未知，求值需要该事实时返回 `missing_input`。是否发生给付事件、事件时点、实际保费、现金价值、分配红利和年末等价核验仍由提供的事实及可核证据确定。
+- 响应回读 `mode` 与 `assumption_version`。组件、结算和已调用的跨组依赖各自带有 `input_facts`（实际读取的显式输入，含未知值）、`used_facts`（求值读取到的非空值）和 `used_assumptions`（在实际分支判断或计算路径上读取的默认值、来源与版本）。严格模式的 `assumption_version` 为 `null`。金额、分支、公式证据、估值和缺项沿现行回执返回。正常情景的金额用于演示。
+
+两个计算入口均只读。
 
 ## HTTP 到 Worker、恢复和运行时验收
 

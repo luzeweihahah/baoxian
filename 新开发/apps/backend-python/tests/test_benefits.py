@@ -1,6 +1,7 @@
 """Reviewed benefit execution, actual event facts and public entry points."""
 
 from copy import deepcopy
+from decimal import Decimal
 import tempfile
 from pathlib import Path
 import unittest
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from baoxian_api.app import create_app
 from baoxian_api.benefit_expressions import Evaluation
-from baoxian_api.benefits import BenefitInput, calculate_benefits, validate_registry
+from baoxian_api.benefits import BenefitInput, _registry, calculate_benefits, validate_registry
 from baoxian_api.client_credentials import ClientCredentials
 from baoxian_api.illustration_rules import digest
 
@@ -267,7 +268,8 @@ class BenefitRequirementsTest(unittest.TestCase):
         exit_rule = formula(26, 'exit', group='exit', dependencies=[edge])
         rows.extend((cash, offset, exit_rule))
         registry['bindings'].extend([
-            binding(offset, dict(id='offset', amount=['result', 'exit'])),
+            binding(offset, dict(id='offset', when=['fact', 'contract_in_force', 'boolean'],
+                                 amount=['result', 'exit'])),
             binding(exit_rule, dict(id='exit', amount=[
                 'if', ['fact', 'use_valuation', 'boolean'],
                 ['year_end_cash', target, digest(cash['definition']), digest(cash['evidence'])],
@@ -291,6 +293,16 @@ class BenefitRequirementsTest(unittest.TestCase):
             self.assertEqual(output['groups'][1]['status'], 'not_bound')
             self.assertEqual(set(output['dependencies']), {'offset', 'exit'})
             self.assertEqual(output['dependencies']['offset']['branches'][0]['amount_results'], ['exit'])
+            offset_assumptions = output['dependencies']['offset']['branches'][0]['normal_assumptions']
+            self.assertEqual(set(offset_assumptions), {'contract_in_force'})
+            self.assertEqual(output['groups'][0]['settlement']['branches'][0]['normal_assumptions'], {})
+            receipt = client.post(PATH + '/benefits', headers=headers, json={
+                'group_keys': [GROUP], 'facts': dict(FACTS, use_valuation=False, event_cash='3.001'),
+            }).json()
+            self.assertEqual(receipt['groups'][0]['settlement']['amount'], '369.3446')
+            self.assertEqual(receipt['groups'][0]['settlement']['used_assumptions'], offset_assumptions)
+            self.assertEqual(receipt['dependencies']['offset']['used_assumptions'], offset_assumptions)
+            self.assertEqual(receipt['dependencies']['exit']['used_assumptions'], {})
             branch = output['dependencies']['exit']['branches'][0]
             self.assertEqual(branch['amount_facts'], [
                 {'key': 'use_valuation', 'type': 'boolean', 'required': True},
@@ -366,6 +378,146 @@ class BenefitMcpTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(expected.status_code, 200)
                 self.assertFalse(actual.isError)
                 self.assertEqual(actual.structuredContent, expected.json())
+
+
+DEATH_GROUP = 'death_settlement'
+DEATH_FACTS = dict(death_occurred=True, insured_birth_date='1980-06-01', event_date='2022-07-02',
+                   guaranteed_cash_value_at_event='10000', dividend_cash_value_at_event='1000',
+                   allocated_bonus_sum_assured='10000', basic_sum_assured='100000',
+                   paid_and_due_premiums_at_current_sum_assured='15000', guaranteed_education_already_paid='3000',
+                   premium_shortfall_adjustment_applies=False, deductible_debt='800')
+DEATH_ASSUMPTIONS = dict(contract_in_force=True, applicant_intent_caused_event=False,
+                         other_clause_exclusion_caused_event=False, suicide_caused_event=False)
+
+
+def death_fixture():
+    shipped = _registry()
+    rows, plans = [], []
+    # Use the published responsibility and settlement expressions with controlled, version-bound source rows.
+    for plan in shipped['bindings']:
+        if (plan['product_id'], plan['group_key']) == (PRODUCT, DEATH_GROUP):
+            row = formula(plan['formula_id'], plan['result_key'], group=DEATH_GROUP)
+            rows.append(row)
+            plans.append(binding(row, *deepcopy(plan['branches'])))
+    settlements = deepcopy([plan for plan in shipped['settlements']
+                            if (plan['product_id'], plan['group_key']) == (PRODUCT, DEATH_GROUP)])
+    return rows, validate_registry(dict(version=1, bindings=plans, settlements=settlements))
+
+
+class NormalBenefitMcpTest(unittest.IsolatedAsyncioTestCase):
+    async def test_default_and_strict_use_the_same_reviewed_death_binding(self):
+        try:
+            from baoxian_api.insurance_mcp import build_server
+        except ModuleNotFoundError as exc:
+            if exc.name != 'mcp':
+                raise
+            self.skipTest('install the optional mcp extra')
+        import httpx
+
+        rows, registry = death_fixture()
+        with tempfile.TemporaryDirectory() as directory, patch('baoxian_api.benefits._registry', return_value=registry):
+            credentials = ClientCredentials(Path(directory) / 'test.sqlite3')
+            token = credentials.issue('A', 'test-user', 'test-client')
+            lookup = unittest.mock.Mock()
+            app = create_app(internal_api_token='test', illustration_reader=AsyncMock(return_value=rows),
+                             client_credentials=credentials, illustration_lookup=lookup)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url='http://test',
+                headers={'Authorization': f'Bearer {token}'},
+            ) as http:
+                server = build_server(http)
+
+                async def calculate(facts, product_id=PRODUCT, **mode):
+                    request = dict(group_keys=[DEATH_GROUP], facts=facts, **mode)
+                    path = f'/api/products/{product_id}/illustration/benefits'
+                    expected = await http.post(path, json=request)
+                    actual = await server.call_tool('calculate_insurance_benefits', {
+                        'product_id': product_id, 'request': request,
+                    })
+                    self.assertEqual(expected.status_code, 200, expected.text)
+                    self.assertFalse(actual.isError)
+                    self.assertEqual(actual.structuredContent, expected.json())
+                    return expected.json(), expected.json()['groups'][0]['settlement']
+
+                normal, settlement = await calculate(DEATH_FACTS)
+                self.assertEqual((settlement['status'], settlement['branch_id']), ('calculated', 'covered_death'))
+                self.assertEqual(Decimal(settlement['amount']), Decimal('12400'))
+                explicit_normal, _ = await calculate(DEATH_FACTS, mode='normal')
+                self.assertEqual(explicit_normal, normal)
+                self.assertEqual(normal['mode'], 'normal')
+                schema = await http.get(SCHEMA_PATH, params={'group_keys': DEATH_GROUP})
+                discovered = await server.call_tool('get_insurance_benefit_requirements', {
+                    'product_id': PRODUCT, 'group_keys': [DEATH_GROUP],
+                })
+                self.assertFalse(discovered.isError)
+                self.assertEqual(discovered.structuredContent, schema.json())
+                self.assertEqual(schema.json()['default_mode'], 'normal')
+                self.assertEqual(normal['assumption_version'], schema.json()['assumption_version'])
+                assumptions = schema.json()['groups'][0]['settlement']['branches'][0]['normal_assumptions']
+                self.assertEqual(set(settlement['used_assumptions']), set(DEATH_ASSUMPTIONS))
+                for key, value in DEATH_ASSUMPTIONS.items():
+                    self.assertEqual(settlement['used_assumptions'][key], assumptions[key])
+                    self.assertEqual(assumptions[key]['value'], value)
+                    self.assertEqual(assumptions[key]['version'], normal['assumption_version'])
+                self.assertEqual(settlement['input_facts'], DEATH_FACTS)
+
+                scenarios = [
+                    ('excluded', dict(DEATH_FACTS, applicant_intent_caused_event=True), {}, 'calculated',
+                     '10200', 'excluded_death_applicant_intent', set()),
+                    ('false', dict(DEATH_FACTS, contract_in_force=False), {}, 'not_applicable', None, None, set()),
+                    ('unknown', dict(DEATH_FACTS, applicant_intent_caused_event=None), {}, 'missing_input',
+                     None, 'covered_death', {'applicant_intent_caused_event'}),
+                    ('amount', {k: v for k, v in DEATH_FACTS.items() if k != 'dividend_cash_value_at_event'},
+                     {}, 'missing_input', None, 'covered_death', {'dividend_cash_value_at_event'}),
+                    ('time', {k: v for k, v in DEATH_FACTS.items() if k != 'event_date'}, {},
+                     'missing_input', None, 'covered_death', {'event_date'}),
+                    ('event', {k: v for k, v in DEATH_FACTS.items() if k != 'death_occurred'}, {},
+                     'missing_input', None, 'covered_death', {'death_occurred'}),
+                    ('strict', DEATH_FACTS, {'mode': 'strict'}, 'missing_input', None, 'covered_death',
+                     set(DEATH_ASSUMPTIONS) | {'contract_reinstated', 'no_civil_capacity_at_event'}),
+                    ('strict complete', DEATH_FACTS | DEATH_ASSUMPTIONS, {'mode': 'strict'}, 'calculated',
+                     '12400', 'covered_death', set()),
+                    ('normal debt', {k: v for k, v in DEATH_FACTS.items() if k != 'deductible_debt'}, {},
+                     'calculated', '13200', 'covered_death', set()),
+                    ('explicit zero', dict(DEATH_FACTS, deductible_debt=0), {}, 'calculated',
+                     '13200', 'covered_death', set()),
+                ]
+                for name, facts, mode, status, amount, branch, missing in scenarios:
+                    with self.subTest(name=name):
+                        result, receipt = await calculate(facts, **mode)
+                        self.assertEqual((receipt['status'], receipt['branch_id']), (status, branch))
+                        if amount is None:
+                            self.assertIsNone(receipt['amount'])
+                        else:
+                            self.assertEqual(Decimal(receipt['amount']), Decimal(amount))
+                        self.assertEqual(set(receipt['missing_inputs']), missing)
+                        if name.startswith('strict'):
+                            self.assertIsNone(result['assumption_version'])
+                            self.assertEqual(receipt['used_assumptions'], {})
+                        elif name == 'unknown':
+                            self.assertIsNone(receipt['input_facts']['applicant_intent_caused_event'])
+                            self.assertNotIn('applicant_intent_caused_event', receipt['used_assumptions'])
+                        elif name == 'excluded':
+                            self.assertIs(receipt['input_facts']['applicant_intent_caused_event'], True)
+                            self.assertNotIn('applicant_intent_caused_event', receipt['used_assumptions'])
+                            self.assertNotIn('suicide_caused_event', receipt['used_assumptions'])
+                        elif name == 'explicit zero':
+                            self.assertEqual(receipt['input_facts']['deductible_debt'], 0)
+                            self.assertNotIn('deductible_debt', receipt['used_assumptions'])
+                        elif name == 'normal debt':
+                            self.assertEqual(receipt['used_assumptions']['deductible_debt']['value'], 0)
+
+                _, unbound = await calculate(DEATH_FACTS, product_id=99)
+                self.assertEqual(unbound['reason'], 'benefit_group_not_bound')
+                self.assertEqual(unbound['used_assumptions'], {})
+                rows[0]['evidence'][0]['quote'] += ' amended'
+                result, drift = await calculate(DEATH_FACTS)
+                self.assertEqual(drift['reason'], 'group_formula_version_unverified')
+                self.assertEqual(drift['used_assumptions'], {})
+                component = result['groups'][0]['components'][0]
+                self.assertEqual(component['reason'], 'formula_or_evidence_version_mismatch')
+                self.assertEqual(component['used_assumptions'], {})
+            lookup.assert_not_called()
 
 
 if __name__ == '__main__':

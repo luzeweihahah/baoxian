@@ -113,8 +113,8 @@ MT09 真实模型联验通过。初次连接失败来自测试夹具的回环 DN
 - 身份和产品工具为 `get_insurance_identity`、`search_insurance_products` 和 `get_insurance_product`。
 - 资料工具为 `diagnose_product_materials` 和 `read_product_document`。正文读取可复用已经保存且通过校验的解析布局。
 - 试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`，接受显式产品与条件或指定方案版本。
-- 责任及事实发现工具为 `get_insurance_benefit_requirements`，按产品和可选责任组读取同版绑定、分支事实、跨组依赖、结算和估值来源。 [接口契约](新开发/docs/0.项目整体/后端Python接口与测试行为映射.md#合同给付责任及事实发现)
-- 给付试算工具为 `calculate_insurance_benefits`，接受产品、责任组及已核实的保单事实，对应 `POST /api/products/{product_id}/illustration/benefits`。返回正式公式、命中分支、金额或缺项与证据。
+- 责任及事实发现工具为 `get_insurance_benefit_requirements`，按产品和可选责任组读取同版绑定、分支事实、适用的正常情景假设、跨组依赖、结算和估值来源。 [接口契约](新开发/docs/0.项目整体/后端Python接口与测试行为映射.md#合同给付责任及事实发现)
+- 给付试算工具为 `calculate_insurance_benefits`，接受产品、责任组、可选情景模式和保单事实，对应 `POST /api/products/{product_id}/illustration/benefits`。默认计算正常情景，可显式选择严格模式。回执包含正式公式、命中分支、金额或缺项、证据、已读事实和实际采用的带版本假设。
 - 方案工具为 `create_insurance_case`、`list_insurance_cases`、`read_insurance_case` 和 `update_insurance_case`。
 - 结果工具为 `save_insurance_result` 和 `read_insurance_result`。服务端按指定修订计算，记录输入、计算数据摘要及来源。方案及结果按租户和主体授权，同一主体可用各自的客户端凭证跨入口读取。
 - 可选采集工具为 `submit_company_document_task` 和 `get_crawl_task`。API、租户 Gateway 和业务 MCP 进程可通过 `INSURANCE_CRAWL_ENABLED=1` 启用。API 与 Gateway 的 `INSURANCE_CRAWL_WRITERS` 为租户到可写客户端 ID 列表的 JSON，如 `{"个人租户":["网页客户端"]}`。Gateway 复核 `INSURANCE_IDENTITY_DB` 中的客户端有效性，并使用与 API 相同的运行库及 Redis 队列配置。提交只接受同一保司的明确产品 ID 和请求 ID，同键重试沿用原任务。任务可由同租户同主体的客户端读取。独立工具对应 `POST /api/insurance/crawl-tasks` 与 `GET /api/insurance/crawl-tasks/{task_id}`。
@@ -177,7 +177,7 @@ MT09 真实模型联验通过。初次连接失败来自测试夹具的回环 DN
 | `read_insurance_evidence` | 当前产品、可选公式 ID → 核验通过的原件、布局引用和公式版本 |
 | `calculate_insurance_premium` | 当前产品、投保及交费条件、已知基本保额或保费 → 保费、计划总保费、基本保额、已使用的费率换算及缺项诊断 |
 | `query_insurance_years` | 当前产品、试算条件、必填 `years` 和可选 `metrics` → 指定年度指标、计算口径和同版费率缺项 |
-| `calculate_insurance_benefits` | 产品、责任组和已核实际合同及事件事实 → 正式公式及分支、给付组成、净额或缺项、证据 |
+| `calculate_insurance_benefits` | 产品、责任组、合同及事件事实、可选情景模式 → 正式公式及分支、给付组成、净额或缺项、证据和所用假设 |
 | `insurance_illustration` | 当前产品与试算条件 → 完整逐年演示、演示假设、适用的退出给付及费率诊断。用户明确要求整表时调用 |
 | `submit_company_document_task` | 当前已选产品或同一保司的明确产品 ID 列表 → 采集任务 ID 和状态。复用既有任务 API，由 BullMQ Worker 执行 |
 | `get_crawl_task` | 采集任务 ID → 状态、已处理数量、任务单元计数及失败原因 |

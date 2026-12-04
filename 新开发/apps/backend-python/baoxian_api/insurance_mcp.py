@@ -350,16 +350,16 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
         product_id: _ProductId,
         group_keys: Annotated[list[BenefitGroupKey], Field(min_length=1, max_length=30)] | None = None,
     ) -> CallToolResult:
-        """读取已绑定责任组、分支及结算所需事实、引用的责任和年末估值来源。可限定责任组。"""
+        """读取已绑定责任组、分支及结算所需事实、可用正常假设、引用的责任和年末估值来源。可限定责任组。"""
         return await _forward(api, 'GET', f'/api/products/{product_id}/illustration/benefits/schema',
                               params={'group_keys': group_keys} if group_keys is not None else None,
                               output=BenefitRequirements)
 
     @server.business_tool(BenefitResult)
     async def calculate_insurance_benefits(product_id: _ProductId, request: BenefitInput) -> CallToolResult:
-        """按责任组和用户确认的保单事实试算真实事件给付。金额用十进制字符串，日期用 YYYY-MM-DD。不得从年度演示推断事故事实。"""
+        """按责任组试算合同给付。默认采用正常情景并返回实际使用的假设；mode=strict 仅使用输入事实。金额用十进制字符串，日期用 YYYY-MM-DD。"""
         return await _forward(api, 'POST', f'/api/products/{product_id}/illustration/benefits',
-                              json=request.model_dump(mode='json'))
+                              json=request.model_dump(mode='json', exclude_unset=True))
 
     @server.business_tool(CaseRevision, annotations=_CASE_WRITE)
     async def create_insurance_case(product_id: _ProductId, conditions: Conditions,

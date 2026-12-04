@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .benefit_expressions import FactKind
+from .benefit_expressions import FactKind, expression_references
+from .benefit_scenarios import ASSUMPTION_VERSION, DEFAULT_MODE, BenefitAssumption, BenefitMode, plan_assumptions
 from .benefits import YearEndValuation, _official_source, _product_bindings, _year_end_cash_edge, _year_end_cash_model
 from .illustration import cash_value_basis
 
@@ -52,6 +53,7 @@ class BranchRequirements(BaseModel):
     amount_results: list[str]
     condition_valuations: list[ValuationRequirement]
     amount_valuations: list[ValuationRequirement]
+    normal_assumptions: dict[str, BenefitAssumption]
 
 
 class ComponentRequirements(BaseModel):
@@ -80,22 +82,13 @@ class GroupRequirements(BaseModel):
 
 class BenefitRequirements(BaseModel):
     product_id: int
+    default_mode: BenefitMode = DEFAULT_MODE
+    assumption_version: str = ASSUMPTION_VERSION
     status: Literal['verified', 'partial', 'unverified', 'not_bound']
     available_group_keys: list[str]
     groups: list[GroupRequirements]
     dependencies: dict[str, ComponentRequirements]
     valuation_input_schema: dict
-
-
-def _references(expression, required):
-    if not isinstance(expression, list):
-        return
-    op, *args = expression
-    if op in ('fact', 'result', 'year_end_cash'):
-        yield op, args, required
-    elif op != 'decimal':
-        for index, arg in enumerate(args):
-            yield from _references(arg, required and (index == 0 or op not in ('and', 'or', 'if')))
 
 
 def _valuation_table(definition, key, table):
@@ -136,7 +129,7 @@ def _expression_requirements(expression, required, valuation):
     facts = {}
     results = {}
     valuations = {}
-    for op, args, needed in _references(expression, required):
+    for op, args, needed in expression_references(expression, required):
         key = tuple(args)
         if op == 'fact':
             facts[key] = facts.get(key, False) or needed
@@ -148,7 +141,7 @@ def _expression_requirements(expression, required, valuation):
             list(results), [valuation(args, needed) for args, needed in valuations.items()])
 
 
-def _describe_branches(plan, valuation):
+def _describe_branches(plan, valuation, assumptions):
     branches = []
     for index, branch in enumerate(plan['branches']):
         condition = branch.get('when', True)
@@ -162,17 +155,19 @@ def _describe_branches(plan, valuation):
             condition_facts=condition_facts, amount_facts=amount_facts,
             condition_results=condition_results, amount_results=amount_results,
             condition_valuations=condition_valuations, amount_valuations=amount_valuations,
+            normal_assumptions={fact.key: assumptions[fact.key, fact.type] for fact in (*condition_facts, *amount_facts)
+                                if (fact.key, fact.type) in assumptions},
         ))
     return branches
 
 
-def _describe_settlement(plan, components, valuation):
+def _describe_settlement(plan, components, valuation, assumptions):
     if not components:
         return SettlementRequirements(kind='unavailable', reason='benefit_group_not_bound')
     if any(component.status == 'unverified' for component in components):
         return SettlementRequirements(kind='unavailable', reason='group_formula_version_unverified')
     if plan is not None:
-        return SettlementRequirements(kind='explicit', branches=_describe_branches(plan, valuation))
+        return SettlementRequirements(kind='explicit', branches=_describe_branches(plan, valuation, assumptions))
     if len(components) == 1:
         return SettlementRequirements(kind='component', result_key=components[0].result_key)
     return SettlementRequirements(kind='unavailable', reason='settlement_not_bound')
@@ -183,18 +178,23 @@ def discover_benefit_requirements(product_id, snapshot, group_keys=None, *, regi
     sources = {key: _official_source(product_id, plan, rules) for key, plan in plans.items()}
 
     @cache
+    def assumptions_for(key):
+        return {} if sources[key][1] else plan_assumptions(plans[key])
+
+    @cache
     def describe_component(key):
         plan = plans[key]
         source, issue = sources[key]
         branches = [] if issue else _describe_branches(plan, lambda args, needed: _valuation(
-            product_id, rules[plan['formula_id']], rules, args, needed))
+            product_id, rules[plan['formula_id']], rules, args, needed), assumptions_for(key))
         return ComponentRequirements(group_key=plan['group_key'], result_key=key, source=source,
                                      status='unverified' if issue else 'verified', reason=issue, branches=branches)
 
     def describe_group(key):
         components = [describe_component(result) for result in groups.get(key, ())]
         settlement = _describe_settlement(
-            settlements.get(key), components, lambda args, needed: _valuation(product_id, None, rules, args, needed))
+            settlements.get(key), components, lambda args, needed: _valuation(product_id, None, rules, args, needed),
+            {fact: rule for component in components for fact, rule in assumptions_for(component.result_key).items()})
         if not components:
             status, reason = 'not_bound', 'benefit_group_not_bound'
         elif any(component.status == 'unverified' for component in components):
