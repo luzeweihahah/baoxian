@@ -21,13 +21,17 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
 from .benefit_requirements import BenefitRequirements
+from .companies import CompanyNotFoundError
+from .company_materials import CompanyMaterialsInput
 from .conversation_materials import ProductDocumentRead
+from .dividend.queries import DividendHistoryUnavailable
 from .illustration import Conditions, RateConditions
 from .illustration_tools import CALCULATION_REPLY, calculation_definitions, calculation_inputs
 from .identity import TenantPrincipal
 from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
 from .products import ProductNotFoundError
 from .quote_cases import CaseError, Revision
+from .tasks import TaskNotFoundError
 
 
 _OWNER = 'local'
@@ -226,10 +230,11 @@ class ConversationStore:
 
 class ConversationService(ConversationStore):
     def __init__(self, directory, run_turn, sessions, *, crawl_tasks=None, documents=None, profile=None, cases=None,
-                 crawl_access=None):
+                 crawl_access=None, company_materials=None):
         super().__init__(directory, profile=profile, cases=cases)
         self.crawl_tasks = crawl_tasks
         self.crawl_access = crawl_access
+        self.company_materials = company_materials
         self.documents = documents
         self.run_turn = run_turn
         self.sessions = sessions
@@ -368,7 +373,7 @@ class ConversationService(ConversationStore):
                 crawl_tasks = self.crawl_access.for_turn(self.principal, turn_id)
             tools = ConversationTools(products, read, lookup, product_id, conditions,
                                       read_rates=read_rates, crawl_tasks=crawl_tasks, documents=self.documents,
-                                      case_context=case_context)
+                                      case_context=case_context, company_materials=self.company_materials)
             if data.product_id is not None:
                 tools.select(data.product_id)
             receipt = dict(conversation_id=key, turn_id=turn_id, request_id=data.request_id,
@@ -406,10 +411,11 @@ class ConversationService(ConversationStore):
 
 class ConversationTools:
     def __init__(self, products, read, lookup, product_id, conditions, *, read_rates=None, crawl_tasks=None,
-                 documents=None, case_context=None):
+                 documents=None, case_context=None, company_materials=None):
         self.business = InsuranceService(products, read, lookup, read_rates=read_rates, documents=documents)
         self.read_rates = read_rates
         self.crawl_tasks = crawl_tasks
+        self.company_materials = company_materials
         self.documents = documents
         self.crawl_submissions = []
         self.product_id, self.conditions = product_id, conditions
@@ -498,6 +504,20 @@ class ConversationTools:
         if type(task_id) is not int or task_id <= 0:
             return {'code': 'invalid_task_id', 'error': '请输入有效的采集任务 ID。'}
         return self.crawl_tasks.get(task_id)
+
+    def _company_materials(self, args):
+        try:
+            request = CompanyMaterialsInput.model_validate(args)
+        except ValidationError:
+            return {'code': 'validation_error', 'error': '请提供有效的法人 ID 和资料范围。'}
+        try:
+            result = asyncio.run(self.company_materials.read(request.company_id, request.query))
+        except (CompanyNotFoundError, ProductNotFoundError, TaskNotFoundError):
+            return {'code': 'not_found', 'error': '所选法人、产品或补采回执不存在。'}
+        except DividendHistoryUnavailable:
+            return {'code': 'dividend_history_unavailable', 'error': '历史红利快照服务未就绪。'}
+        self.evidence.extend(citation for citation in result['citations'] if citation not in self.evidence)
+        return result
 
     def _diagnose_materials(self, args):
         if self.product_id is None:
@@ -593,6 +613,9 @@ class ConversationTools:
             '事实只填用户明确提供或已核验的值，保留明确未知为 null，省略未给的事实。'
             '事件、时点、关键金额和估值证据须有依据。说明给付分支、金额或缺项、条款来源及此次试算的口径。'
             + CALCULATION_REPLY + crawl
+            + ('查询保司资料时用 get_insurance_company_materials，按用户提问的类别、产品、期间或回执限定范围。'
+               '引用对应快照、报告版次或文档号及原件链接，待核归属和覆盖缺口按回执说明。'
+               if self.company_materials is not None else '')
         )
 
     def definitions(self):
@@ -635,6 +658,12 @@ class ConversationTools:
                 tool('get_crawl_task', '查询现有采集任务的状态、处理数量及失败原因。', self._get_crawl_task,
                      'task_id', {'type': 'integer', 'minimum': 1}),
             ))
+        if self.company_materials is not None:
+            tools.append(dict(schema=dict(
+                name='get_insurance_company_materials',
+                description='按法人查留存产品版本、披露、原件引用及覆盖缺口。可限产品、系列、期间、红利快照或同法人补采回执。',
+                parameters=CompanyMaterialsInput.model_json_schema(),
+            ), handler=serial(self._company_materials)))
         if self.documents is not None:
             tools.append(dict(schema=dict(
                 name='read_product_document',

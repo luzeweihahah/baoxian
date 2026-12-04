@@ -17,11 +17,13 @@ from starlette.routing import Match
 
 from .review_reporter import ReviewItemNotFoundError, ReviewItemAlreadyResolvedError, InvalidReviewResolutionError
 from .documents import (
-    DocumentNotFoundError, DocumentSourceNotFoundError, NumericLayoutError, TextLayoutError,
+    DocumentNotFoundError, DocumentOriginalIntegrityError, DocumentSourceNotFoundError, NumericLayoutError, TextLayoutError,
     UnsupportedNumericDocumentError, UnsupportedTextDocumentError, LayoutStorageError,
     SavedLayoutNotFoundError, UnsupportedLayoutDocumentError,
 )
 from .companies import CompanyNotFoundError, DuplicateCompanyError
+from .company_material_routes import mount_company_materials
+from .company_materials import CompanyMaterials
 from .conversation_materials import ProductDocumentRead
 from .products import ProductNotFoundError
 from .illustration_chat import ChatInput
@@ -227,7 +229,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
                conversation_service=None, client_credentials: ClientCredentials | None = None,
                quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None,
-               dividend_notices: NoticeReader | None = None, dividend_history=None) -> FastAPI:
+               dividend_notices: NoticeReader | None = None, dividend_history=None, company_materials=None) -> FastAPI:
     if not internal_api_token or is_client_token(internal_api_token):
         raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
     management = ManagementPrincipal()
@@ -259,6 +261,12 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     if tenant_conversations is not None:
         tenant_routes.append(("insurance:calculate", conversations))
     business = InsuranceService(product_service, lookup=illustration_lookup, documents=document_service)
+    if company_materials is None and all(service is not None for service in (
+            company_service, product_service, document_service)):
+        company_materials = CompanyMaterials(company_service, product_service, document_service, task_service,
+                                             dividend_history)
+    if company_materials is not None:
+        mount_company_materials(business_routes, company_materials)
     if quote_cases is not None:
         mount_quote_cases(business_routes, quote_cases, business, illustration_reader,
                           illustration_rate_reader or illustration_reader)
@@ -292,6 +300,11 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     @app.exception_handler(DocumentNotFoundError)
     async def document_not_found_handler(request: Request, error: DocumentNotFoundError):
         return JSONResponse(status_code=404, content={'code': 'not_found', 'message': f'文件不存在：{error}'})
+
+    @app.exception_handler(DocumentOriginalIntegrityError)
+    async def document_original_integrity_error(request: Request, error: DocumentOriginalIntegrityError):
+        return JSONResponse(status_code=503, content={'code': 'original_integrity_error',
+                                                      'message': f'留存原件未通过完整性校验：{error}'})
 
     @app.exception_handler(DocumentSourceNotFoundError)
     async def document_source_not_found_handler(request: Request, error: DocumentSourceNotFoundError):

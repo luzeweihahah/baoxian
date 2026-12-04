@@ -7,6 +7,7 @@ from .dividend.history_store import MySQLDividendHistory
 from .client_credentials import ClientCredentials
 from .quote_cases import QuoteCases
 from .companies import MySQLCompanyService
+from .company_materials import CompanyMaterials
 from .products import MySQLProductService
 from .settings import MySQLSettingsService
 from .review_reporter import MySQLReviewReporter
@@ -55,6 +56,8 @@ def build_from_env(env):
     documents = DocumentService(database_url, crawl_database_url, storage)
     companies = MySQLCompanyService(database_url)
     products = MySQLProductService(database_url, crawl_database_url)
+    dividend_history = MySQLDividendHistory(database_url)
+    company_materials = CompanyMaterials.from_env(env, companies, products, documents, tasks, dividend_history)
     crawl_access = TenantCrawlAccess.from_env(env, tasks, companies, products, credentials=client_credentials)
     directory = env.get('INSURANCE_CONVERSATION_DIR', '').strip()
     load_config = provider_config_from_env(env)
@@ -65,7 +68,8 @@ def build_from_env(env):
         home = state_dir / 'hermes-home'
         prepare_conversation_home(home)
         conversations = ConversationService(state_dir, conversation_runner(load_config, home), HermesSessions(home),
-                                            crawl_tasks=ConversationCrawlTasks.from_env(env), documents=documents)
+                                            crawl_tasks=ConversationCrawlTasks.from_env(env), documents=documents,
+                                            company_materials=company_materials)
     gateway_url = env.get('INSURANCE_GATEWAY_URL', '').strip()
     if gateway_url and not directory:
         raise ValueError('INSURANCE_GATEWAY_URL requires INSURANCE_CONVERSATION_DIR')
@@ -95,6 +99,7 @@ def build_from_env(env):
                 legacy = ConversationService(
                     profile.directory, conversation_runner(load_config, profile.home), HermesSessions(profile.home),
                     documents=documents, profile=(tenant, profile.runtime_id), cases=quote_cases, crawl_access=crawl_access,
+                    company_materials=company_materials,
                 )
             services[tenant] = GatewayConversationService(
                 profile.directory, GatewayClient(profile.gateway_url, profile.gateway_key(env), timeout=10),
@@ -108,7 +113,7 @@ def build_from_env(env):
     dividend_snapshots = env.get('BAOXIAN_DIVIDEND_SNAPSHOT_DIR', '').strip()
     return create_app(internal_api_token=token,
                       dividend_notices=NoticeReader(Path(dividend_snapshots).expanduser() if dividend_snapshots else None),
-                      dividend_history=MySQLDividendHistory(database_url),
+                      dividend_history=dividend_history, company_materials=company_materials,
                       client_credentials=client_credentials,
                       quote_cases=quote_cases,
                       tenant_conversations=tenant_conversations,

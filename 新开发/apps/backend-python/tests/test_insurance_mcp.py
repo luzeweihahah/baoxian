@@ -21,11 +21,13 @@ import httpx
 import uvicorn
 from baoxian_api.app import create_app
 from baoxian_api.client_credentials import ClientCredentials
+from baoxian_api.company_materials import CompanyMaterials
 from baoxian_api.illustration import read_external
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
 from baoxian_api.quote_cases import QuoteCases
 from test_benefits import GROUP, setup as benefit_fixture
 from test_conversation_materials import MaterialDocuments, MaterialProducts
+from test_company_materials_query import PATH as MATERIALS_PATH, query_services
 from test_dividend_queries import (
     COMPANY_ID, PRODUCT_PATH, SERIES, SERIES_PATH, SUMMARY_PATH, DividendProducts, HistoryFixture, companies,
 )
@@ -60,7 +62,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         return dict(formulas=formulas, rates=[RATE], gaps=[])
 
     def start_http(self, conversations, *, tenant_conversations=None, crawl_access=None, illustration_lookup=lookup,
-                   review_service=None, company_service=None, dividend_history=None):
+                   review_service=None, company_service=None, dividend_history=None, company_materials=None):
         async def reader(product_id):
             return await asyncio.to_thread(self.snapshot, product_id)
 
@@ -69,7 +71,8 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
                          illustration_reader=reader, illustration_lookup=illustration_lookup,
                          conversation_service=conversations, tenant_conversations=tenant_conversations,
                          quote_cases=QuoteCases(self.directory / 'quotes.sqlite3'), crawl_access=crawl_access,
-                         review_service=review_service, company_service=company_service, dividend_history=dividend_history)
+                         review_service=review_service, company_service=company_service, dividend_history=dividend_history,
+                         company_materials=company_materials)
         listener = self.enterContext(socket.socket())
         listener.bind(('127.0.0.1', 0))
         listener.listen()
@@ -237,6 +240,28 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             denied = await self.call(client, calls[0][0], {'product_id': 1}, error=True)
             self.assertEqual(denied['code'], 'unauthorized')
 
+    async def test_company_materials_read_via_http_and_stdio(self):
+        products, documents, tasks, history = query_services()
+        service = CompanyMaterials(companies(), products, documents, tasks, history)
+        self.url = self.start_http(self.conversations, company_materials=service)
+        scope = {'categories': ['product_catalog', 'dividend'], 'receipt_id': 4}
+        async with self.http_client(self.token) as http, self.connect(assistant=False) as client:
+            response = await http.get(MATERIALS_PATH, params=scope)
+            self.assertEqual(response.status_code, 200, response.text)
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            self.assertTrue(tools['get_insurance_company_materials'].annotations.readOnlyHint)
+            result = await self.call(client, 'get_insurance_company_materials', {
+                'company_id': COMPANY_ID, 'query': scope,
+            })
+            self.assertEqual(result, response.json())
+            self.assertEqual(result['receipt']['task_id'], 4)
+            self.assertTrue(any(item['snapshot_id'] == 11 for item in result['citations']
+                                if item['category'] == 'dividend'))
+            missing = await self.call(client, 'get_insurance_company_materials', {
+                'company_id': 72, 'query': scope,
+            }, error=True)
+            self.assertEqual(missing['code'], 'not_found')
+
     async def test_company_product_distribution_via_http_and_stdio(self):
         stamp = '2026-11-28T14:00:00.000Z'
         base = dict(companyId=7, name='同名产品', categoryCode='PubNewProdTypeCode_00',
@@ -305,7 +330,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
                 'get_insurance_identity', 'search_insurance_products', 'get_insurance_product',
                 'get_insurance_product_distribution',
                 'get_insurance_product_dividend_history', 'get_insurance_series_dividend_history',
-                'get_insurance_company_dividend_summary',
+                'get_insurance_company_dividend_summary', 'get_insurance_company_materials',
                 'diagnose_product_materials', 'read_product_document', 'calculate_insurance_premium',
                 'query_insurance_years', 'insurance_illustration', 'calculate_insurance_benefits',
                 'get_insurance_benefit_requirements',

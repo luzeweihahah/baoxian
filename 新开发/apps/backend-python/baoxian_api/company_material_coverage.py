@@ -195,11 +195,16 @@ def _dividend_items(snapshot, identities, product_id, series_name, report_year):
                                 evidence={**evidence, 'rate': None if product_id is not None and pending else rate})
 
 
-def _dividend_scopes(store, company_id, identities, product_id, series_name, report_year):
-    snapshots = [item for item in _read(store, company_id, **({'name': series_name} if series_name else {}))
-                 if item['companyId'] == company_id and item['current']]
+def _dividend_scopes(store, company_id, identities, product_id, series_name, report_year, snapshot_id):
+    filters = {key: value for key, value in dict(name=series_name, snapshot_id=snapshot_id).items()
+               if value is not None}
+    snapshots = [item for item in _read(store, company_id, **filters)
+                 if item['companyId'] == company_id
+                 and (item['current'] if snapshot_id is None else item['id'] == snapshot_id)]
     china_life_catalog = next((item for item in snapshots if item['source'].get('key') == CHINALIFE_CATALOG), None)
-    if product_id is None and series_name is None and china_life_catalog is not None:
+    if product_id is None and series_name is None and (
+        china_life_catalog is not None or any(item['source'].get('key') == CHINALIFE_RATES for item in snapshots)
+    ):
         yield from _chinalife_dividend_scopes(snapshots, china_life_catalog, report_year)
         return
     details = {item['productName']: item for item in snapshots
@@ -232,18 +237,19 @@ def _chinalife_dividend_scopes(snapshots, catalog, report_year):
     by_code = defaultdict(list)
     for detail in details:
         by_code[detail['source']['request']['insurance_code']].append(detail)
-    source = _source(catalog)
-    items = []
-    for option in catalog['rows']:
-        code = option['product_code']
-        saved = [item['id'] for item in by_code[code]
-                 if item['association'][0]['productName'] == option['product_name']]
-        items.append(_item('stored' if saved else 'not_acquired', name=option['product_name'], product_code=code,
-                           evidence={**source, 'locator': option['locator'], 'detail_snapshot_ids': saved}))
-    yield _scope('official_dividend_catalog', 'dividend', 'disclosure_option', items, declared_total=len(items),
-                 denominator_status='enumerated', observed_at=source['captured_at'], evidence=source,
-                 scope=dict(available_report_years=years['rows'] if years else None,
-                            years_evidence=_source(years) if years else None))
+    if catalog is not None:
+        source = _source(catalog)
+        items = []
+        for option in catalog['rows']:
+            code = option['product_code']
+            saved = [item['id'] for item in by_code[code]
+                     if item['association'][0]['productName'] == option['product_name']]
+            items.append(_item('stored' if saved else 'not_acquired', name=option['product_name'], product_code=code,
+                               evidence={**source, 'locator': option['locator'], 'detail_snapshot_ids': saved}))
+        yield _scope('official_dividend_catalog', 'dividend', 'disclosure_option', items, declared_total=len(items),
+                     denominator_status='enumerated', observed_at=source['captured_at'], evidence=source,
+                     scope=dict(available_report_years=years['rows'] if years else None,
+                                years_evidence=_source(years) if years else None))
 
     periods = defaultdict(list)
     repeated_cumulative = {}
@@ -324,7 +330,8 @@ class CompanyMaterialCoverage:
         self.catalog_reports = catalog_reports if catalog_reports is not None else {}
         self.solvency_reports = solvency_reports if solvency_reports is not None else {}
 
-    def read(self, company_id, *, categories=None, product_id=None, series_name=None, report_year=None, report_period=None):
+    def read(self, company_id, *, categories=None, product_id=None, series_name=None, report_year=None,
+             report_period=None, dividend_snapshot_id=None):
         company = next((item for item in self.companies.list() if item['id'] == company_id), None)
         if company is None:
             raise CompanyNotFoundError(company_id)
@@ -338,7 +345,7 @@ class CompanyMaterialCoverage:
         selected_categories = CATEGORIES if categories is None else frozenset(categories)
         if selected_categories - CATEGORIES:
             raise ValueError('unknown material coverage category')
-        if series_name is not None or report_year is not None:
+        if series_name is not None or report_year is not None or dividend_snapshot_id is not None:
             selected_categories &= {'dividend'}
         if report_period is not None:
             selected_categories &= {'solvency'}
@@ -367,8 +374,10 @@ class CompanyMaterialCoverage:
                     scopes.extend(_material_scopes(details, kind))
         if 'dividend' in selected_categories:
             scopes.extend(_dividend_scopes(self.dividend_history, company_id, identities, product_id,
-                                           series_name, report_year))
+                                           series_name, report_year, dividend_snapshot_id))
         if 'solvency' in selected_categories:
             scopes.extend(_solvency_scopes(company_id, self.solvency_reports.get(company_id, ()), report_period))
         return dict(company_id=company_id, company_name=company['name'], product_id=product_id,
-                    series_name=series_name, report_year=report_year, report_period=report_period, scopes=scopes)
+                    series_name=series_name, report_year=report_year, report_period=report_period,
+                    **({'dividend_snapshot_id': dividend_snapshot_id} if dividend_snapshot_id is not None else {}),
+                    scopes=scopes)

@@ -16,6 +16,7 @@ from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
 from .client_credentials import is_client_token
+from .company_materials import CompanyMaterialsQuery, CompanyMaterialsResult, MATERIALS_PATH
 from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
 from .benefit_requirements import BenefitRequirements
 from .conversation_materials import ProductDocumentRead
@@ -319,6 +320,17 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
         if sales_status is not None:
             params['sales_status'] = sales_status
         return await _forward(api, 'GET', '/api/insurance/products/distribution', params=params)
+
+    @server.business_tool(CompanyMaterialsResult)
+    async def get_insurance_company_materials(
+        company_id: _ProductId, query: CompanyMaterialsQuery | None = None,
+    ) -> CallToolResult:
+        """按法人读取留存资料、产品版本、披露、原件引用及覆盖缺口。按产品、红利系列/年度/快照或偿付季度筛选。
+        传入 receipt_id 可查看同一法人的限定补采回执。原件链接需要保险客户端凭证。
+        """
+        params = query.model_dump(mode='json', exclude_none=True) if query is not None else None
+        return await _forward(api, 'GET', MATERIALS_PATH.format(company_id=company_id),
+                              params=params, output=CompanyMaterialsResult)
 
     @server.business_tool(MaterialDiagnosis)
     async def diagnose_product_materials(product_id: _ProductId) -> CallToolResult:

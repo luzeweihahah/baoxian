@@ -68,8 +68,13 @@ class CompanyMaterialAcquisition:
         )
         return {**task, 'taskId': task_id, 'sources': sources, 'failures': failures}
 
-    async def read(self, task_id):
-        return await self._receipt(await self._task(task_id))
+    async def read(self, task_id, *, company_id=None, product_id=None):
+        task = await self._task(task_id)
+        scope = task['scope']
+        if (company_id is not None and scope['company']['id'] != company_id
+                or product_id is not None and not any(item['id'] == product_id for item in scope['products'])):
+            raise TaskNotFoundError(task_id)
+        return await self._receipt(task)
 
     async def retry_failed(self, task_id):
         await self._task(task_id)
