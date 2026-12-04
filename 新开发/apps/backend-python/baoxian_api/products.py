@@ -98,7 +98,12 @@ def _company_conflict(company, company_name):
                for name in names if isinstance(name, str) and name.strip())
 
 
-def list_company_catalog_products(database, company_id):
+def list_company_catalog_products(database, company_id, *, product_id=None):
+    condition = 'WHERE p.company_id = %s'
+    params = (company_id,)
+    if product_id is not None:
+        condition += ' AND p.id = %s'
+        params += (product_id,)
     with database._connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -107,8 +112,8 @@ def list_company_catalog_products(database, company_id):
                 'r.id AS index_record_id, r.association_record_id, r.source_url, r.filing_number, r.detail_evidence '
                 'FROM product p JOIN company c ON c.id = p.company_id '
                 'LEFT JOIN product_index_record r ON r.product_id = p.id AND r.company_id = p.company_id '
-                'WHERE p.company_id = %s ORDER BY p.id, r.id',
-                (company_id,),
+                + condition + ' ORDER BY p.id, r.id',
+                params,
             )
             rows = cursor.fetchall()
     products = {}
@@ -142,8 +147,8 @@ class MySQLProductService(MySQLCompanyService):
         super().__init__(database_url)
         self._crawl = MySQLCompanyService(crawl_database_url)
 
-    def list_catalog_products(self, company_id):
-        return list_company_catalog_products(self, company_id)
+    def list_catalog_products(self, company_id, *, product_id=None):
+        return list_company_catalog_products(self, company_id, product_id=product_id)
 
     def count_by_category(self):
         with self._connect() as connection:

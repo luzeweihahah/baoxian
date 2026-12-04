@@ -26,6 +26,9 @@ from baoxian_api.insurance_conversation import ConversationService, Conversation
 from baoxian_api.quote_cases import QuoteCases
 from test_benefits import GROUP, setup as benefit_fixture
 from test_conversation_materials import MaterialDocuments, MaterialProducts
+from test_dividend_queries import (
+    COMPANY_ID, PRODUCT_PATH, SERIES, SERIES_PATH, SUMMARY_PATH, DividendProducts, HistoryFixture, companies,
+)
 from test_cash_value_model import sample
 from test_illustration import RULE
 from test_insurance_conversation import ControlledRunner, RATE, lookup, read
@@ -57,7 +60,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         return dict(formulas=formulas, rates=[RATE], gaps=[])
 
     def start_http(self, conversations, *, tenant_conversations=None, crawl_access=None, illustration_lookup=lookup,
-                   review_service=None):
+                   review_service=None, company_service=None, dividend_history=None):
         async def reader(product_id):
             return await asyncio.to_thread(self.snapshot, product_id)
 
@@ -66,7 +69,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
                          illustration_reader=reader, illustration_lookup=illustration_lookup,
                          conversation_service=conversations, tenant_conversations=tenant_conversations,
                          quote_cases=QuoteCases(self.directory / 'quotes.sqlite3'), crawl_access=crawl_access,
-                         review_service=review_service)
+                         review_service=review_service, company_service=company_service, dividend_history=dividend_history)
         listener = self.enterContext(socket.socket())
         listener.bind(('127.0.0.1', 0))
         listener.listen()
@@ -207,6 +210,33 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runner.calls, [])
         self.assertEqual(self.runner.transcripts, {})
 
+    async def test_public_dividend_queries_via_http_and_stdio(self):
+        self.products = DividendProducts()
+        self.url = self.start_http(None, company_service=companies(), dividend_history=HistoryFixture())
+        calls = (
+            ('get_insurance_product_dividend_history', PRODUCT_PATH.format(1), {'product_id': 1}, {}),
+            ('get_insurance_series_dividend_history', SERIES_PATH,
+             {'company_id': COMPANY_ID, 'series_name': SERIES}, {'series_name': SERIES}),
+            ('get_insurance_company_dividend_summary', SUMMARY_PATH,
+             {'company_id': COMPANY_ID, 'report_year': 2025}, {'report_year': 2025}),
+        )
+        foreign = self.credentials.issue('B', 'person-b', 'workbuddy')
+        async with self.http_client(foreign) as api, self.connect(assistant=False) as client:
+            for name, path, arguments, params in calls:
+                response = await api.get(path, params=params)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json(), await self.call(client, name, arguments))
+                self.assertEqual((await api.get(path, params=dict(params, tenant_id='A'))).status_code, 403)
+                denied = await self.call(client, name, dict(arguments, tenant_id='B'), error=True)
+                self.assertEqual(denied['code'], 'validation_error')
+            self.assertEqual((await api.get('/api/dividends/disclosures')).status_code, 403)
+        async with self.http_client('invalid-token') as api:
+            self.assertEqual((await api.get(PRODUCT_PATH.format(1))).status_code, 401)
+        self.credentials.revoke('B', 'workbuddy')
+        async with self.connect(foreign, assistant=False) as client:
+            denied = await self.call(client, calls[0][0], {'product_id': 1}, error=True)
+            self.assertEqual(denied['code'], 'unauthorized')
+
     async def test_company_product_distribution_via_http_and_stdio(self):
         stamp = '2026-11-28T14:00:00.000Z'
         base = dict(companyId=7, name='同名产品', categoryCode='PubNewProdTypeCode_00',
@@ -274,6 +304,8 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(tools), {
                 'get_insurance_identity', 'search_insurance_products', 'get_insurance_product',
                 'get_insurance_product_distribution',
+                'get_insurance_product_dividend_history', 'get_insurance_series_dividend_history',
+                'get_insurance_company_dividend_summary',
                 'diagnose_product_materials', 'read_product_document', 'calculate_insurance_premium',
                 'query_insurance_years', 'insurance_illustration', 'calculate_insurance_benefits',
                 'get_insurance_benefit_requirements',

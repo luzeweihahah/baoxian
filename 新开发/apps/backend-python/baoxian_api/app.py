@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Path, Query
 from fastapi.responses import JSONResponse, StreamingResponse, Response, HTMLResponse
 from urllib.parse import quote
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 from starlette.routing import Match
 
 from .review_reporter import ReviewItemNotFoundError, ReviewItemAlreadyResolvedError, InvalidReviewResolutionError
@@ -33,6 +33,10 @@ from .product_distribution import ASSOCIATION_CATEGORIES, DistributionSalesStatu
 from .quote_cases import CaseError, QuoteCases
 from .quote_case_routes import mount_quote_cases
 from .dividend.notices import NoticeReader
+from .dividend.queries import (
+    DividendHistory, DividendHistoryUnavailable, DividendSummary, company_dividend_summary,
+    product_dividends, series_dividends, validate_report_year,
+)
 from .dividend.routes import mount_dividends
 from .illustration import Conditions, RateConditions, illustration, read_external
 from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
@@ -47,6 +51,7 @@ def authenticated_principal(request: Request) -> Principal:
 
 
 AuthenticatedPrincipal = Annotated[Principal, Depends(authenticated_principal)]
+DividendReportYear = Annotated[int, Query(ge=1000, le=9999), AfterValidator(validate_report_year)]
 
 _IDENTITY_QUERY = {"tenant_id", "tenantId", "principal_id", "principalId", "client_id", "clientId"}
 _IDENTITY_HEADERS = {"x-tenant-id", "x-principal-id", "x-client-id"}
@@ -221,7 +226,8 @@ class ScheduleUpdate(BaseModel):
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
                conversation_service=None, client_credentials: ClientCredentials | None = None,
-               quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None, dividend_notices: NoticeReader | None = None) -> FastAPI:
+               quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None,
+               dividend_notices: NoticeReader | None = None, dividend_history=None) -> FastAPI:
     if not internal_api_token or is_client_token(internal_api_token):
         raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
     management = ManagementPrincipal()
@@ -265,6 +271,11 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     @app.exception_handler(CaseError)
     async def quote_case_error(request: Request, error: CaseError):
         return JSONResponse(status_code=error.status, content=error.payload)
+
+    @app.exception_handler(DividendHistoryUnavailable)
+    async def dividend_history_unavailable(request: Request, error: DividendHistoryUnavailable):
+        return JSONResponse(status_code=503, content={'code': 'dividend_history_unavailable',
+                                                      'message': '历史红利快照服务未就绪。'})
 
     @app.exception_handler(ReviewItemNotFoundError)
     async def review_not_found(request: Request, error: ReviewItemNotFoundError):
@@ -387,6 +398,24 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         return {"source": "association", "items": [{"code": code, "name": name} for code, name in ASSOCIATION_CATEGORIES.items()]}
 
     if company_service is not None:
+        @business_routes.get('/api/insurance/companies/{company_id}/dividends/series', response_model=DividendHistory)
+        def get_insurance_series_dividend_history(
+            principal: AuthenticatedPrincipal,
+            company_id: Annotated[int, Path(gt=0)],
+            series_name: Annotated[str, Query(min_length=1, max_length=255)],
+            report_year: DividendReportYear | None = None,
+            snapshot_id: Annotated[int | None, Query(gt=0)] = None,
+        ):
+            return series_dividends(dividend_history, company_service, company_id, series_name, report_year, snapshot_id)
+
+        @business_routes.get('/api/insurance/companies/{company_id}/dividends/summary', response_model=DividendSummary)
+        def get_insurance_company_dividend_summary(
+            principal: AuthenticatedPrincipal,
+            company_id: Annotated[int, Path(gt=0)],
+            report_year: DividendReportYear,
+        ):
+            return company_dividend_summary(dividend_history, company_service, company_id, report_year)
+
         @app.get("/api/companies")
         def list_companies():
             return {"items": company_service.list()}
@@ -450,6 +479,15 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             return await asyncio.to_thread(business.calculate_benefits, product_id, snapshot, data)
 
     if product_service is not None:
+        @business_routes.get('/api/insurance/products/{product_id}/dividends/history', response_model=DividendHistory)
+        def get_insurance_product_dividend_history(
+            principal: AuthenticatedPrincipal,
+            product_id: Annotated[int, Path(gt=0)],
+            report_year: DividendReportYear | None = None,
+            snapshot_id: Annotated[int | None, Query(gt=0)] = None,
+        ):
+            return product_dividends(dividend_history, product_service, product_id, report_year, snapshot_id)
+
         @business_routes.get('/api/insurance/products')
         def search_insurance_products(
             principal: AuthenticatedPrincipal,

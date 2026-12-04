@@ -247,6 +247,9 @@ python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --
 | `search_insurance_products` | `query` 和可选 `limit`、`offset`、`company_id`、`status`，返回产品候选及备案和销售状态 | `GET /api/insurance/products` |
 | `get_insurance_product` | `product_id`，返回名称、备案、分类、公司及销售与资料接入状态 | `GET /api/insurance/products/{product_id}` |
 | `get_insurance_product_distribution` | 必填 `company_id`，可选 `sales_status`，返回本地险种与销售状态分布和每格产品明细 | `GET /api/insurance/products/distribution` |
+| `get_insurance_product_dividend_history` | 必填 `product_id`，可选 `report_year`、`snapshot_id`，返回已核归属的公开历史红利 | `GET /api/insurance/products/{product_id}/dividends/history` |
+| `get_insurance_series_dividend_history` | 必填 `company_id` 和精确的 `series_name`，可选 `report_year`、`snapshot_id`，返回官网系列披露 | `GET /api/insurance/companies/{company_id}/dividends/series` |
+| `get_insurance_company_dividend_summary` | 必填 `company_id`、`report_year`，返回按口径拆分的有效样本数、均值和出处 | `GET /api/insurance/companies/{company_id}/dividends/summary` |
 | `diagnose_product_materials` | `product_id`，返回披露和资料状态、当前及历史原件引用 | `GET /api/insurance/products/{product_id}/materials` |
 | `read_product_document` | `product_id` 和 `request`，内含 `document_id` 及可选 `page`、`section`、`offset`。返回版本、哈希、解析状态、原页引文和正文或目录，用 `next_offset` 翻页 | `POST /api/insurance/products/{product_id}/materials/read` |
 | `calculate_insurance_premium` | `product_id`、`conditions`，返回保费、总保费、基本保额及费率换算 | `POST /api/products/{product_id}/illustration/premium` |

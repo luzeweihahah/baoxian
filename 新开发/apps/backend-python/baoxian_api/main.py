@@ -3,6 +3,7 @@ from pathlib import Path
 import sqlite3
 
 from .app import create_app
+from .dividend.history_store import MySQLDividendHistory
 from .client_credentials import ClientCredentials
 from .quote_cases import QuoteCases
 from .companies import MySQLCompanyService
@@ -107,6 +108,7 @@ def build_from_env(env):
     dividend_snapshots = env.get('BAOXIAN_DIVIDEND_SNAPSHOT_DIR', '').strip()
     return create_app(internal_api_token=token,
                       dividend_notices=NoticeReader(Path(dividend_snapshots).expanduser() if dividend_snapshots else None),
+                      dividend_history=MySQLDividendHistory(database_url),
                       client_credentials=client_credentials,
                       quote_cases=quote_cases,
                       tenant_conversations=tenant_conversations,

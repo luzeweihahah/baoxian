@@ -13,12 +13,13 @@ from uuid import UUID
 import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
-from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
 from .client_credentials import is_client_token
 from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
 from .benefit_requirements import BenefitRequirements
 from .conversation_materials import ProductDocumentRead
+from .dividend.queries import DividendHistory, DividendSummary, validate_report_year
 from .identity import TenantPrincipal
 from .illustration import Conditions, RateConditions
 from .illustration_tools import Year, YearMetric, YearsInput, YEAR_METRICS
@@ -30,6 +31,8 @@ _Handle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, 
 _Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 _ProductId = Annotated[int, Field(strict=True, gt=0)]
 _Query = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+_ExactName = Annotated[str, StringConstraints(min_length=1, max_length=255)]
+_ReportYear = Annotated[int, Field(strict=True, ge=1000, le=9999), AfterValidator(validate_report_year)]
 _SalesStatus = Literal['on_sale', 'off_sale', 'disabled', 'stopped', 'unknown']
 _READ_ONLY = ToolAnnotations(readOnlyHint=True)
 _CASE_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -321,6 +324,31 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
     async def diagnose_product_materials(product_id: _ProductId) -> CallToolResult:
         """读取产品资料状态、披露与获取记录、当前及历史原件引用。"""
         return await _forward(api, 'GET', f'/api/insurance/products/{product_id}/materials')
+
+    @server.business_tool(DividendHistory)
+    async def get_insurance_product_dividend_history(
+        product_id: _ProductId, report_year: _ReportYear | None = None, snapshot_id: _ProductId | None = None,
+    ) -> CallToolResult:
+        """按产品 ID 读取已核实归属的公开历史红利实现率及原文定位，可限定报告年度或指定快照。"""
+        params = {key: value for key, value in dict(report_year=report_year, snapshot_id=snapshot_id).items()
+                  if value is not None}
+        return await _forward(api, 'GET', f'/api/insurance/products/{product_id}/dividends/history', params=params)
+
+    @server.business_tool(DividendHistory)
+    async def get_insurance_series_dividend_history(
+        company_id: _ProductId, series_name: _ExactName,
+        report_year: _ReportYear | None = None, snapshot_id: _ProductId | None = None,
+    ) -> CallToolResult:
+        """按公司和精确官网系列名读取公开的系列历史红利实现率、成员原文及定位。"""
+        params = {key: value for key, value in dict(series_name=series_name, report_year=report_year,
+                                                    snapshot_id=snapshot_id).items() if value is not None}
+        return await _forward(api, 'GET', f'/api/insurance/companies/{company_id}/dividends/series', params=params)
+
+    @server.business_tool(DividendSummary)
+    async def get_insurance_company_dividend_summary(company_id: _ProductId, report_year: _ReportYear) -> CallToolResult:
+        """按报告年度汇总已保存的公司公开红利快照，分列口径、有效样本数、均值及证据。"""
+        return await _forward(api, 'GET', f'/api/insurance/companies/{company_id}/dividends/summary',
+                              params={'report_year': report_year})
 
     @server.business_tool(DocumentContent)
     async def read_product_document(product_id: _ProductId, request: ProductDocumentRead) -> CallToolResult:
