@@ -18,6 +18,10 @@ RAG 第一阶段已按用户要求回退。历史实现为 `b777af7` 与 `c07c17
 
 本机现用 Docker 开发栈已清理 51 个单产品及隔离验收 MySQL schema、34 个旧 BullMQ 验收键和 24 个 MinIO 实验桶，涉及 243 个对象。MySQL 保有两套现行业务库及对应的两套标准测试库。清理前后核对 13 款产品、83 条公式和正式桶 181 个对象，46 份文档、35 个不同来源快照、13 套归一产物及输入布局的对象引用均存在。Redis 清理后键空间为空。给付、现价和红利专项复跑 25 项通过。 [本机存储边界](新开发/infrastructure/docker/README.md#本机现用开发栈) · [恢复清单](新开发/.runtime/storage-cleanup-recovery/summary.json)
 
+## 友邦历史红利试点
+
+XS-04 候选新增 `baoxian_api.dividend.history_worker` 手动入队、消费及读回入口。专用 BullMQ 队列接收友邦公司 ID 和可选查询项，MinIO 保留同次原始响应，MySQL 保留当前及历史快照、字段定位和待核归属。隔离联验使用专用 Compose 项目、测试 schema 和桶。真实目录 120 个查询项，逐年、矩阵及系列三份详情共核对 48 个率字段。当前本机四款产品均未出现在该目录，实际产品关联待核。受控联验已读回明确关联并验证同内容复用、同 URL 修订和局部失败保留上一有效版本。 [Worker 契约及入口](新开发/docs/0.项目整体/红利信息接口.md#友邦历史披露-worker)
+
 ## 端到端复跑缺口首批修复
 
 2026-12-04 用户批准首批五票，保留 Redis 和 Python Worker。API 只读业务与 Redis/BullMQ/Python Worker 采集联验分开验证。Orca Run `run_5d0ff155ef5c` 已按 `d25c254` 登记。E2E-01 环境回归 `task_2566589d14fa` 和 E2E-02 OCR 修复 `task_000822b87df4` 已从该基线派发至独立工作树，Dispatch 为 `ctx_f40ceb5b065f`、`ctx_57358f4e7dbb`。E2E-02 已快进集成 `0105f4c` 并结算。复现来自测试替身误报 `text_rec` 后触发未安装的 OpenCV；已修正夹具并检查两章、坐标与分块。Coordinator PDF 专项 10 项通过、5 项因可选 OCR 依赖或权重跳过。E2E-01 候选 80901db 已集成至 7ac5372。Coordinator 在隔离服务复跑 API 进程 2 项、队列 9 项、索引 Worker 24 项、PDF 14 项及 OCR 测量 5 项通过，PDF 另有 1 项因未配置模型权重跳过。Worker 全量中的一次默认启动超时未在专项复验重现，留最终全量复查。E2E-03 与 E2E-04 已基于 7ac5372 派发，Dispatch 为 ctx_bd139ba58a62、ctx_2baad1d78ef6。E2E-03 已快进集成 05e7044。Coordinator 隔离 MySQL 和 MinIO 复跑 58 项，56 项通过、2 项跳过。E2E-04 费率诊断和 MCP 契约返修已集成至 5942dbe、c2ad62c。公式原页存储夹具返修已集成至 5eb4e4e。最终联验 task_d0a3fe3305bf 在 5eb4e4e 完成，后端全量 661 项通过、22 项按配置跳过。前端 35 项通过，类型检查与生产构建通过。当前工作树补齐依赖后再跑 API、BullMQ 和 Worker 专项 35 项通过。隔离服务已停止。 [审计复核、规格与分票](新开发/docs/0.项目整体/端到端复跑缺口与优化分票.md)
