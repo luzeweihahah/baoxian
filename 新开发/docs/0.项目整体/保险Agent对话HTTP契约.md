@@ -107,6 +107,21 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 
 如需纳入离线官网目录或偿付报告，将 API 与 Hermes Gateway 的 `BAOXIAN_CATALOG_RECEIPT_DIRS` 或 `BAOXIAN_SOLVENCY_RECEIPT_DIRS` 指向留存目录。目录清单读取已校验的 `manifest.json`，偿付读取采集回执目录下的 `a/` 与原件 `s/`。多个目录用系统路径分隔符分开，Windows 使用分号，Linux 和 macOS 使用冒号。服务按法人全名匹配目录清单，按本地法人 ID 匹配偿付回执。缺少留存证据时返回覆盖未知。
 
+#### 保司全景
+
+同一 HTTP 路由传 `view=dossier`。业务 MCP 和 Hermes 在同一工具的 `query` 中传入该参数。可组合以下条件。
+
+| 参数 | 全景范围 |
+| --- | --- |
+| `as_of` | 主档、股东及机构沿革时点，使用 `YYYY-MM-DD`。省略时返回留存事实。历史观察、在此之前的事件、日期未决和更正前事实各自保留 |
+| `start_period`、`end_period` | 季度闭区间，格式为 `YYYY-Qn`。两端同时给出。省略时按该法人最早和最晚有留存发现或报告的季度取区间 |
+| `start_year`、`end_year` | 红利年度闭区间。两端同时给出。省略时按当前快照中最早和最晚有年度观测的年份取区间 |
+| `product_id` | 精确本地产品版本，同时限定产品覆盖和档案。股东、机构、季报和红利统计仍属于同一法人 |
+
+全景增加 `profile`、`quarters`、`dividend_statistics` 和 `dossier_coverage`。季度保留偿付报告修订、发现回执、证券季报及对应缺字段。红利统计保留分组口径、分母、样本和快照。覆盖未知表示现有证据不足。产品档案保留备案证据、在售或停售、待核归属和来源快照。`citations` 同时包含原件引用，下载仍由同一法人范围和原件摘要约束。
+
+API 与 Hermes Gateway 从产品库读取主档及 MinIO 原件，已有库使用 `006_company_profile.sql`。偿付发现回执从上述偿付目录的 `d/` 读取。证券季报使用可选 `BAOXIAN_SECURITIES_FILINGS_MANIFEST`，指向本地 JSON 数组，单项形如 `{"company_id":71,"period":"2026-Q3","original":{"path":"reports/Q3.pdf","sha256":"<原件 SHA-256>","url":"<公开原件 URL>"}}`。PDF 路径相对于清单，读取时复核哈希，解析时核对封面法人全名与报告期。`profile-originals/{fact_id}` 和 `securities-originals/{sha256}` 均位于同一 `/materials` 路由下并使用相同凭证。全景使用现有留存资料，可与 `receipt_id` 一起查询既有回执。
+
 ## 提交回合
 
 `POST /api/insurance/chat`

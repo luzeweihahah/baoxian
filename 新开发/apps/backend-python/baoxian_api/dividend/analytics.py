@@ -64,10 +64,12 @@ def _year_statistics(year, options):
 
 
 def annual_dividend_analytics(store, company_id, start_year, end_year):
-    if (type(start_year) is not int or type(end_year) is not int
-            or not 1000 <= start_year <= end_year <= 9999):
-        raise ValueError('expected ordered four-digit dividend report years')
-    years = [validate_report_year(year) for year in range(start_year, end_year + 1)]
+    bounded = start_year is not None or end_year is not None
+    if bounded:
+        if (type(start_year) is not int or type(end_year) is not int
+                or not 1000 <= start_year <= end_year <= 9999):
+            raise ValueError('expected ordered four-digit dividend report years')
+        years = [validate_report_year(year) for year in range(start_year, end_year + 1)]
     snapshots = [item for item in _read(store, company_id) if item['companyId'] == company_id and item['current']]
     catalogs = [{**_source(item), 'option_count': len(item['rows'])} for item in snapshots
                 if item['source'].get('key') in ('aia-catalog', CATALOG_KEY)]
@@ -79,7 +81,7 @@ def annual_dividend_analytics(store, company_id, start_year, end_year):
         option = association['productName'], association.get('officialProductCode')
         for row in rows:
             year = row['report_year']
-            if row['period_kind'] != 'annual' or not start_year <= year <= end_year:
+            if row['period_kind'] != 'annual' or (bounded and not start_year <= year <= end_year):
                 continue
             sources[source['snapshot_id']] = source
             for kind, rate in row['rates'].items():
@@ -91,6 +93,9 @@ def annual_dividend_analytics(store, company_id, start_year, end_year):
                     'association': association,
                 })
 
+    if not bounded:
+        observed = [year for by_year in groups.values() for year in by_year]
+        years = list(range(min(observed), max(observed) + 1)) if observed else []
     result = []
     products = defaultdict(list)
     observed_years = set()

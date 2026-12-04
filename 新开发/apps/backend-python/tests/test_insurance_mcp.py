@@ -262,6 +262,28 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             }, error=True)
             self.assertEqual(missing['code'], 'not_found')
 
+    async def test_company_dossier_scope_matches_http_over_business_mcp(self):
+        products, documents, tasks, history = query_services()
+        service = CompanyMaterials(companies(), products, documents, tasks, history)
+        self.url = self.start_http(self.conversations, company_materials=service)
+        query = {'view': 'dossier', 'as_of': '2025-12-31', 'product_id': 1,
+                 'start_period': '2026-Q1', 'end_period': '2026-Q2', 'start_year': 2025, 'end_year': 2025}
+        async with self.http_client(self.token) as http, self.connect(assistant=False) as client:
+            response = await http.get(MATERIALS_PATH, params=query)
+            self.assertEqual(response.status_code, 200, response.text)
+            result = await self.call(client, 'get_insurance_company_materials', {
+                'company_id': COMPANY_ID, 'query': query,
+            })
+            self.assertEqual(result, response.json())
+            self.assertEqual(result['profile']['asOf'], query['as_of'])
+            self.assertEqual([row['period'] for row in result['quarters']], ['2026-Q1', '2026-Q2'])
+            self.assertEqual(result['dividend_statistics']['years'], [{'report_year': 2025, 'status': 'observed'}])
+            without_filters = await self.call(client, 'get_insurance_company_materials', {
+                'company_id': COMPANY_ID, 'query': {'view': 'dossier'},
+            })
+            self.assertIn('quarters', without_filters)
+            self.assertTrue(without_filters['dividend_statistics']['groups'])
+
     async def test_company_product_distribution_via_http_and_stdio(self):
         stamp = '2026-11-28T14:00:00.000Z'
         base = dict(companyId=7, name='同名产品', categoryCode='PubNewProdTypeCode_00',

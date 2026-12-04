@@ -614,6 +614,8 @@ class ConversationTools:
             '事件、时点、关键金额和估值证据须有依据。说明给付分支、金额或缺项、条款来源及此次试算的口径。'
             + CALCULATION_REPLY + crawl
             + ('查询保司资料时用 get_insurance_company_materials，按用户提问的类别、产品、期间或回执限定范围。'
+               '查主档、股东、机构沿革、季报或年度红利统计时，传 query.view=dossier。'
+               '用 as_of 指定主档时点、start_period 和 end_period 指定季度区间、start_year 和 end_year 指定红利年度。'
                '引用对应快照、报告版次或文档号及原件链接，待核归属和覆盖缺口按回执说明。'
                if self.company_materials is not None else '')
         )
@@ -661,7 +663,7 @@ class ConversationTools:
         if self.company_materials is not None:
             tools.append(dict(schema=dict(
                 name='get_insurance_company_materials',
-                description='按法人查留存产品版本、披露、原件引用及覆盖缺口。可限产品、系列、期间、红利快照或同法人补采回执。',
+                description='按法人查留存产品版本、披露、原件和覆盖缺口。query.view=dossier 加查主档、股东、机构历史、季报和红利统计。',
                 parameters=CompanyMaterialsInput.model_json_schema(),
             ), handler=serial(self._company_materials)))
         if self.documents is not None:

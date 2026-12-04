@@ -4,16 +4,18 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 
 from baoxian_api.app import create_app
+from baoxian_api.company_dossier import RetainedSecuritiesFilings
 from baoxian_api.company_materials import CompanyMaterials, RetainedSolvencyReports
 from baoxian_api.insurance_conversation import ConversationService
 from baoxian_api.tasks import TaskNotFoundError
 from test_dividend_queries import COMPANY_ID, DividendProducts, HistoryFixture, companies
 from test_insurance_conversation import ControlledRunner, lookup, read
+from test_company_disclosure_analytics import report
 
 
 PATH = f'/api/insurance/companies/{COMPANY_ID}/materials'
@@ -32,10 +34,14 @@ class QueryProducts(DividendProducts):
 
 
 class QueryRunner(ControlledRunner):
+    def __init__(self, query=None):
+        super().__init__()
+        self.query = query if query is not None else {'categories': ['product_catalog'], 'receipt_id': 4}
+
     def __call__(self, message, instructions, conversation_id, turn_id, checkpoint, tools, **kwargs):
         handlers = {item['schema']['name']: item['handler'] for item in tools}
         result = handlers['get_insurance_company_materials']({
-            'company_id': COMPANY_ID, 'query': {'categories': ['product_catalog'], 'receipt_id': 4},
+            'company_id': COMPANY_ID, 'query': self.query,
         })
         return self.complete(conversation_id, checkpoint, message, json.dumps(result, ensure_ascii=False))
 
@@ -76,6 +82,127 @@ def query_services():
 
 
 class CompanyMaterialsQueryTests(unittest.TestCase):
+    def test_dossier_shows_securities_filing_and_unacquired_solvency_separately(self):
+        products, documents, tasks, history = query_services()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'd').mkdir()
+        (root / 'd' / 'discovery.json').write_text(json.dumps({
+            'companyId': COMPANY_ID, 'kind': 'solvency', 'periods': ['2026-Q3'], 'status': 'searched',
+            'candidates': [{'candidateId': 'retained-listing', 'reportPeriod': '2026-Q3'}],
+        }), encoding='utf-8')
+        (root / 'securities.pdf').write_bytes(ORIGINAL)
+        manifest = root / 'manifest.json'
+        manifest.write_text(json.dumps([{
+            'company_id': COMPANY_ID, 'period': '2026-Q3', 'original': {
+                'path': 'securities.pdf', 'url': 'https://example.test/securities.pdf', 'sha256': DIGEST,
+            },
+        }]), encoding='utf-8')
+        registry = companies()
+        company = next(row for row in registry.list() if row['id'] == COMPANY_ID)
+        cover = SimpleNamespace(extract_text=lambda: f"{company['name']} 2026 年第三季度报告")
+        service = CompanyMaterials(registry, products, documents, tasks, history,
+                                   solvency=RetainedSolvencyReports([root]), securities=RetainedSecuritiesFilings(manifest))
+        app = create_app(internal_api_token='test', company_materials=service)
+        with patch('baoxian_api.company_securities_filing.PdfReader', return_value=SimpleNamespace(pages=[cover])), \
+                TestClient(app, headers={'Authorization': 'Bearer test'}) as api:
+            response = api.get(PATH, params={'view': 'dossier'})
+            self.assertEqual(response.status_code, 200, response.text)
+            quarter, = response.json()['quarters']
+            self.assertEqual((quarter['period'], quarter['status'], quarter['securities_status']),
+                             ('2026-Q3', 'not_acquired', 'partial'))
+            filing, = quarter['securities_filings']
+            self.assertNotIn('path', filing['original'])
+            url = filing['original']['original_url']
+            self.assertEqual(api.get(url).content, ORIGINAL)
+            self.assertEqual(api.get(url.replace('/71/', '/72/')).status_code, 404)
+            (root / 'securities.pdf').write_bytes(b'tampered')
+            self.assertEqual(api.get(url).json()['code'], 'original_integrity_error')
+
+    def test_dossier_agent_cites_profile_events_revised_report_and_dividend_snapshots(self):
+        products, documents, tasks, history = query_services()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'a').mkdir()
+        (root / 's').mkdir()
+        (root / 's' / 'current.pdf').write_bytes(ORIGINAL)
+        for label, value in [('original', '120'), ('corrected', '125.20')]:
+            item = report('2026-Q3', label, company_id=COMPANY_ID, value=value)
+            item['original'].update(sha256=DIGEST, path='s/current.pdf', sizeBytes=len(ORIGINAL))
+            (root / item['resultPath']).write_text(json.dumps(item), encoding='utf-8')
+        source = dict(url='https://example.test/profile', sha256=DIGEST, objectKey='internal-key',
+                      capturedAt='2026-01-01T00:00:00Z', contentType='application/pdf')
+        company = {'id': COMPANY_ID, 'name': companies().list()[0]['name']}
+
+        def profile_read(company_id, *, as_of):
+            self.assertEqual(company_id, COMPANY_ID)
+            facts = [dict(kind=kind, id=number, value={'name': kind}, temporalStatus='effective',
+                          locator={'page': number}, source=source.copy()) for number, kind in enumerate(
+                              ('legal_entity', 'shareholding'), 1)]
+            return dict(company=company, asOf=as_of.isoformat(), facts=facts, priorObservations=[], undatedFacts=[],
+                        supersededFacts=[], priorEvents=[dict(id=3, kind='institution_event', value={'event': 'rename'},
+                            temporalStatus='prior_event', locator={'page': 4}, source=source.copy())], coverage={})
+
+        async def profile_original(company_id, fact_id):
+            if company_id != COMPANY_ID or fact_id not in (1, 2, 3):
+                raise LookupError(fact_id)
+            return {'body': ORIGINAL, 'contentType': 'application/pdf'}
+
+        query = {'view': 'dossier', 'as_of': '2025-12-31', 'product_id': 1,
+                 'start_period': '2026-Q3', 'end_period': '2026-Q3', 'start_year': 2025, 'end_year': 2025}
+        runner = QueryRunner(query)
+        service = CompanyMaterials(companies(), products, documents, tasks, history, solvency=RetainedSolvencyReports([root]),
+                                   profile=SimpleNamespace(read=profile_read, read_original=profile_original))
+        conversation = ConversationService(root / 'chat', runner, runner, company_materials=service)
+        app = create_app(internal_api_token='test', conversation_service=conversation, company_materials=service)
+        with TestClient(app, headers={'Authorization': 'Bearer test'}) as api:
+            response = api.get(PATH, params=query)
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            event, = result['profile']['priorEvents']
+            self.assertEqual(event['kind'], 'institution_event')
+            self.assertNotIn('objectKey', event['source'])
+            url = event['source']['original_url']
+            self.assertEqual(api.get(url).content, ORIGINAL)
+            self.assertEqual(api.get(url.replace('/71/', '/72/')).status_code, 404)
+            reports = result['quarters'][0]['reports']
+            self.assertEqual({row['candidate']['version']: (row['current'], row['facts']['coreSolvencyRatio']['value'])
+                              for row in reports}, {'original': (False, '120'), 'corrected': (True, '125.20')})
+            current, = [row for row in reports if row['current']]
+            self.assertEqual(api.get(current['original']['original_url']).content, ORIGINAL)
+            citation = next(row for row in result['citations'] if row['category'] == 'dividend_statistics')
+            self.assertTrue(citation['source_url'].startswith('https://'))
+            turn = api.post('/api/insurance/chat', json={'request_id': 'up-12', 'message': '查看全景'}).json()
+            self.assertEqual(json.loads(turn['answer']), result)
+            self.assertIn(citation, turn['evidence'])
+            self.assertIn(url, json.dumps(turn['evidence']))
+
+    def test_dossier_combines_temporal_profile_periods_and_exact_product_version(self):
+        products, documents, tasks, history = query_services()
+        service = CompanyMaterials(companies(), products, documents, tasks, history)
+        app = create_app(internal_api_token='test', company_materials=service)
+        with TestClient(app, headers={'Authorization': 'Bearer test'}) as api:
+            response = api.get(PATH, params={
+                'view': 'dossier', 'as_of': '2025-12-31', 'product_id': 1,
+                'start_period': '2026-Q2', 'end_period': '2026-Q3',
+                'start_year': 2024, 'end_year': 2025,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            self.assertEqual(result['company']['id'], COMPANY_ID)
+            self.assertEqual(result['profile']['asOf'], '2025-12-31')
+            self.assertEqual(result['profile']['coverage']['shareholding']['status'], 'unknown')
+            self.assertEqual([(row['period'], row['status']) for row in result['quarters']], [
+                ('2026-Q2', 'coverage_unknown'), ('2026-Q3', 'coverage_unknown'),
+            ])
+            self.assertEqual([row['report_year'] for row in result['dividend_statistics']['years']], [2024, 2025])
+            series, = result['product_archive']['series']
+            version, = series['versions']
+            self.assertEqual(version['product_id'], 1)
+            self.assertEqual(api.get(result['product_archive']['series'][0]['versions'][0]['attachments'][0]
+                                     ['originals'][0]['original_url']).content, ORIGINAL)
+            self.assertEqual(api.get(PATH, params={'view': 'dossier', 'start_period': '2026-Q2'}).status_code, 400)
+            self.assertEqual(api.get(PATH, params={'view': 'dossier', 'product_id': 999}).status_code, 404)
+        tasks.create_company_task.assert_not_called()
+
     def test_http_and_conversation_return_the_same_retained_versions_and_receipt(self):
         products, documents, tasks, fixture = query_services()
         runner = QueryRunner()

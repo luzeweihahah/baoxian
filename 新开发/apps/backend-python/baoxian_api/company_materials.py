@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from datetime import date
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Literal
@@ -11,9 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from .catalog_acceptance import read_catalog_report
 from .companies import CompanyNotFoundError
+from .company_disclosure_analytics import _quarter_number
+from .company_dossier import CompanyDossier, RetainedSecuritiesFilings
 from .company_material_acquisition import CompanyMaterialAcquisition
 from .company_material_coverage import CompanyMaterialCoverage
 from .company_product_archive import CompanyProductArchive
+from .company_profile import CompanyProfile
 from .dividend.history import read_dividend_original
 from .dividend.queries import _read, validate_report_year
 from .documents import DocumentNotFoundError, DocumentOriginalIntegrityError
@@ -23,6 +27,8 @@ from .tasks import TaskNotFoundError
 MaterialCategory = Literal['product_catalog', 'clause', 'prospectus', 'rate_table', 'cash_value_table',
                            'dividend', 'solvency']
 PositiveId = Annotated[int, Field(gt=0)]
+Quarter = Annotated[str, StringConstraints(pattern=r'^[0-9]{4}-Q[1-4]$')]
+Year = Annotated[int, Field(ge=1000, le=9999)]
 MATERIALS_PATH = '/api/insurance/companies/{company_id}/materials'
 ARCHIVE_CATEGORIES = {'product_catalog', 'clause', 'prospectus', 'rate_table', 'cash_value_table'}
 
@@ -33,14 +39,34 @@ class CompanyMaterialsQuery(BaseModel):
     categories: Annotated[list[MaterialCategory], Field(min_length=1, max_length=7)] | None = None
     product_id: PositiveId | None = None
     series_name: Annotated[str, StringConstraints(min_length=1, max_length=255)] | None = None
-    report_year: Annotated[int, Field(ge=1000, le=9999)] | None = None
+    report_year: Year | None = None
     dividend_snapshot_id: PositiveId | None = None
-    report_period: Annotated[str, StringConstraints(pattern=r'^[0-9]{4}-Q[1-4]$')] | None = None
+    report_period: Quarter | None = None
     receipt_id: PositiveId | None = None
+    view: Literal['materials', 'dossier'] = 'materials'
+    as_of: date | None = None
+    start_period: Quarter | None = None
+    end_period: Quarter | None = None
+    start_year: Year | None = None
+    end_year: Year | None = None
 
     @model_validator(mode='after')
     def validate_scope(self):
         validate_report_year(self.report_year)
+        if self.view != 'dossier' and any(value is not None for value in (
+                self.as_of, self.start_period, self.end_period, self.start_year, self.end_year)):
+            raise ValueError('as_of and period ranges require view=dossier')
+        for start, end in ((self.start_period, self.end_period), (self.start_year, self.end_year)):
+            if (start is None) != (end is None) or start is not None and start > end:
+                raise ValueError('provide both range endpoints in chronological order')
+        if self.start_period is not None:
+            _quarter_number(self.start_period)
+            if self.report_period is not None:
+                raise ValueError('report_period and the quarterly range are alternative filters')
+        if (self.start_year is not None and self.start_year <= 1111 <= self.end_year):
+            validate_report_year(1111)
+        if self.start_year is not None and self.report_year is not None:
+            raise ValueError('report_year and the annual range are alternative filters')
         if self.series_name is not None and not self.series_name.strip():
             raise ValueError('series_name must not be blank')
         if self.series_name is not None and self.product_id is not None:
@@ -108,6 +134,10 @@ class CompanyMaterialsResult(BaseModel):
     product_archive: ProductArchive | None
     receipt: MaterialReceipt | None
     citations: list[dict]
+    profile: dict | None = None
+    quarters: list[dict] | None = None
+    dividend_statistics: dict | None = None
+    dossier_coverage: dict | None = None
 
 
 class RetainedSolvencyReports:
@@ -125,6 +155,15 @@ class RetainedSolvencyReports:
                 report = json.loads(path.read_bytes())
                 if report['companyId'] == company_id and report['candidate']['kind'] == 'solvency':
                     yield root, report
+
+    def discoveries(self, company_id):
+        for root in self.roots:
+            if not root.is_dir():
+                raise FileNotFoundError(root)
+            for path in sorted((root / 'd').glob('*.json')):
+                report = json.loads(path.read_bytes())
+                if report['companyId'] == company_id and report['kind'] == 'solvency':
+                    yield report
 
     def original(self, company_id, digest):
         for root, report in self.read(company_id):
@@ -210,12 +249,14 @@ def _archive_citations(archive, base, categories):
 
 
 class CompanyMaterials:
-    def __init__(self, companies, products, documents, tasks, dividend_history, *, solvency=None, catalog_roots=()):
+    def __init__(self, companies, products, documents, tasks, dividend_history, *, solvency=None, catalog_roots=(),
+                 profile=None, securities=None):
         self.companies = companies
         self.products = products
         self.documents = documents
         self.dividend_history = dividend_history
         self.solvency = solvency or RetainedSolvencyReports()
+        self.dossier = CompanyDossier(companies, dividend_history, self.solvency, profile, securities)
         self.catalog_roots = tuple(Path(root).expanduser() for root in catalog_roots)
         self.archive = CompanyProductArchive(companies, products, documents)
         self.acquisition = CompanyMaterialAcquisition(companies, products, tasks, documents) if tasks is not None else None
@@ -227,7 +268,9 @@ class CompanyMaterials:
 
         return cls(companies, products, documents, tasks, dividend_history,
                    solvency=RetainedSolvencyReports(roots('BAOXIAN_SOLVENCY_RECEIPT_DIRS')),
-                   catalog_roots=roots('BAOXIAN_CATALOG_RECEIPT_DIRS'))
+                   catalog_roots=roots('BAOXIAN_CATALOG_RECEIPT_DIRS'),
+                   profile=CompanyProfile(env['DATABASE_URL'], documents.storage),
+                   securities=RetainedSecuritiesFilings(env.get('BAOXIAN_SECURITIES_FILINGS_MANIFEST', '').strip()))
 
     def _read_coverage(self, company_id, query):
         categories = query.categories
@@ -237,6 +280,8 @@ class CompanyMaterials:
             categories = ['dividend']
         if query.report_period is not None:
             categories = ['solvency']
+        if query.view == 'dossier' and categories is None:
+            categories = ['product_catalog', 'clause', 'prospectus', 'rate_table', 'cash_value_table']
         catalogs = []
         if query.product_id is None and (categories is None or 'product_catalog' in categories) and self.catalog_roots:
             company = next((row for row in self.companies.list() if row['id'] == company_id), None)
@@ -280,8 +325,12 @@ class CompanyMaterials:
             citations.append(dict(kind='company_materials', category='acquisition', company_id=company_id,
                                   task_id=receipt['task_id'], status=receipt['status'],
                                   receipt_url=f"{base}?receipt_id={receipt['task_id']}"))
+        dossier = {}
+        if query.view == 'dossier':
+            dossier, sources = await asyncio.to_thread(self.dossier.read, company, query, base)
+            citations.extend(sources)
         return CompanyMaterialsResult(company=company, coverage=coverage, product_archive=archive, receipt=receipt,
-                                      citations=citations).model_dump(mode='json')
+                                      citations=citations, **dossier).model_dump(mode='json', exclude_unset=True)
 
     async def read_product_original(self, company_id, document_id):
         return await self.archive.read_original(company_id, document_id)

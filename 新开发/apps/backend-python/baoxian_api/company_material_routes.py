@@ -1,5 +1,6 @@
 """Authenticated HTTP routes for the shared company materials query."""
 
+import asyncio
 from typing import Annotated
 from urllib.parse import quote
 
@@ -9,7 +10,7 @@ from .company_materials import CompanyMaterialsQuery, CompanyMaterialsResult, MA
 
 
 def mount_company_materials(router, service):
-    @router.get(MATERIALS_PATH, response_model=CompanyMaterialsResult)
+    @router.get(MATERIALS_PATH, response_model=CompanyMaterialsResult, response_model_exclude_unset=True)
     async def get_company_materials(company_id: PositiveId, query: Annotated[CompanyMaterialsQuery, Query()]):
         return await service.read(company_id, query)
 
@@ -27,3 +28,14 @@ def mount_company_materials(router, service):
     @router.get(MATERIALS_PATH + '/solvency-originals/{digest}')
     async def get_company_solvency_original(company_id: PositiveId, digest: str = Path(pattern=r'^[0-9a-f]{64}$')):
         return Response(await service.read_solvency_original(company_id, digest), media_type='application/pdf')
+
+    @router.get(MATERIALS_PATH + '/profile-originals/{fact_id}')
+    async def get_company_profile_original(company_id: PositiveId, fact_id: PositiveId):
+        original = await service.dossier.read_profile_original(company_id, fact_id)
+        return Response(original['body'], media_type=original['contentType'],
+                        headers={'Content-Disposition': 'attachment'})
+
+    @router.get(MATERIALS_PATH + '/securities-originals/{digest}')
+    async def get_company_securities_original(company_id: PositiveId, digest: str = Path(pattern=r'^[0-9a-f]{64}$')):
+        return Response(await asyncio.to_thread(service.dossier.securities.read, company_id, digest),
+                        media_type='application/pdf')

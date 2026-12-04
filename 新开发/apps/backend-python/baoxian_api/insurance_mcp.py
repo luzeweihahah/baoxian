@@ -326,6 +326,8 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
         company_id: _ProductId, query: CompanyMaterialsQuery | None = None,
     ) -> CallToolResult:
         """按法人读取留存资料、产品版本、披露、原件引用及覆盖缺口。按产品、红利系列/年度/快照或偿付季度筛选。
+        query.view=dossier 同时读取主档、股东、机构历史、季报和年度红利统计。as_of 限定主档时点，
+        start_period/end_period 限定季度，start_year/end_year 限定红利统计年度，product_id 限定产品版本。
         传入 receipt_id 可查看同一法人的限定补采回执。原件链接需要保险客户端凭证。
         """
         params = query.model_dump(mode='json', exclude_none=True) if query is not None else None
