@@ -113,6 +113,7 @@ MT09 真实模型联验通过。初次连接失败来自测试夹具的回环 DN
 - 身份和产品工具为 `get_insurance_identity`、`search_insurance_products` 和 `get_insurance_product`。
 - 资料工具为 `diagnose_product_materials` 和 `read_product_document`。正文读取可复用已经保存且通过校验的解析布局。
 - 试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`，接受显式产品与条件或指定方案版本。
+- 责任及事实发现工具为 `get_insurance_benefit_requirements`，按产品和可选责任组读取同版绑定、分支事实、跨组依赖、结算和估值来源。 [接口契约](新开发/docs/0.项目整体/后端Python接口与测试行为映射.md#合同给付责任及事实发现)
 - 给付试算工具为 `calculate_insurance_benefits`，接受产品、责任组及已核实的保单事实，对应 `POST /api/products/{product_id}/illustration/benefits`。返回正式公式、命中分支、金额或缺项与证据。
 - 方案工具为 `create_insurance_case`、`list_insurance_cases`、`read_insurance_case` 和 `update_insurance_case`。
 - 结果工具为 `save_insurance_result` 和 `read_insurance_result`。服务端按指定修订计算，记录输入、计算数据摘要及来源。方案及结果按租户和主体授权，同一主体可用各自的客户端凭证跨入口读取。

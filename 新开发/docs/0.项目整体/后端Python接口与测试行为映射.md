@@ -62,6 +62,7 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | `POST /api/products/:id/illustration/premium` | 投保年龄、性别、交费年数、保额或保费、有发布费率依据时的最长护理给付期 `care_max_years` | `200` 返回保费、计划总保费、基本保额、适用费率及状态 | `400 validation_error`、`404 not_found` | 读产品及归一费率，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
 | `POST /api/products/:id/illustration/years` | 试算条件（含适用的 care_max_years）、必填年度数组、可选指标数组 | `200` 返回指定年度的指标、适用退出给付和相关换算 | `400 validation_error`、`404 not_found` | 读产品及试算资料，按指定年度计算，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
 | `POST /api/products/:id/illustration/full` | 试算条件与可选退出时点 | `200` 返回逐年演示、演示假设与适用退出给付 | `400 validation_error`、`404 not_found` | 读产品及试算资料，生成完整年度表，无写入 | `test_insurance_mcp.py` |
+| `GET /api/products/:id/illustration/benefits/schema` | 产品 ID，可重复传入 `group_keys` | `200` 返回责任、分支事实、估值与来源状态 | `400 validation_error`、`401 unauthorized`、`403 forbidden`、`404 not_found` | 读产品及当前公式证据，无写入 | `test_benefits.py`、`test_insurance_mcp.py` |
 | `POST /api/products/:id/illustration/benefits` | 责任组及已核实的保单事实 | `200` 返回正式公式、命中分支、给付金额或缺项及其证据 | 请求校验错误 400，产品不存在 404 | 读产品及同版试算资料，无写入 | `test_benefits.py` |
 | `POST /api/products/:id/illustration/chat` | 问题及当前条件 | `200` 返回 Hermes 答复及此次试算 | 未配置提供方 503 | 读取同一资料快照，调用配置的模型服务 | `test_illustration_hermes.py` |
 | `GET /api/dividends/disclosures` | 内部令牌 | `200 {items}` 返回本批官网公告键、来源、公司和报告期类型 | `401 unauthorized`，`403 forbidden` | 读取随应用发布的来源目录 | `test_api.py`、`test_dividends.py` |
@@ -104,6 +105,18 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | `GET /api/schedules` | 无 | `200 {items:[计划行字段]}` | 数据库异常 500 | 只读运行库 `crawl_schedule` | `test_schedules.py::ScheduleApiTests` |
 | `POST /api/schedules` | JSON：`category` 必填并 trim，须为五类之一；`everyMinutes` 严格整数 1..1440；`enabled` 严格 bool，默认 true | `201`：新计划行 | `400 validation_error` / `unknown_category`; `409 duplicate_schedule`; `503 queue_unavailable` | 先插入运行库计划；启用时再 upsert BullMQ scheduler。若队列同步失败，数据库计划行仍保留，API 返回 503；API 启动时重同步 | `test_schedules.py::ScheduleApiTests::test_create_list_update_and_validation`, `ScheduleServiceTests::test_create_update_sync_and_duplicate`, `test_queue.py` |
 | `PATCH /api/schedules/:id` | 路径 `id>0`；JSON 至少一项：`everyMinutes` 严格整数 1..1440、`enabled` 严格 bool；显式 null 不接受 | `200`：更新后的计划行 | `400 validation_error`; `404 not_found`; `503 queue_unavailable` | 先更新运行库计划，再按 enabled 状态 upsert/remove BullMQ scheduler。队列失败时 DB 更新已提交；下次 API 启动会重同步 | `test_schedules.py::ScheduleApiTests::test_create_list_update_and_validation`, `ScheduleServiceTests::test_create_update_sync_and_duplicate`, `test_queue.py` |
+
+## 合同给付责任及事实发现
+
+业务 MCP `get_insurance_benefit_requirements` 调用 `GET /api/products/{product_id}/illustration/benefits/schema`，沿用给付试算的业务鉴权、产品访问和公式快照。MCP 接受正整数 `product_id` 与可选 `group_keys` 数组。HTTP 用重复查询参数指定组，如 `?group_keys=death&group_keys=surrender`，省略时返回全部已登记组。指定时按首次出现顺序去重，至多 30 项。
+
+- `available_group_keys` 列出该产品组件全部通过同版核验的责任组，独立于所选组。产品 `status` 为 `verified`、`partial`、`unverified` 或 `not_bound`，分别表示全部组、部分组、没有组通过同版核验或没有登记任何绑定。组件、依赖及估值各自返回状态。不存在的产品沿用 HTTP 404，存在但无绑定的产品返回 200。
+- 每组列出 `components` 和 `settlement`。单组件结算以 `kind=component` 引用其 `result_key`。显式结算按顺序返回分支。未绑定、组件版本未通过或没有净额结算计划时，结算返回 `kind=unavailable` 和原因。单独请求未绑定组时，该组返回 `not_bound`。
+- 通过公式定义及证据双摘要、审核和原页校验后，组件返回官方公式来源与分支。核验失败保留该组件的绑定标识、摘要和原因，分支为空。分支的条件与金额分别列出 `*_facts`、`*_results` 和 `*_valuations`。事实使用表达式原有的 `key` 与 `type`。十进制事实可传整数或十进制字符串，日期使用 `YYYY-MM-DD`。
+- `required=true` 表示该引用在进入此组件或结算节点时无需先满足其他分支条件即可被检查。后续分支、带条件分支的金额、表达式内的短路位置及 `if` 的结果臂以 `required=false` 表示可能需要。实际所需事实随求值路径确定。同一分支中的重复引用按键和类型合并。引用所选组之外的结果时，`dependencies` 按结果键列出传递依赖的组件，依赖内的 `required` 相对该依赖自身求值。组通过核验表示其自身的组件绑定已通过，跨组依赖和估值的状态仍需按分支读回。
+- 年末估值按 `target` 填入给付试算的 `valuations`。发现响应提供 `valuation_input_schema`，以及同版模型来源、可用表键、坐标和缩放所需的 `basis_input`。估值要求实际时点与年末等价已核实，使用 `verified_year_end_equivalence=true` 表达。缺少同版模型、摘要变化或结算直接引用估值时保留原因和空表列表。
+
+发现只读取已登记的要求及证据，既不执行分支、求值或估算，也不保存事实或启动采集。
 
 ## HTTP 到 Worker、恢复和运行时验收
 

@@ -18,6 +18,7 @@ from baoxian_api.illustration_rules import digest
 PRODUCT = 4
 GROUP = 'college_education'
 PATH = f'/api/products/{PRODUCT}/illustration'
+SCHEMA_PATH = PATH + '/benefits/schema'
 DUE = ['and', ['fact', 'in_force', 'boolean'], ['fact', 'alive', 'boolean'],
        ['eq', ['fact', 'event_date', 'date'], ['date_add_years', ['fact', 'effective_date', 'date'], 18]]]
 FACTS = dict(in_force=True, alive=True, event_date='2042-02-28', effective_date='2024-02-29',
@@ -56,6 +57,19 @@ def setup():
             ['fact', 'deduction', 'decimal']]),
     ])]))
     return rows, registry
+
+
+def cash_fixture():
+    table_key = '现金价值|男|1年交'
+    target = 'verified_exit.cash.year_end'
+    cash = dict(formula(24, 'cash'), definition=dict(
+        kind='external_cash_value_fit', version=1, result_key='cash', source_sha256='c' * 64,
+        tables={table_key: dict(sex='男', payment_years=1, table_type='现金价值', timing='year_end',
+                                unit='每1000元年交保险费为单位', domain={'0': [[0, 1]]}, page=2,
+                                table_id='table-A')}))
+    return table_key, target, cash, dict(
+        kind='formula', engine='external_cash_value.lookup', timing='year_end', target=target, result_key='cash',
+        table_keys=[table_key], formula_id=24, formula_document_id=7, source_sha256='c' * 64)
 
 
 class BenefitRuntimeTest(unittest.TestCase):
@@ -146,16 +160,8 @@ class BenefitRuntimeTest(unittest.TestCase):
         self.assertEqual(output['settlement']['amount'], '360.00')
 
     def test_only_bound_same_version_year_end_cash_can_be_used(self):
-        table_key = '现金价值|男|1年交'
-        target = 'verified_exit.cash.year_end'
-        cash = dict(formula(24, 'cash'), definition=dict(
-            kind='external_cash_value_fit', version=1, result_key='cash', source_sha256='c' * 64,
-            tables={table_key: dict(sex='男', payment_years=1, table_type='现金价值', timing='year_end',
-                                    unit='每1000元年交保险费为单位', domain={'0': [[0, 1]]}, page=2,
-                                    table_id='table-A')}))
-        exit_rule = formula(25, 'exit', group='exit', dependencies=[dict(
-            kind='formula', engine='external_cash_value.lookup', timing='year_end', target=target, result_key='cash',
-            table_keys=[table_key], formula_id=24, formula_document_id=7, source_sha256='c' * 64)])
+        table_key, target, cash, edge = cash_fixture()
+        exit_rule = formula(25, 'exit', group='exit', dependencies=[edge])
         self.rows.extend((cash, exit_rule))
         self.registry['bindings'].append(binding(exit_rule, dict(
             id='verified_exit', amount=['year_end_cash', target, digest(cash['definition']), digest(cash['evidence'])])))
@@ -210,7 +216,125 @@ class BenefitRuntimeTest(unittest.TestCase):
                 self.assertEqual([(event['formula_id'], event['amount']) for event in events], [(12, '360.00')])
 
 
+class BenefitRequirementsTest(unittest.TestCase):
+    def test_discovery_authentication_versions_and_branch_requirements(self):
+        rows, registry = setup()
+        reader = AsyncMock(return_value=rows)
+        lookup = unittest.mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            credentials = ClientCredentials(Path(directory) / 'test.sqlite3')
+            token = credentials.issue('A', 'test-user', 'test-client')
+            app = create_app(internal_api_token='test', illustration_reader=reader,
+                             illustration_lookup=lookup, client_credentials=credentials)
+            headers = {'Authorization': f'Bearer {token}'}
+            with TestClient(app) as client, patch('baoxian_api.benefits._registry', return_value=registry):
+                self.assertEqual(client.get(SCHEMA_PATH).status_code, 401)
+                self.assertEqual(client.get(SCHEMA_PATH, headers=headers, params={'tenant_id': 'B'}).status_code, 403)
+                reader.assert_not_called()
+                response = client.get(SCHEMA_PATH, headers=headers)
+                self.assertEqual(response.status_code, 200, response.text)
+                output = response.json()
+                self.assertEqual(output['status'], 'verified')
+                self.assertEqual(output['available_group_keys'], [GROUP])
+                group = output['groups'][0]
+                guarantee = group['components'][0]
+                self.assertEqual(guarantee['source']['evidence'][0]['page'], 2)
+                branch = guarantee['branches'][0]
+                self.assertEqual([(f['key'], f['type'], f['required']) for f in branch['condition_facts']],
+                                 [('in_force', 'boolean', True), ('alive', 'boolean', False),
+                                  ('event_date', 'date', False), ('effective_date', 'date', False)])
+                self.assertEqual(branch['amount_facts'], [
+                    {'key': 'basic_sum_assured', 'type': 'decimal', 'required': False},
+                ])
+                self.assertEqual(group['settlement']['branches'][0]['amount_facts'][0]['key'], 'deduction')
+                rows[1]['definition']['version'] += 1
+                moved = client.get(SCHEMA_PATH, headers=headers).json()
+                self.assertEqual(moved['status'], 'unverified')
+                self.assertEqual(moved['available_group_keys'], [])
+                component = moved['groups'][0]['components'][0]
+                self.assertEqual(component['reason'], 'formula_or_evidence_version_mismatch')
+                self.assertEqual(component['branches'], [])
+                self.assertNotIn('evidence', component['source'])
+                self.assertEqual(moved['groups'][0]['settlement']['branches'], [])
+                unbound = client.get(SCHEMA_PATH.replace(f'/{PRODUCT}/', '/99/'), headers=headers).json()
+                self.assertEqual((unbound['status'], unbound['groups']), ('not_bound', []))
+        lookup.assert_not_called()
+
+    def test_selected_group_follows_settlement_and_transitive_cross_group_references(self):
+        rows, registry = setup()
+        table_key, target, cash, edge = cash_fixture()
+        offset = formula(25, 'offset', group='deductions')
+        exit_rule = formula(26, 'exit', group='exit', dependencies=[edge])
+        rows.extend((cash, offset, exit_rule))
+        registry['bindings'].extend([
+            binding(offset, dict(id='offset', amount=['result', 'exit'])),
+            binding(exit_rule, dict(id='exit', amount=[
+                'if', ['fact', 'use_valuation', 'boolean'],
+                ['year_end_cash', target, digest(cash['definition']), digest(cash['evidence'])],
+                ['fact', 'event_cash', 'decimal'],
+            ])),
+        ])
+        registry['settlements'][0]['branches'][0]['amount'] = [
+            'sub', ['sum_applicable', ['result', 'college_guaranteed'], ['result', 'college_dividend']],
+            ['result', 'offset'],
+        ]
+        validate_registry(registry)
+
+        reader = AsyncMock(return_value={'formulas': rows, 'rates': []})
+        app = create_app(internal_api_token='test', illustration_reader=reader)
+        headers = {'Authorization': 'Bearer test'}
+        with TestClient(app) as client, patch('baoxian_api.benefits._registry', return_value=registry):
+            response = client.get(SCHEMA_PATH, headers=headers, params={'group_keys': [GROUP, 'unknown']})
+            self.assertEqual(response.status_code, 200, response.text)
+            output = response.json()
+            self.assertEqual([g['group_key'] for g in output['groups']], [GROUP, 'unknown'])
+            self.assertEqual(output['groups'][1]['status'], 'not_bound')
+            self.assertEqual(set(output['dependencies']), {'offset', 'exit'})
+            self.assertEqual(output['dependencies']['offset']['branches'][0]['amount_results'], ['exit'])
+            branch = output['dependencies']['exit']['branches'][0]
+            self.assertEqual(branch['amount_facts'], [
+                {'key': 'use_valuation', 'type': 'boolean', 'required': True},
+                {'key': 'event_cash', 'type': 'decimal', 'required': False},
+            ])
+            [valuation] = branch['amount_valuations']
+            self.assertEqual((valuation['target'], valuation['required'], valuation['status']), (target, False, 'verified'))
+            self.assertEqual(valuation['source']['formula_id'], 24)
+            self.assertEqual(valuation['source']['evidence'][0]['page'], 2)
+            self.assertEqual(valuation['tables'][0]['table_key'], table_key)
+            self.assertEqual(valuation['tables'][0]['basis_input'], 'annual_premium')
+            self.assertIn('verified_year_end_equivalence', output['valuation_input_schema']['required'])
+            self.assertEqual(client.get(SCHEMA_PATH, headers=headers, params={'group_keys': ' '}).status_code, 400)
+            cash['definition']['version'] += 1
+            drift = client.get(SCHEMA_PATH, headers=headers, params={'group_keys': GROUP}).json()
+            [valuation] = drift['dependencies']['exit']['branches'][0]['amount_valuations']
+            self.assertEqual(valuation['reason'], 'year_end_cash_model_version_mismatch')
+            self.assertEqual(valuation['tables'], [])
+            exit_rule['review_status'] = 'needs_review'
+            unsupported = client.get(SCHEMA_PATH, headers=headers, params={'group_keys': GROUP}).json()
+            self.assertEqual(unsupported['dependencies']['exit']['status'], 'unverified')
+            self.assertEqual(unsupported['dependencies']['exit']['branches'], [])
+
+
 class BenefitMcpTest(unittest.IsolatedAsyncioTestCase):
+    async def test_discovery_tool_rejects_invalid_success_response(self):
+        import httpx
+        try:
+            from baoxian_api.insurance_mcp import build_server
+        except ModuleNotFoundError as exc:
+            if exc.name != 'mcp':
+                raise
+            self.skipTest('install the optional mcp extra')
+
+        def invalid_response(request):
+            self.assertEqual(request.method, 'GET')
+            self.assertEqual(request.url.path, SCHEMA_PATH)
+            return httpx.Response(200, json={'product_id': PRODUCT, 'groups': 'invalid'})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(invalid_response), base_url='http://test') as http:
+            result = await build_server(http).call_tool('get_insurance_benefit_requirements', {'product_id': PRODUCT})
+        self.assertTrue(result.isError)
+        self.assertEqual(result.structuredContent['code'], 'invalid_service_response')
+
     async def test_tool_matches_authenticated_http(self):
         try:
             from baoxian_api.insurance_mcp import build_server

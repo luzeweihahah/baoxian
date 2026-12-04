@@ -7,9 +7,11 @@ from decimal import Decimal
 from functools import reduce
 from operator import add, eq, ge, gt, le, lt, mul, ne, sub, truediv
 import re
+from typing import Literal, get_args
 
 
-TYPES = {'decimal', 'integer', 'boolean', 'string', 'date'}
+FactKind = Literal['decimal', 'integer', 'boolean', 'string', 'date']
+TYPES = frozenset(get_args(FactKind))
 _NUMBER = re.compile(r'-?[0-9]{1,64}(?:\.[0-9]{1,64})?')
 _DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 

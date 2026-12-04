@@ -233,32 +233,45 @@ def _no_cash_binding(target, version, evidence):
     return Unavailable('unverified', 'year_end_cash_binding_requires_formal_component'), {}
 
 
-def _year_end_cash(product_id, rule, snapshot, lookup, valuations, target, version, evidence):
+def _year_end_cash_edge(rule, target):
     edges = [edge for edge in rule['definition'].get('dependencies', ())
              if edge.get('engine') == 'external_cash_value.lookup' and edge.get('kind') == 'formula'
              and edge.get('timing') == 'year_end' and edge.get('target') == target]
-    if len(edges) != 1:
-        return Unavailable('unverified', 'year_end_cash_edge_unverified'), {}
-    valuation = valuations.get(target)
-    if valuation is None:
-        return Unavailable('missing_input', missing=(f'valuations.{target}',)), {}
-    receipt = {'input': valuation.model_dump(mode='json')}
-    edge = edges[0]
-    if not valuation.verified_year_end_equivalence or valuation.table_key not in edge.get('table_keys', ()):
-        return Unavailable('unverified', 'year_end_cash_timing_or_table_unverified'), receipt
-    rules = snapshot if isinstance(snapshot, list) else snapshot['formulas']
-    model = next((row for row in rules if row['id'] == edge.get('formula_id')), None)
+    return edges[0] if len(edges) == 1 else None
+
+
+def _year_end_cash_model(product_id, rules, edge, version, evidence):
+    model = rules.get(edge.get('formula_id'))
     if model is None:
-        return Unavailable('unverified', 'year_end_cash_model_unavailable'), receipt
+        return None, 'year_end_cash_model_unavailable'
     definition = model['definition']
     if (model['document_id'] != edge.get('formula_document_id')
             or definition.get('result_key') != edge.get('result_key')
             or definition.get('source_sha256') != edge.get('source_sha256')
             or digest(definition) != version or digest(model.get('evidence', [])) != evidence):
-        return Unavailable('unverified', 'year_end_cash_model_version_mismatch'), receipt
-    table = definition.get('tables', {}).get(valuation.table_key)
-    if (not is_cash_model(definition) or not table or not model.get('evidence')
+        return None, 'year_end_cash_model_version_mismatch'
+    if (not is_cash_model(definition) or not model.get('evidence')
             or len(model.get('evidence_pages', [])) != len(model['evidence']) or not supported(product_id, model)):
+        return None, 'year_end_cash_model_unavailable'
+    return model, None
+
+
+def _year_end_cash(product_id, rule, snapshot, rules, lookup, valuations, target, version, evidence):
+    edge = _year_end_cash_edge(rule, target)
+    if edge is None:
+        return Unavailable('unverified', 'year_end_cash_edge_unverified'), {}
+    valuation = valuations.get(target)
+    if valuation is None:
+        return Unavailable('missing_input', missing=(f'valuations.{target}',)), {}
+    receipt = {'input': valuation.model_dump(mode='json')}
+    if not valuation.verified_year_end_equivalence or valuation.table_key not in edge.get('table_keys', ()):
+        return Unavailable('unverified', 'year_end_cash_timing_or_table_unverified'), receipt
+    model, issue = _year_end_cash_model(product_id, rules, edge, version, evidence)
+    if issue:
+        return Unavailable('unverified', issue), receipt
+    definition = model['definition']
+    table = definition.get('tables', {}).get(valuation.table_key)
+    if not table:
         return Unavailable('unverified', 'year_end_cash_model_unavailable'), receipt
     axes = valuation.rate_coordinates()
     sex = {'男': 'male', '女': 'female'}.get(table.get('sex'))
@@ -286,7 +299,7 @@ def _year_end_cash(product_id, rule, snapshot, lookup, valuations, target, versi
     return Decimal(row['cash_value']), receipt
 
 
-def calculate_benefits(product_id, snapshot, request, *, registry=None, lookup=read_external):
+def _product_bindings(product_id, snapshot, registry):
     data = _registry() if registry is None else registry
     groups = defaultdict(list)
     plans = {}
@@ -296,6 +309,11 @@ def calculate_benefits(product_id, snapshot, request, *, registry=None, lookup=r
             groups[plan['group_key']].append(plan['result_key'])
     settlement_plans = {plan['group_key']: plan for plan in data['settlements'] if plan['product_id'] == product_id}
     rules = {row['id']: row for row in (snapshot if isinstance(snapshot, list) else snapshot['formulas'])}
+    return plans, groups, settlement_plans, rules
+
+
+def calculate_benefits(product_id, snapshot, request, *, registry=None, lookup=read_external):
+    plans, groups, settlement_plans, rules = _product_bindings(product_id, snapshot, registry)
     completed = {}
     rejected = set()
 
@@ -315,7 +333,7 @@ def calculate_benefits(product_id, snapshot, request, *, registry=None, lookup=r
                 detail = _trace(value)
             else:
                 def year_end_cash(target, version, evidence):
-                    return _year_end_cash(product_id, rules[plan['formula_id']], snapshot, lookup,
+                    return _year_end_cash(product_id, rules[plan['formula_id']], snapshot, rules, lookup,
                                           request.valuations, target, version, evidence)
 
                 value, detail = _execute(plan, request.facts, resolve, year_end_cash)

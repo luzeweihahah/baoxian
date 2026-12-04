@@ -58,6 +58,20 @@ OPTIONAL_RATE_AXES = frozenset({'coverage_years', 'care_max_years'})
 UNVERIFIED_PREMIUM_BASIS = '该表交费方式与保费分母待同版核证。请提供指定时点的实际保单现价或已核实的分母，当前仅提供表单位值。'
 
 
+def cash_value_basis(definition, table):
+    if definition.get('kind') == KIND:
+        return table['basis']['denominator'], table['basis']['amount']
+    unit = re.fullmatch(
+        r'(?:以)?每\s*([1-9]\d*)\s*元\s*(年交保险费|年缴保险费|基本保险金额|基本保额|增额红利)(?:为单位)?',
+        table['unit'].strip(),
+    )
+    if unit is None:
+        return None, None
+    field = {'增额红利': 'bonus_amount', '年交保险费': 'annual_premium', '年缴保险费': 'annual_premium'}.get(
+        unit[2], 'basic_amount')
+    return field, unit[1]
+
+
 def _legacy_single_table(definition, key, table):
     # Legacy exports have no payment_mode. Their table key retains the original
     # payment label, which distinguishes lump sum from one year of annual pay.
@@ -397,16 +411,7 @@ def _cash(product_id, rules, conditions, lookup, years, *, rate_source):
     if not ranges and not blanks and (model.get('kind') != KIND or years is None):
         gaps.append('投保年龄超出现价模型已验证范围')
         return result
-    legacy_unit = re.fullmatch(r'(?:以)?每\s*([1-9]\d*)\s*元\s*(年交保险费|年缴保险费|基本保险金额|基本保额|增额红利)(?:为单位)?', table['unit'].strip())
-    if model.get('kind') == KIND:
-        basis = table['basis']
-        field, basis_amount = basis['denominator'], basis['amount']
-    elif legacy_unit:
-        field = {'增额红利': 'bonus_amount', '年交保险费': 'annual_premium', '年缴保险费': 'annual_premium'}.get(
-            legacy_unit[2], 'basic_amount')
-        basis_amount = legacy_unit[1]
-    else:
-        field, basis_amount = None, None
+    field, basis_amount = cash_value_basis(model, table)
     scale = None
     if field:
         amount = getattr(conditions, field, None)

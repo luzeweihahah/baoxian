@@ -24,6 +24,7 @@ from baoxian_api.client_credentials import ClientCredentials
 from baoxian_api.illustration import read_external
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
 from baoxian_api.quote_cases import QuoteCases
+from test_benefits import GROUP, setup as benefit_fixture
 from test_conversation_materials import MaterialDocuments, MaterialProducts
 from test_cash_value_model import sample
 from test_illustration import RULE
@@ -211,6 +212,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
                 'get_insurance_identity', 'search_insurance_products', 'get_insurance_product',
                 'diagnose_product_materials', 'read_product_document', 'calculate_insurance_premium',
                 'query_insurance_years', 'insurance_illustration', 'calculate_insurance_benefits',
+                'get_insurance_benefit_requirements',
                 'create_insurance_case', 'list_insurance_cases', 'read_insurance_case', 'update_insurance_case',
                 'save_insurance_result', 'read_insurance_result',
             })
@@ -243,6 +245,32 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(outside['code'], 'document_outside_product')
             for output in (identity, search, product, materials, document):
                 self.assertNotIn('answer', output)
+
+    async def test_benefit_discovery_via_sdk_matches_business_http(self):
+        rows, registry = benefit_fixture()
+        for item in [*rows, *registry['bindings'], *registry['settlements']]:
+            item['product_id'] = 382
+        path = '/api/products/382/illustration/benefits/schema'
+        tool = 'get_insurance_benefit_requirements'
+        with (patch.object(self, 'snapshot', return_value=dict(formulas=rows, rates=[])) as read_snapshot,
+              patch('baoxian_api.benefits._registry', return_value=registry)):
+            async with self.http_client(self.token) as http:
+                denied = await http.get(path, params={'tenant_id': 'B'})
+                self.assertEqual(denied.status_code, 403)
+                read_snapshot.assert_not_called()
+                expected = await http.get(path, params={'group_keys': GROUP})
+                self.assertEqual(expected.status_code, 200, expected.text)
+            async with self.connect(assistant=False) as client:
+                result = await self.call(client, tool, {'product_id': 382, 'group_keys': [GROUP]})
+                self.assertEqual(result, expected.json())
+                self.assertEqual(result['groups'][0]['components'][0]['status'], 'verified')
+                unbound = await self.call(client, tool, {'product_id': 383})
+                self.assertEqual(unbound['status'], 'not_bound')
+                missing = await self.call(client, tool, {'product_id': 99}, error=True)
+                self.assertEqual(missing['code'], 'not_found')
+                self.credentials.revoke('A', 'workbuddy')
+                unauthorized = await self.call(client, tool, {'product_id': 382}, error=True)
+                self.assertEqual(unauthorized['code'], 'unauthorized')
 
     async def test_business_calculation_matches_http_and_hermes_projection(self):
         await self.check_business_calculations()

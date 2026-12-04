@@ -13,10 +13,11 @@ from uuid import UUID
 import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from .client_credentials import is_client_token
-from .benefits import BenefitInput, BenefitResult
+from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
+from .benefit_requirements import BenefitRequirements
 from .conversation_materials import ProductDocumentRead
 from .identity import TenantPrincipal
 from .illustration import Conditions, RateConditions
@@ -166,7 +167,9 @@ def _error(code: str, message: str, **details) -> CallToolResult:
     return _result(dict(code=code, message=message, **details), error=True)
 
 
-async def _forward(api: httpx.AsyncClient, method: str, path: str, **kwargs) -> CallToolResult:
+async def _forward(
+    api: httpx.AsyncClient, method: str, path: str, *, output: type[BaseModel] | None = None, **kwargs,
+) -> CallToolResult:
     try:
         response = await api.request(method, path, **kwargs)
     except httpx.TimeoutException:
@@ -181,6 +184,12 @@ async def _forward(api: httpx.AsyncClient, method: str, path: str, **kwargs) -> 
     if not isinstance(payload, dict) or response.is_redirect:
         return _error('invalid_service_response', '本机保险服务返回了无法读取的响应。',
                       http_status=response.status_code)
+    if output is not None and response.is_success:
+        try:
+            output.model_validate(payload)
+        except ValidationError:
+            return _error('invalid_service_response', '本机保险服务返回的数据不符合工具契约。',
+                          http_status=response.status_code)
     return _result(payload, error=not response.is_success)
 
 
@@ -335,6 +344,16 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
     ) -> CallToolResult:
         """按产品 ID 与条件或方案 ID 与版本，返回完整逐年演示、适用的给付和演示假设。"""
         return await project('full', product_id, conditions, case_id, revision)
+
+    @server.business_tool(BenefitRequirements)
+    async def get_insurance_benefit_requirements(
+        product_id: _ProductId,
+        group_keys: Annotated[list[BenefitGroupKey], Field(min_length=1, max_length=30)] | None = None,
+    ) -> CallToolResult:
+        """读取已绑定责任组、分支及结算所需事实、引用的责任和年末估值来源。可限定责任组。"""
+        return await _forward(api, 'GET', f'/api/products/{product_id}/illustration/benefits/schema',
+                              params={'group_keys': group_keys} if group_keys is not None else None,
+                              output=BenefitRequirements)
 
     @server.business_tool(BenefitResult)
     async def calculate_insurance_benefits(product_id: _ProductId, request: BenefitInput) -> CallToolResult:

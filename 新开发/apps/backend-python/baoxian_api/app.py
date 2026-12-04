@@ -35,7 +35,8 @@ from .dividend.notices import NoticeReader
 from .dividend.routes import mount_dividends
 from .illustration import Conditions, RateConditions, illustration, read_external
 from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
-from .benefits import BenefitInput, BenefitResult, calculate_benefits
+from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey, calculate_benefits
+from .benefit_requirements import BenefitRequirements, discover_benefit_requirements
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
 from .tasks import AssociationDisabledError, QueueUnavailableError, TaskNotControllableError, TaskNotFoundError
 
@@ -433,6 +434,15 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             rules = await product_snapshot(product_id, illustration_reader)
             _, output = await asyncio.to_thread(business.calculate, product_id, full_illustration, data, snapshot=rules)
             return output
+
+        @business_routes.get('/api/products/{product_id}/illustration/benefits/schema', response_model=BenefitRequirements)
+        async def product_benefit_requirements(
+            principal: AuthenticatedPrincipal,
+            product_id: int = Path(gt=0),
+            group_keys: Annotated[list[BenefitGroupKey] | None, Query(min_length=1, max_length=30)] = None,
+        ):
+            snapshot = await product_snapshot(product_id, illustration_reader)
+            return await asyncio.to_thread(discover_benefit_requirements, product_id, snapshot, group_keys)
 
         @business_routes.post('/api/products/{product_id}/illustration/benefits', response_model=BenefitResult)
         async def product_benefits(data: BenefitInput, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
