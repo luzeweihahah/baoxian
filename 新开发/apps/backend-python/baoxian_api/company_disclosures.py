@@ -25,7 +25,10 @@ PERIOD = re.compile(r'([0-9]{4})\s*年?\s*第?\s*([1-4])\s*季\s*度')
 PERIOD_ID = re.compile(r'[0-9]{4}-Q[1-4]')
 REPORT_TITLE = re.compile(PERIOD.pattern + r'\s*偿付能力(?:季度)?报告摘要\s*(.*)')
 CHINESE_DATE = re.compile(r'([0-9]{4})\s*年\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日')
-RATING = re.compile(PERIOD.pattern + r'\s*风险综合评级\s*[(（]\s*IRR\s*[)）]\s*结果为\s*([A-Z]{1,3}\s*级)')
+RATING_LABEL = r'风\s*险\s*综\s*合\s*评\s*级'
+RATING = re.compile(PERIOD.pattern + rf'\s*{RATING_LABEL}\s*[(（]\s*IRR\s*[)）]\s*结果为\s*([A-Z]{{1,3}}\s*级)')
+PAIRED_RATING = re.compile(PERIOD.pattern + r'[ \t]*及\s*([0-9]{4}\s*年?\s*)?第?\s*([1-4])\s*季\s*度'
+                           + rf'\s*{RATING_LABEL}\s*结果\s*均为\s*([A-Z]{{1,3}}\s*级)')
 RATIO_LABELS = {'coreSolvencyRatio': '核心偿付能力充足率', 'comprehensiveSolvencyRatio': '综合偿付能力充足率'}
 AMOUNT = r'-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?'
 OPERATING_LABELS = {'insuranceRevenue': '保险业务收入', 'netProfit': '净利润', 'totalAssets': '总资产',
@@ -252,7 +255,8 @@ def _operating_metrics(text, evidence, page):
     rows = re.split(r'\n\s*(?:注\s*[:：�]|[（(]\s*四\s*[）)]\s*近三年)', section[header.end():], maxsplit=1)[0]
     facts = {}
     for field, label in OPERATING_LABELS.items():
-        matches = re.findall(rf'^\s*(?:[（(][一二三四五][）)]\s*)?{label}\s+({AMOUNT})\s+({AMOUNT})[^\S\n]*$',
+        label_pattern = r'\s*'.join(label)
+        matches = re.findall(rf'^\s*(?:[（(][一二三四五][）)]\s*)?{label_pattern}\s+({AMOUNT})\s+({AMOUNT})[^\S\n]*$',
                              rows, re.MULTILINE)
         if len(matches) != 1:
             continue
@@ -277,10 +281,9 @@ def _ratings(text, evidence, page):
         return []
     section = re.split(r'\s*[(（]\s*二\s*[)）]', text.split(label, 1)[1], maxsplit=1)[0]
     observations = [(m[1], m[2], m[3], m[0]) for m in RATING.finditer(section)]
-    paired = re.compile(r'[ \t]*及\s*'.join([PERIOD.pattern] * 2)
-                        + r'\s*风\s*险\s*综\s*合\s*评\s*级\s*结果\s*均为\s*([A-Z]{1,3}\s*级)')
-    for match in paired.finditer(section):
-        observations.extend([(match[1], match[2], match[5], match[0]), (match[3], match[4], match[5], match[0])])
+    for match in PAIRED_RATING.finditer(section):
+        second_year = match[3][:4] if match[3] else match[1]
+        observations.extend([(match[1], match[2], match[5], match[0]), (second_year, match[4], match[5], match[0])])
     return [{'period': f'{year}-Q{quarter}', 'value': raw.removesuffix('级').strip(), 'rawValue': raw, 'unit': '级',
              'evidence': {**evidence, 'page': page, 'row': label, 'excerpt': ' '.join(excerpt.split())}}
             for year, quarter, raw, excerpt in observations]
