@@ -110,6 +110,38 @@ class SavedLayoutsTests(unittest.TestCase):
         self.assertEqual([item['state'] for item in replay.json()['items']], ['reused'] * 4)
         self.assertEqual(sum(key.startswith('documents/') for key in self.storage.reads), 4)
 
+
+    def test_saved_layout_rejects_corruption_and_uses_the_latest_source(self):
+        row = self.rows[1]
+        path = '/api/documents/2/saved-layout'
+        saved_key = f'layouts/v1/2/rate_table/{row["sha256"]}.json'
+        saved = self.client.post(path, headers=self.auth)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.get(path, headers=self.auth).content, saved.content)
+        for field, corrupted in (
+            ('json', b'invalid JSON'),
+            ('source_sha256', json.dumps({**saved.json(), 'source_sha256': '0' * 64}).encode()),
+            ('document_version_id', json.dumps({**saved.json(), 'document_version_id': '0' * 64}).encode()),
+        ):
+            with self.subTest(field=field):
+                self.storage.objects[saved_key] = corrupted
+                self.storage.reads.clear()
+                self.assertEqual(self.client.get(path, headers=self.auth).status_code, 503)
+                self.assertEqual(self.storage.reads, [saved_key])
+        self.assertEqual(self.client.post(path + '?force=true', headers=self.auth).content, saved.content)
+        self.assertEqual(self.client.get(path, headers=self.auth).content, saved.content)
+
+        # A new source uses a different saved key even while the previous object still exists.
+        source = self.body + b'\n'
+        self.storage.objects[row['storage_key']] = source
+        row['sha256'] = hashlib.sha256(source).hexdigest()
+        self.assertEqual(self.client.get(path, headers=self.auth).status_code, 404)
+        updated = self.client.post(path + '?force=true', headers=self.auth)
+        self.assertEqual(updated.status_code, 200, updated.text[:500])
+        self.assertEqual(updated.json()['source_sha256'], row['sha256'])
+        self.assertEqual(self.client.get(path, headers=self.auth).content, updated.content)
+
     def test_batch_continues_after_parse_and_object_write_failures(self):
         self.rows[0]['sha256'] = '0' * 64
         self.storage.reject_type = 'cash_value_table'
@@ -157,7 +189,8 @@ class SavedLayoutsTests(unittest.TestCase):
             self.assertEqual(partial.status_code, 200, partial.text)
             self.assertEqual(partial.json()['status'], 'partial')
             self.assertEqual([page['status'] for page in partial.json()['pages']], ['completed', 'needs_ocr'])
-            for prior in (b'{"status":"completed_with_warnings","tables":[]}', partial.content):
+            complete = json.dumps({**partial.json(), 'status': 'completed_with_warnings'}).encode()
+            for prior in (complete, partial.content):
                 with self.subTest(prior_status=prior[:80]):
                     self.storage.objects[key] = prior
                     failed = self.client.post(f'{path}?force=true', headers=self.auth)
@@ -193,7 +226,7 @@ class SavedLayoutsTests(unittest.TestCase):
                                             'state': 'reused', 'layoutStatus': expected_status})
                     for prior_status in ('completed', 'completed_with_warnings', 'partial'):
                         with self.subTest(kind=row['type'], new=expected_status, prior=prior_status):
-                            prior = ('{"status":"' + prior_status + '"}').encode()
+                            prior = json.dumps({**initial.json(), 'status': prior_status}).encode()
                             self.storage.objects[key] = prior
                             response = self.client.post(f'{path}?force=true', headers=self.auth)
                             self.assertEqual(response.status_code, 422)

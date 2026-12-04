@@ -81,15 +81,19 @@ def prepare_reader(documents, database_url, *, include_formulas=True):
             return await read_product_formulas(inputs, repository, product_id, numeric_repository=numeric)
         return []
 
+    try:
+        from .numeric_artifacts import NumericTableArtifactRepository
+    except ModuleNotFoundError as exc:
+        if exc.name != __package__ + '.numeric_artifacts':
+            raise
+        numeric = None
+    else:
+        numeric = NumericTableArtifactRepository(documents, current_only=True)
+
     async def read(product_id):
-        try:
-            from .numeric_artifacts import NumericTableArtifactRepository
-        except ModuleNotFoundError as exc:
-            if exc.name != __package__ + '.numeric_artifacts':
-                raise
+        if numeric is None:
             return dict(formulas=await read_formulas(product_id), rates=[],
                         gaps=['当前后端未安装归一费率产物读取模块'])
-        numeric = NumericTableArtifactRepository(documents)
         formulas = await read_formulas(product_id, numeric)
         from pymysql.err import ProgrammingError
         try:

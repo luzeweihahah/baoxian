@@ -1,4 +1,6 @@
 import asyncio
+from collections import deque
+from hashlib import sha256
 import json
 import logging
 from weakref import WeakValueDictionary
@@ -29,6 +31,25 @@ logger = logging.getLogger(__name__)
 
 def _layout_key(row):
     return f'layouts/{LAYOUT_STORAGE_VERSION}/{row["id"]}/{row["type"]}/{row["sha256"]}.json'
+
+
+def _check_saved_layout(body, row):
+    from .numeric_pdf.common import stable_hash
+
+    try:
+        layout = json.loads(body)
+    except ValueError as error:
+        raise LayoutStorageError('已保存的解析结果损坏，请重新解析') from error
+    version = stable_hash(['document-version-v1', str(row['id']), row['sha256']])
+    kind = row['type']
+    schema = 'mapping-input-v1' if kind in NUMERIC_LAYOUT_TYPES else 'document-content-v1'
+    if (not isinstance(layout, dict) or layout.get('schema') != schema
+            or layout.get('source_sha256') != row['sha256']
+            or layout.get('document_version_id') != version
+            or layout.get('document_type') != LAYOUT_TYPES.get(kind)
+            or not isinstance(layout.get('pages'), list)
+            or (kind in NUMERIC_LAYOUT_TYPES and not isinstance(layout.get('tables'), list))):
+        raise LayoutStorageError('已保存的解析结果与资料版本不符，请重新解析')
 
 
 def _layout_status(layout):
@@ -84,6 +105,7 @@ class DocumentService:
         self.crawl = MySQLCompanyService(crawl_database_url)
         self.storage = storage
         self._layout_locks = WeakValueDictionary()
+        self._validated_saved_layouts = deque(maxlen=32)
 
     def _query(self, database, sql, args):
         with database._connect() as connection:
@@ -179,9 +201,17 @@ class DocumentService:
     async def get_saved_layout(self, document_id):
         row = await self._layout_document(document_id)
         key = _layout_key(row)
-        if not await self._storage_call(self.storage.exists, key):
+        obj = await self._storage_call(self.storage.get_if_present, key)
+        if obj is None:
             raise SavedLayoutNotFoundError(document_id)
-        return await self._read_saved_layout(key)
+        body = obj['body']
+        # The official key can be replaced by a reparse. Cache validation only
+        # for the exact bytes fetched under the current document metadata.
+        snapshot = (key, sha256(body).digest())
+        if snapshot not in self._validated_saved_layouts:
+            await asyncio.to_thread(_check_saved_layout, body, row)
+            self._validated_saved_layouts.append(snapshot)
+        return body
 
     async def _save_partial_or_failed_layout(self, key, body, kind, status):
         while True:

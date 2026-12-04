@@ -17,6 +17,7 @@ from PIL import Image
 from baoxian_api.app import create_app
 from baoxian_api.association_layouts import AttachmentPage, RetainedAttachment
 from baoxian_api.documents import DocumentService, NumericLayoutError, SavedLayoutNotFoundError, TextLayoutError
+from baoxian_api.numeric_pdf.common import stable_hash
 from baoxian_api.numeric_pdf.image_pdf import image_pdf
 from baoxian_api.storage import MinioStorage
 
@@ -97,9 +98,10 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         ordinary = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', ordinary_storage)
         association = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', self.storage)
 
-        def association_layout(_body, _identity, kind, source_hash):
+        def association_layout(_body, identity, kind, source_hash):
             return {'schema': 'document-content-v1', 'status': 'completed_with_warnings',
                     'document_type': kind, 'source_sha256': source_hash,
+                    'document_version_id': stable_hash(['document-version-v1', str(identity), source_hash]),
                     'pages': [{'page_number': 1, 'status': 'completed', 'width': 18, 'height': 24}]}
 
         for index, (candidate_status, batch) in enumerate((
@@ -174,10 +176,11 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         other = DocumentService('mysql://localhost/unused', 'mysql://localhost/unused', self.storage)
         loop = asyncio.get_running_loop()
 
-        def layout(_body, _identity, kind, source_hash, status, marker):
+        def layout(_body, identity, kind, source_hash, status, marker):
             return {'schema': 'mapping-input-v1' if kind == 'premium_rate' else 'document-content-v1',
                     'status': status, 'document_type': kind, 'source_sha256': source_hash,
                     'review_reasons': [marker], 'tables': [],
+                    'document_version_id': stable_hash(['document-version-v1', str(identity), source_hash]),
                     'pages': [{'page_number': 1, 'status': 'needs_ocr' if status == 'failed' else 'completed',
                                'width': 18, 'height': 24}]}
 
@@ -296,7 +299,9 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
                     attempted_etags.append(etag)
                     return await put_if_match(object_key, body, content_type, etag)
 
-                layout = {'status': status, 'source_sha256': digest}
+                layout = {'schema': 'document-content-v1', 'status': status, 'source_sha256': digest,
+                          'document_type': 'terms', 'pages': [],
+                          'document_version_id': stable_hash(['document-version-v1', str(index), digest])}
                 with patch.object(first, '_query', return_value=[row]), patch.object(
                     self.storage, 'put_if_match', side_effect=change_before_write,
                 ), patch('baoxian_api.documents._parse_text_layout', return_value=layout) as parse:

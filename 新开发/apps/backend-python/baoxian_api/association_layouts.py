@@ -180,9 +180,10 @@ async def _put(service, key, body, content_type='application/json'):
 
 
 async def _read_verified_object(service, key, digest, kind):
-    if not await service._storage_call(service.storage.exists, key):
+    obj = await service._storage_call(service.storage.get_if_present, key)
+    if obj is None:
         raise AttachmentError(f'{kind}_missing')
-    body = await service._read_saved_layout(key)
+    body = obj['body']
     if _digest(body) != digest:
         raise AttachmentError(f'{kind}_hash_mismatch')
     return body
