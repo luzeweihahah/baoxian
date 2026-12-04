@@ -1,4 +1,4 @@
-"""Manually enqueue, consume, or read AIA dividend history on a dedicated queue."""
+"""Manually enqueue, consume, or read official dividend history on a dedicated queue."""
 
 import argparse
 import asyncio
@@ -20,6 +20,7 @@ from ..storage import MinioStorage
 from ..worker import DIVIDEND_JOB, create_dividend_worker
 from ..worker_runtime import register_shutdown_signals
 from .aia import COMPANY, fetch_public_aia
+from .chinalife import ChinaLifeDividendHistoryProcessor
 from .history import AiaDividendHistoryProcessor, AiaDividendIdentity, read_dividend_original
 from .history_store import MySQLDividendHistory
 
@@ -44,8 +45,13 @@ def _storage(env):
                         _required(env, 'MINIO_SECRET_KEY'), _required(env, 'MINIO_BUCKET'))
 
 
-async def enqueue_dividend_history(queue, company_id, product_names=None):
-    return await queue.queue.add(DIVIDEND_JOB, {'companyId': company_id, 'productNames': product_names},
+async def enqueue_dividend_history(queue, company_id, product_names=None, *, selections=None):
+    if product_names is not None and selections is not None:
+        raise ValueError('select product names or code/year pairs')
+    payload = {'companyId': company_id, 'productNames': product_names}
+    if selections is not None:
+        payload['productSelections'] = [{'productCode': code, 'reportYear': year} for code, year in selections]
+    return await queue.queue.add(DIVIDEND_JOB, payload,
                                  {'removeOnComplete': 100, 'removeOnFail': 100})
 
 
@@ -71,10 +77,15 @@ async def dividend_worker(env, *, storage=None, client=None, fetch=fetch_public_
             await limiter.wait(urlsplit(url).netloc, DEFAULTS['domainIntervalMs'])
             return await fetch(url, payload)
 
+        async def wait_for_domain(host):
+            await limiter.wait(host, DEFAULTS['domainIntervalMs'])
+
         # Verify the legal entity before making even the catalog request.
         processor = AiaDividendHistoryProcessor(store.publish, storage, read_identity,
                                                 fetch=limited_fetch, read_terms=identity.read_terms)
-        worker = create_dividend_worker(queue_name, redis_url, processor, RedisCompanyLock(redis_client))
+        china_life = ChinaLifeDividendHistoryProcessor(store, storage, gateway.client, wait_for_domain=wait_for_domain)
+        worker = create_dividend_worker(queue_name, redis_url, processor, RedisCompanyLock(redis_client),
+                                        china_life=china_life)
         try:
             yield worker
         finally:
@@ -93,7 +104,8 @@ async def _run(args, env):
         queue = BullMQTaskQueue(redis_url, name)
         try:
             if args.command == 'enqueue':
-                job = await enqueue_dividend_history(queue, args.company_id, args.name)
+                selections = [(code, int(year)) for code, year in args.selection] if args.selection else None
+                job = await enqueue_dividend_history(queue, args.company_id, args.name, selections=selections)
                 return {'jobId': job.id}
             job = await queue.queue.getJob(args.job_id)
             if job is None:
@@ -119,7 +131,10 @@ def main():
     commands.add_parser('work')
     enqueue = commands.add_parser('enqueue')
     enqueue.add_argument('company_id', type=int)
-    enqueue.add_argument('--name', action='append', help='Exact official option. Repeat to select multiple options.')
+    selection = enqueue.add_mutually_exclusive_group()
+    selection.add_argument('--name', action='append', help='Exact AIA option. Repeat to select multiple options.')
+    selection.add_argument('--selection', nargs=2, metavar=('PRODUCT_CODE', 'YEAR'), action='append',
+                           help='China Life code and report year. Repeat for multiple pairs.')
     commands.add_parser('job').add_argument('job_id')
     read = commands.add_parser('read')
     read.add_argument('company_id', type=int)

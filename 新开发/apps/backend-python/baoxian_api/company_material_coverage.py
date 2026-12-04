@@ -4,13 +4,16 @@ from collections import Counter, defaultdict
 
 from .companies import CompanyNotFoundError
 from .company_adapter import normalize_text
+from .company_disclosures import PERIOD_ID
 from .dividend.aia import CATALOG_URL, RATES_URL
+from .dividend.chinalife import CATALOG_KEY as CHINALIFE_CATALOG, RATES_KEY as CHINALIFE_RATES
+from .dividend.chinalife import YEARS_KEY as CHINALIFE_YEARS
 from .dividend.queries import _matched_member, _read, _source, validate_report_year
 from .official_identity import _association_code
 from .products import MATERIAL_LABELS, ProductNotFoundError
 
 
-CATEGORIES = frozenset(('product_catalog', 'dividend', *MATERIAL_LABELS))
+CATEGORIES = frozenset(('product_catalog', 'dividend', 'solvency', *MATERIAL_LABELS))
 _OFFICIAL_STATES = {
     'attribution_pending': 'pending_identity',
     'search_failed': 'failed',
@@ -195,6 +198,10 @@ def _dividend_items(snapshot, identities, product_id, series_name, report_year):
 def _dividend_scopes(store, company_id, identities, product_id, series_name, report_year):
     snapshots = [item for item in _read(store, company_id, **({'name': series_name} if series_name else {}))
                  if item['companyId'] == company_id and item['current']]
+    china_life_catalog = next((item for item in snapshots if item['source'].get('key') == CHINALIFE_CATALOG), None)
+    if product_id is None and series_name is None and china_life_catalog is not None:
+        yield from _chinalife_dividend_scopes(snapshots, china_life_catalog, report_year)
+        return
     details = {item['productName']: item for item in snapshots
                if item['productName'] and item['source']['url'] == RATES_URL}
     if product_id is None and series_name is None:
@@ -218,6 +225,91 @@ def _dividend_scopes(store, company_id, identities, product_id, series_name, rep
                      scope=dict(period_kind='annual' if report_year is not None else None))
 
 
+def _chinalife_dividend_scopes(snapshots, catalog, report_year):
+    years = next((item for item in snapshots if item['source'].get('key') == CHINALIFE_YEARS), None)
+    details = [item for item in snapshots if item['source'].get('key') == CHINALIFE_RATES
+               and (report_year is None or item['source']['request']['year'] == report_year)]
+    by_code = defaultdict(list)
+    for detail in details:
+        by_code[detail['source']['request']['insurance_code']].append(detail)
+    source = _source(catalog)
+    items = []
+    for option in catalog['rows']:
+        code = option['product_code']
+        saved = [item['id'] for item in by_code[code]
+                 if item['association'][0]['productName'] == option['product_name']]
+        items.append(_item('stored' if saved else 'not_acquired', name=option['product_name'], product_code=code,
+                           evidence={**source, 'locator': option['locator'], 'detail_snapshot_ids': saved}))
+    yield _scope('official_dividend_catalog', 'dividend', 'disclosure_option', items, declared_total=len(items),
+                 denominator_status='enumerated', observed_at=source['captured_at'], evidence=source,
+                 scope=dict(available_report_years=years['rows'] if years else None,
+                            years_evidence=_source(years) if years else None))
+
+    periods = defaultdict(list)
+    repeated_cumulative = {}
+    for detail in details:
+        source = _source(detail)
+        association, = detail['association']
+        for row in detail['rows']:
+            period = row['period_kind'], row['report_year']
+            if report_year is not None and period != ('annual', report_year):
+                continue
+            rate = row['rates']['dividend']
+            state = {'published': 'pending_identity', 'not_applicable': 'not_applicable',
+                     'not_disclosed': 'not_disclosed'}.get(rate['status'], 'coverage_unknown')
+            field_present = row['source_field_present']
+            evidence = {**source, 'locator': row['locator'], 'rate': rate, 'association': association,
+                        'denominator': row['denominator'], 'period_start_year': row['period_start_year'],
+                        'period_end_year': row['period_end_year']}
+            if period[0] != 'annual' and row['period_start_year'] is not None and field_present:
+                key = (row['product_code'], row['period_start_year'], row['period_end_year'], rate['raw'],
+                       tuple(row['denominator']['notes']))
+                if key in repeated_cumulative:
+                    repeated_cumulative[key].setdefault('also_observed', []).append(source)
+                    continue
+                repeated_cumulative[key] = evidence
+            periods[period].append(_item(
+                state if field_present else 'coverage_unknown', name=row['product_name'], product_code=row['product_code'],
+                identity_status='pending_identity', source_field_present=field_present, rate_kind='dividend',
+                evidence=evidence,
+            ))
+    for (period_kind, year), values in periods.items():
+        yield _scope('official_dividend_rates', 'dividend', 'disclosure_cell', values, report_year=year,
+                     observed_count=sum(item['source_field_present'] for item in values),
+                     observed_at=max(item['evidence']['captured_at'] for item in values),
+                     scope=dict(period_kind=period_kind))
+    if not periods:
+        yield _scope('official_dividend_rates', 'dividend', 'disclosure_cell', report_year=report_year,
+                     scope=dict(period_kind='annual' if report_year is not None else None))
+
+
+def _solvency_scopes(company_id, reports, report_period):
+    periods = defaultdict(dict)
+    for report in reports:
+        candidate = report['candidate']
+        if report['companyId'] != company_id or candidate['kind'] != 'solvency':
+            raise ValueError('solvency receipt does not match the requested legal entity and category')
+        period = candidate['reportPeriod']
+        if report_period is None or period == report_period:
+            periods[period][report['resultPath']] = report
+    for period, versions in periods.items():
+        verified = [report for report in versions.values()
+                    if report['original'] and all(key in report['facts'] for key in
+                                                 ('coreSolvencyRatio', 'comprehensiveSolvencyRatio'))]
+        current = max(reversed(verified), default=None, key=lambda report: (
+            report['candidate']['disclosedOn'], report['candidate']['version'] == 'corrected',
+            report.get('capturedAt', ''),
+        ))
+        states = {'acquired': 'stored', 'partial': 'partial', 'acquisition_failed': 'failed'}
+        yield _scope('official_solvency_reports', 'solvency', 'report_version', [
+            _item(states[report['status']], current=report is current, evidence=report)
+            for report in versions.values()
+        ], report_period=period, observed_count=sum(bool(report['original']) for report in versions.values()),
+                     observed_at=max((report.get('capturedAt', '') for report in versions.values()), default='') or None)
+    if not periods:
+        yield _scope('official_solvency_reports', 'solvency', 'report_version', report_period=report_period)
+
+
 class CompanyMaterialCoverage:
     """Read existing company, product and dividend stores plus optional local catalog reports.
 
@@ -225,17 +317,20 @@ class CompanyMaterialCoverage:
     Unknown denominators remain null. Source storage errors propagate to the caller.
     """
 
-    def __init__(self, companies, products, dividend_history, *, catalog_reports=None):
+    def __init__(self, companies, products, dividend_history, *, catalog_reports=None, solvency_reports=None):
         self.companies = companies
         self.products = products
         self.dividend_history = dividend_history
         self.catalog_reports = catalog_reports if catalog_reports is not None else {}
+        self.solvency_reports = solvency_reports if solvency_reports is not None else {}
 
-    def read(self, company_id, *, categories=None, product_id=None, series_name=None, report_year=None):
+    def read(self, company_id, *, categories=None, product_id=None, series_name=None, report_year=None, report_period=None):
         company = next((item for item in self.companies.list() if item['id'] == company_id), None)
         if company is None:
             raise CompanyNotFoundError(company_id)
         validate_report_year(report_year)
+        if report_period is not None and (not isinstance(report_period, str) or not PERIOD_ID.fullmatch(report_period)):
+            raise ValueError('report_period must be YYYY-Qn')
         if product_id is not None and series_name is not None:
             raise ValueError('product_id and series_name are alternative coverage filters')
         if series_name is not None and not series_name.strip():
@@ -245,9 +340,13 @@ class CompanyMaterialCoverage:
             raise ValueError('unknown material coverage category')
         if series_name is not None or report_year is not None:
             selected_categories &= {'dividend'}
+        if report_period is not None:
+            selected_categories &= {'solvency'}
+        if product_id is not None:
+            selected_categories -= {'solvency'}
 
         identities = self.products.list_catalog_products(company_id) if (
-            product_id is not None or selected_categories - {'dividend'}
+            product_id is not None or selected_categories - {'dividend', 'solvency'}
         ) else []
         selected = [item for item in identities if product_id is None or item['id'] == product_id]
         if product_id is not None and not selected:
@@ -269,5 +368,7 @@ class CompanyMaterialCoverage:
         if 'dividend' in selected_categories:
             scopes.extend(_dividend_scopes(self.dividend_history, company_id, identities, product_id,
                                            series_name, report_year))
+        if 'solvency' in selected_categories:
+            scopes.extend(_solvency_scopes(company_id, self.solvency_reports.get(company_id, ()), report_period))
         return dict(company_id=company_id, company_name=company['name'], product_id=product_id,
-                    series_name=series_name, report_year=report_year, scopes=scopes)
+                    series_name=series_name, report_year=report_year, report_period=report_period, scopes=scopes)

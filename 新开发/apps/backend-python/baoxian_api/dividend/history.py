@@ -22,9 +22,9 @@ async def read_dividend_original(storage, source):
     return original
 
 
-async def _save_source(storage, source, original):
+async def _save_source(storage, source, original, *, namespace='aia'):
     _check_source(source, original)
-    key = f"dividends/aia/{source['sha256']}.json"
+    key = f"dividends/{namespace}/{source['sha256']}.json"
     await storage.put_if_absent(key, original, 'application/json')
     return {**source, 'storageKey': key}
 

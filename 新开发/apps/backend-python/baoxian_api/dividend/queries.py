@@ -106,7 +106,7 @@ class DividendSummary(BaseModel):
 
 def _source(snapshot):
     public_fields = ('key', 'url', 'page_url', 'company', 'method', 'request', 'sha256', 'bytes',
-                     'catalogSnapshotId', 'catalogOptionLocator')
+                     'catalogSnapshotId', 'catalogOptionLocator', 'component_url', 'yearSnapshotId')
     return dict(snapshot_id=snapshot['id'], version=snapshot['version'],
                 current=snapshot['current'], query_name=snapshot['productName'], captured_at=snapshot['capturedAt'],
                 source={key: snapshot['source'][key] for key in public_fields if key in snapshot['source']})

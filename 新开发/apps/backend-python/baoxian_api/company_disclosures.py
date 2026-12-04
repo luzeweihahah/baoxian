@@ -4,11 +4,11 @@ import json
 import re
 from base64 import b32encode
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -20,12 +20,16 @@ from .downloader import download_pdf
 
 PROFILE_URL = 'https://www.aia.com.cn/zh-cn/gongkaixinxipilou/jibenxinxi/gongsigaikuang.jibenxinxi'
 SOLVENCY_URL = 'https://www.aia.com.cn/zh-cn/gongkaixinxipilou/zhuanxiangxinxi/changfunengli'
-PERIOD = re.compile(r'([0-9]{4})\s*年?\s*第?\s*([1-4])\s*季度')
+CHINALIFE_SOLVENCY_URL = 'https://www.e-chinalife.com/tzzgx/tzzgx/dqbg/cfnljbzy/'
+PERIOD = re.compile(r'([0-9]{4})\s*年?\s*第?\s*([1-4])\s*季\s*度')
 PERIOD_ID = re.compile(r'[0-9]{4}-Q[1-4]')
 REPORT_TITLE = re.compile(PERIOD.pattern + r'\s*偿付能力(?:季度)?报告摘要\s*(.*)')
 CHINESE_DATE = re.compile(r'([0-9]{4})\s*年\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日')
 RATING = re.compile(PERIOD.pattern + r'\s*风险综合评级\s*[(（]\s*IRR\s*[)）]\s*结果为\s*([A-Z]{1,3}\s*级)')
 RATIO_LABELS = {'coreSolvencyRatio': '核心偿付能力充足率', 'comprehensiveSolvencyRatio': '综合偿付能力充足率'}
+AMOUNT = r'-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?'
+OPERATING_LABELS = {'insuranceRevenue': '保险业务收入', 'netProfit': '净利润', 'totalAssets': '总资产',
+                    'netAssets': '净资产', 'insuranceContractLiabilities': '保险合同负债'}
 
 
 def _digest(body):
@@ -53,12 +57,30 @@ def _write_file(path, body):
         scratch.unlink(missing_ok=True)
 
 
+def _write_receipt(path, result):
+    try:
+        saved = json.loads(path.read_bytes())
+        if isinstance(saved, dict):
+            captured_at = saved.pop('capturedAt', None)
+            if captured_at and saved == result:
+                return {**result, 'capturedAt': captured_at}
+    except (FileNotFoundError, ValueError):
+        pass
+    result = {**result, 'capturedAt': datetime.now(timezone.utc).isoformat()}
+    _write_file(path, _json_bytes(result))
+    return result
+
+
 def _official_url(url):
+    return _https_host(url, 'www.aia.com.cn')
+
+
+def _https_host(url, host):
     try:
         parts = urlsplit(url)
     except ValueError:
         return False
-    return parts.scheme == 'https' and parts.netloc.lower() == 'www.aia.com.cn'
+    return parts.scheme == 'https' and parts.netloc.lower() == host
 
 
 def _listing_table(soup):
@@ -175,7 +197,7 @@ def _iso_date(match):
         return None
 
 
-def _report_facts(body, candidate, source):
+def _report_facts(body, candidate, source, company_name):
     report_period = candidate['reportPeriod']
     evidence = {**source, 'reportPeriod': report_period, 'version': candidate['version'],
                 'disclosedOn': candidate['disclosedOn']}
@@ -183,19 +205,19 @@ def _report_facts(body, candidate, source):
     reader = PdfReader(BytesIO(body))
     cover = reader.pages[0].extract_text() if reader.pages else ''
     match = PERIOD.search(cover)
-    if ('友邦人寿保险有限公司' not in cover or not match or f'{match[1]}-Q{match[2]}' != report_period):
+    if ('偿付能力报告摘要' not in cover.replace(' ', '') or company_name not in cover
+            or not match or f'{match[1]}-Q{match[2]}' != report_period):
         return facts, [{'reason': 'unconfirmed_report_identity', 'page': 1}]
 
     for page_number, page in enumerate(reader.pages[1:], 2):
         page_text = page.extract_text()
         if '偿付能力充足率指标' in page_text:
             facts.update(_ratios(page_text, evidence, page_number))
-        if '最近两次风险综合评级结果' in page_text:
-            ratings = _ratings(page_text, evidence, page_number)
-            if ratings:
-                facts.setdefault('riskRatings', []).extend(ratings)
-        if all(field in facts for field in RATIO_LABELS) and len(facts.get('riskRatings', ())) == 2:
-            break
+        if '主要经营指标' in page_text:
+            facts.update(_operating_metrics(page_text, evidence, page_number))
+        ratings = _ratings(page_text, evidence, page_number)
+        if ratings:
+            facts.setdefault('riskRatings', []).extend(ratings)
     issues = [{'field': field, 'reason': 'field_unresolved'} for field in RATIO_LABELS if field not in facts]
     if len({fact['period'] for fact in facts.get('riskRatings', ())}) != 2:
         issues.append({'field': 'riskRatings', 'reason': 'incomplete_rating_disclosure'})
@@ -203,53 +225,87 @@ def _report_facts(body, candidate, source):
 
 
 def _ratios(text, evidence, page):
-    section = re.split(r'\s*[(（]二[)）]', text.split('偿付能力充足率指标', 1)[1], maxsplit=1)[0]
-    rows = [line.split() for line in section.splitlines()]
-    header = ['项目', '本季度数', '上季度数', '下季度预测数']
-    if header not in rows:
+    section = re.split(r'\s*[(（]\s*二\s*[)）]', text.split('偿付能力充足率指标', 1)[1], maxsplit=1)[0]
+    header = re.search(r'项目\s+本季度数\s+上季度数\s+(?:基本情景下\s*的\s*)?下季度\s*预测数', section)
+    if not header:
         return {}
-    rows = rows[rows.index(header) + 1:]
+    section = section[header.end():]
+    rows = [line.split() for line in section.splitlines()]
     facts = {}
     for field, label in RATIO_LABELS.items():
-        matching = [row for row in rows if len(row) == len(header) and row[0] == label]
+        matching = [row for row in rows if len(row) == 4 and row[0] == label]
         if len(matching) != 1:
             continue
         raw = matching[0][1]
         if re.fullmatch(r'[+-]?[0-9]+(?:\.[0-9]+)?[%％]', raw):
             facts[field] = {'period': evidence['reportPeriod'], 'value': raw[:-1], 'rawValue': raw, 'unit': raw[-1],
-                            'evidence': {**evidence, 'page': page, 'row': label, 'column': header[1]}}
+                            'evidence': {**evidence, 'page': page, 'row': label, 'column': '本季度数'}}
+    return facts
+
+
+def _operating_metrics(text, evidence, page):
+    section = text.split('主要经营指标', 1)[1]
+    header = re.search(r'单位\s*[:：�]\s*((?:人民币)?(?:百万元|万元|元))\s*\n\s*'
+                       r'指标名称\s+本季度数\s+本年度累计数[^\S\n]*\n', section)
+    if not header:
+        return {}
+    rows = re.split(r'\n\s*(?:注\s*[:：�]|[（(]\s*四\s*[）)]\s*近三年)', section[header.end():], maxsplit=1)[0]
+    facts = {}
+    for field, label in OPERATING_LABELS.items():
+        matches = re.findall(rf'^\s*(?:[（(][一二三四五][）)]\s*)?{label}\s+({AMOUNT})\s+({AMOUNT})[^\S\n]*$',
+                             rows, re.MULTILINE)
+        if len(matches) != 1:
+            continue
+        quarter, cumulative = matches[0]
+        cells = [('quarter', '本季度数', quarter), ('year_to_date', '本年度累计数', cumulative)]
+        if field in ('totalAssets', 'netAssets', 'insuranceContractLiabilities'):
+            if quarter != cumulative:
+                continue
+            cells = [('period_end', '本季度数', quarter)]
+        facts[field] = [{'period': evidence['reportPeriod'], 'basis': basis, 'value': raw.replace(',', ''),
+                         'rawValue': raw, 'unit': header[1],
+                         'evidence': {**evidence, 'page': page, 'row': label, 'column': column}}
+                        for basis, column, raw in cells]
     return facts
 
 
 def _ratings(text, evidence, page):
-    label = '最近两次风险综合评级结果'
-    section = re.split(r'\s*[(（]二[)）]', text.split(label, 1)[1], maxsplit=1)[0]
-    return [{'period': f'{match[1]}-Q{match[2]}', 'value': match[3].removesuffix('级').strip(),
-             'rawValue': match[3], 'unit': '级',
-             'evidence': {**evidence, 'page': page, 'row': label, 'excerpt': ' '.join(match[0].split())}}
-            for match in RATING.finditer(section)]
+    for label in ('最近两次风险综合评级结果', '公司风险综合评级信息'):
+        if label in text:
+            break
+    else:
+        return []
+    section = re.split(r'\s*[(（]\s*二\s*[)）]', text.split(label, 1)[1], maxsplit=1)[0]
+    observations = [(m[1], m[2], m[3], m[0]) for m in RATING.finditer(section)]
+    paired = re.compile(r'[ \t]*及\s*'.join([PERIOD.pattern] * 2)
+                        + r'\s*风\s*险\s*综\s*合\s*评\s*级\s*结果\s*均为\s*([A-Z]{1,3}\s*级)')
+    for match in paired.finditer(section):
+        observations.extend([(match[1], match[2], match[5], match[0]), (match[3], match[4], match[5], match[0])])
+    return [{'period': f'{year}-Q{quarter}', 'value': raw.removesuffix('级').strip(), 'rawValue': raw, 'unit': '级',
+             'evidence': {**evidence, 'page': page, 'row': label, 'excerpt': ' '.join(excerpt.split())}}
+            for year, quarter, raw, excerpt in observations]
 
 
-class AiaCompanyDisclosures:
-    """A task-scoped source of official AIA company disclosures."""
+class _OfficialCompanyDisclosures:
+    """A task-scoped source of official company disclosures."""
 
     def __init__(self, company_id: int, *, gateway: CompanyHttpGateway, output_dir: str | Path):
         if type(company_id) is not int or company_id <= 0:
-            raise ValueError('company_id must be a positive local AIA company ID')
+            raise ValueError('company_id must be a positive local company ID')
         self.company_id = company_id
         self.gateway = gateway
         self.output_dir = Path(output_dir)
         self._candidates = {}
 
     async def discover(self, *, kind: str, periods: list[str] | tuple[str, ...] = ()) -> dict:
-        if kind not in ('profile', 'solvency'):
-            raise ValueError('kind must be profile or solvency')
+        if kind not in self.sources:
+            raise ValueError('unsupported company disclosure kind')
         if (not isinstance(periods, (list, tuple)) or len(periods) > 8
                 or any(not isinstance(p, str) or not PERIOD_ID.fullmatch(p) for p in periods)
                 or bool(periods) != (kind == 'solvency')):
             raise ValueError('solvency requires 1–8 YYYY-Qn periods and profile takes none')
         periods = list(dict.fromkeys(periods))
-        url = PROFILE_URL if kind == 'profile' else SOLVENCY_URL
+        url = self.sources[kind]
         result = {'companyId': self.company_id, 'kind': kind, 'periods': periods, 'requestedUrl': url,
                   'status': 'query_failed', 'source': None, 'candidates': [], 'unmatchedPeriods': [], 'issues': []}
         try:
@@ -267,7 +323,7 @@ class AiaCompanyDisclosures:
 
     def _discover_page(self, page, result):
         url, final_url = result['requestedUrl'], page['url']
-        if not _official_url(final_url):
+        if not self.official_url(final_url):
             result['issues'] = [{'reason': 'unexpected_source_url', 'url': final_url}]
             return
         body = page['html'].encode('utf-8')
@@ -275,11 +331,10 @@ class AiaCompanyDisclosures:
         result['source'] = source
         soup = BeautifulSoup(page['html'], 'html.parser')
         if result['kind'] == 'solvency':
-            table = _listing_table(soup)
-            if table is None:
-                result['issues'] = [{'reason': 'missing_disclosure_table'}]
+            listings = self._solvency_candidates(soup, source, result)
+            if listings is None:
                 return
-            candidates, issues = _listing_candidates(table, source, result['periods'])
+            candidates, issues = listings
             if not issues:
                 matched = {candidate['reportPeriod'] for candidate in candidates}
                 result['unmatchedPeriods'] = [period for period in result['periods'] if period not in matched]
@@ -304,8 +359,7 @@ class AiaCompanyDisclosures:
 
     async def _write_result(self, result, relative_path):
         result['resultPath'] = relative_path
-        await asyncio.to_thread(_write_file, self.output_dir / relative_path, _json_bytes(result))
-        return result
+        return await asyncio.to_thread(_write_receipt, self.output_dir / relative_path, result)
 
     async def acquire(self, candidate_id: str) -> dict:
         if not isinstance(candidate_id, str) or candidate_id not in self._candidates:
@@ -342,7 +396,7 @@ class AiaCompanyDisclosures:
             result['issues'] = [{'reason': download['reason'], 'message': download['message']}]
             return
         final_url = download['finalUrl']
-        if not _official_url(final_url):
+        if not self.official_url(final_url):
             result['issues'] = [{'reason': 'unexpected_source_url', 'url': final_url}]
             return
         await asyncio.to_thread(self._read_report, download['body'], final_url, candidate, result)
@@ -350,7 +404,102 @@ class AiaCompanyDisclosures:
     def _read_report(self, body, final_url, candidate, result):
         source = self._save_source(body, candidate['url'], final_url, 'pdf')
         try:
-            facts, issues = _report_facts(body, candidate, source)
+            facts, issues = _report_facts(body, candidate, source, self.company_name)
         except (PdfReadError, KeyError, ValueError, NotImplementedError) as error:
             facts, issues = {}, [{'reason': 'report_unreadable', 'message': str(error)}]
         result.update(status='partial' if issues else 'acquired', original=source, facts=facts, issues=issues)
+
+
+class AiaCompanyDisclosures(_OfficialCompanyDisclosures):
+    company_name = '友邦人寿保险有限公司'
+    sources = {'profile': PROFILE_URL, 'solvency': SOLVENCY_URL}
+    official_url = staticmethod(_official_url)
+
+    def _solvency_candidates(self, soup, source, result):
+        table = _listing_table(soup)
+        if table is None:
+            result['issues'] = [{'reason': 'missing_disclosure_table'}]
+            return None
+        return _listing_candidates(table, source, result['periods'])
+
+
+class ChinaLifeCompanyDisclosures(_OfficialCompanyDisclosures):
+    """China Life's public solvency landing page, article and linked PDF."""
+
+    company_name = '中国人寿保险股份有限公司'
+    sources = {'solvency': CHINALIFE_SOLVENCY_URL}
+
+    @staticmethod
+    def official_url(url):
+        return _https_host(url, 'www.e-chinalife.com')
+
+    def _solvency_candidates(self, soup, source, result):
+        rows = None
+        for script in soup.find_all('script', string=True):
+            start = re.search(r'\.secondPage\(\s*\{\s*data\s*:\s*\{\s*"obj"\s*:\s*', script.string)
+            if not start:
+                continue
+            try:
+                sections, _ = json.JSONDecoder().raw_decode(script.string[start.end():])
+            except ValueError:
+                continue
+            if not isinstance(sections, list):
+                continue
+            selected = [entry for entry in sections if isinstance(entry, dict) and entry.get('active') is True
+                        and isinstance(entry.get('url'), str)
+                        and urljoin(source['finalUrl'], entry.get('url', '')) == source['finalUrl']]
+            if len(selected) == 1:
+                rows = selected[0].get('catalogList')
+                break
+        if not isinstance(rows, list):
+            result['issues'] = [{'reason': 'missing_disclosure_list'}]
+            return None
+
+        candidates, issues = [], []
+        result['listingScope'] = {'page': 1, 'observedRows': len(rows)}
+        for number, row in enumerate(rows, 1):
+            title = row.get('title', '') if isinstance(row, dict) else ''
+            match = REPORT_TITLE.fullmatch(title) if isinstance(title, str) else None
+            if not match:
+                issues.append({'reason': 'unrecognized_title', 'listingRow': number, 'title': title})
+                continue
+            year, quarter, suffix = match.groups()
+            period = f'{year}-Q{quarter}'
+            if period not in result['periods']:
+                continue
+            try:
+                url = urljoin(source['finalUrl'], row['url'])
+                disclosed_on = date.fromisoformat(row['date']).isoformat()
+            except (KeyError, ValueError, TypeError):
+                url = ''
+            if not self.official_url(url) or not urlsplit(url).path.lower().endswith(('.shtml', '.pdf')):
+                issues.append({'reason': 'unusable_listing_row', 'listingRow': number, 'reportPeriod': period})
+                continue
+            candidates.append({'kind': 'solvency', 'url': url, 'title': title, 'reportPeriod': period,
+                               'version': _version(suffix), 'disclosedOn': disclosed_on, 'listingRow': number,
+                               'disclosure': source})
+        issues.extend({'reason': 'period_not_found_on_first_page', 'reportPeriod': period}
+                      for period in result['periods'] if all(period != item['reportPeriod'] for item in candidates))
+        return candidates, issues
+
+    async def _acquire_report(self, candidate, result):
+        article_url = candidate['url']
+        if not urlsplit(article_url).path.lower().endswith('.shtml'):
+            return await super()._acquire_report(candidate, result)
+        try:
+            page = await self.gateway.fetch_page(article_url)
+        except (CompanyHttpError, httpx.RequestError, TimeoutError) as error:
+            result['issues'] = [{'reason': 'report_article_unavailable', 'message': str(error)}]
+            return
+        if not self.official_url(page['url']):
+            result['issues'] = [{'reason': 'unexpected_source_url', 'url': page['url']}]
+            return
+        result['article'] = await asyncio.to_thread(self._save_source, page['html'].encode('utf-8'),
+                                                    article_url, page['url'], 'html')
+        paths = re.findall(r'''window\.location(?:\.href)?\s*=\s*["']([^"']+\.pdf)["']''', page['html'], re.I)
+        pdf_urls = {quote(urljoin(page['url'], path), safe=':/%') for path in paths
+                    if urlsplit(path).path.lower().endswith('.pdf')}
+        if len(pdf_urls) != 1 or not self.official_url(next(iter(pdf_urls))):
+            result['issues'] = [{'reason': 'report_pdf_unconfirmed'}]
+            return
+        await super()._acquire_report({**candidate, 'url': pdf_urls.pop()}, result)
