@@ -9,6 +9,7 @@ from statistics import median
 
 import pdfplumber
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from .common import file_hash
 from .continuations import bind_continuations
@@ -167,7 +168,14 @@ def extract_mapping_input(source, document_version_id, document_type, *, config=
     digest = sha256(source).hexdigest() if in_memory else file_hash(source)
     if expected_source_sha256 is not None and digest != expected_source_sha256:
         raise ValueError('file_hash_mismatch')
-    reader = PdfReader(BytesIO(source) if in_memory else source, strict=True)
+    repaired_xref = False
+    try:
+        reader = PdfReader(BytesIO(source) if in_memory else source, strict=True)
+    except PdfReadError as error:
+        if str(error) != 'Broken xref table':
+            raise
+        reader = PdfReader(BytesIO(source) if in_memory else source, strict=False)
+        repaired_xref = True
     if reader.is_encrypted and not reader.decrypt(''):
         raise ValueError('encrypted_pdf_not_supported')
     if not reader.pages or len(reader.pages) > config.max_pages:
@@ -241,6 +249,11 @@ def extract_mapping_input(source, document_version_id, document_type, *, config=
         has_grid = any(table['grid'] for table in output_tables)
         result['status'] = ('failed' if not has_grid else
                             'partial' if unread else 'completed_with_warnings')
+    if repaired_xref:
+        for page in output_pages:
+            page['status'] = 'needs_review'
+            page['review_reasons'] = sorted(set(page.get('review_reasons', []) + ['pdf_xref_recovered']))
+        result['status'] = 'partial'
     if not in_memory and file_hash(source) != digest:
         raise ValueError('input_changed_during_parse')
     return result

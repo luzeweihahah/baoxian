@@ -1,4 +1,5 @@
 import hashlib
+import re
 from importlib.util import find_spec
 from io import BytesIO
 import unittest
@@ -221,6 +222,17 @@ class NumericPdfLayoutTests(unittest.TestCase):
         response = self.get_layout('cash_value_table')
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()['reason'], 'invalid_pdf')
+
+    def test_broken_xref_is_recovered_with_explicit_review(self):
+        match = re.search(rb'startxref\s+(\d+)', self.body)
+        offset = str(int(match.group(1)) + 1).encode()
+        self.body = self.body[:match.start(1)] + offset + self.body[match.end(1):]
+        response = self.get_layout('cash_value_table')
+        self.assertEqual(response.status_code, 200, response.text)
+        layout = response.json()
+        self.assertEqual(layout['status'], 'partial')
+        self.assertIn('pdf_xref_recovered', layout['pages'][0]['review_reasons'])
+        self.assertTrue(layout['tables'])
 
     def test_rate_tail_keeps_aligned_dashes_and_excludes_footer(self):
         commands = []
