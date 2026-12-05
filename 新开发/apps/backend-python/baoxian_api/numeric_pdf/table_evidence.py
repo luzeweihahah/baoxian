@@ -9,6 +9,12 @@ from .tables import GlyphIndex,make_table,NUMERIC
 from .text_geometry import text_tolerances
 
 POLICY='physical-table-evidence-v1'
+def preserve_identity(original, rebuilt):
+ rebuilt['table_id']=original['table_id']
+ for index,cell in enumerate(rebuilt['cells']):
+  if 'cell_id' in cell:cell['cell_id']=stable_hash([original['table_id'],index])
+ return rebuilt
+
 def centre(w):return ((w['x0']+w['x1'])/2,(w['top']+w['bottom'])/2)
 def inside(w,b):
  x,y=centre(w);return b[0]<=x<b[2] and b[1]<=y<b[3]
@@ -59,7 +65,7 @@ def capture(page,tables,matrix,parse_key,rejected=(), *, compact=False):
  glyphs=GlyphIndex(page.chars);fixed=[]
  for ordinal,t in enumerate(tables):
   recovered=recover_coarse_grid(t,words,matrix,parse_key,ordinal)
-  if recovered:t=recovered
+  if recovered:t=preserve_identity(t,recovered)
   cells=t['cells'];xs=sorted(set(round(v,3) for c in cells for v in (c['native_bounding_box'][0],c['native_bounding_box'][2])));ys=sorted(set(round(v,3) for c in cells for v in (c['native_bounding_box'][1],c['native_bounding_box'][3])))
   occupied={(r,k) for c in cells for r in range(c['row_index'],c['row_index']+c.get('row_span',1)) for k in range(c['column_index'],c['column_index']+c.get('column_span',1))};extra=[]
   if len(xs)==t['column_count']+1 and len(ys)==t['row_count']+1:
@@ -71,6 +77,7 @@ def capture(page,tables,matrix,parse_key,rejected=(), *, compact=False):
   if extra:
    original=[{'bbox':c['native_bounding_box'],'text':c['raw_text']} for c in cells]
    new=make_table(t['native_bounding_box'],original+extra,page.page_number,matrix,parse_key,ordinal,t['extraction_method'])
+   new=preserve_identity(t,new)
    new['physical_recovery']={'method':'existing_grid_gap_with_source_glyphs','cells_added':len(extra)};t=new
   fixed.append(t)
  outside=[w for w in words if not any(inside(w,t['native_bounding_box']) for t in fixed)]
