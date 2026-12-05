@@ -23,7 +23,8 @@ from .company_product_archive import CompanyProductArchive
 from .company_profile import CompanyProfile
 from .company_upstream import CompanyUpstream
 from .dividend.history import read_dividend_original
-from .dividend.queries import _read, dividend_snapshots, validate_report_year
+from .dividend.official_products import resolve_official_product
+from .dividend.queries import DividendHistoryUnavailable, _read, dividend_snapshots, validate_report_year
 from .documents import DocumentNotFoundError, DocumentOriginalIntegrityError
 from .identity import ManagementPrincipal
 from .official_identity import company_product_identities
@@ -47,6 +48,8 @@ class CompanyMaterialsQuery(BaseModel):
     categories: Annotated[list[MaterialCategory], Field(min_length=1, max_length=12)] | None = None
     product_id: PositiveId | None = None
     series_name: Annotated[str, StringConstraints(min_length=1, max_length=255)] | None = None
+    official_product_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)] | None = Field(
+        default=None, description='官网红利披露的产品全名。系列名使用 series_name，本地产品版本使用 product_id。')
     report_year: Year | None = None
     dividend_snapshot_id: PositiveId | None = None
     report_period: Quarter | None = None
@@ -80,13 +83,16 @@ class CompanyMaterialsQuery(BaseModel):
             raise ValueError('series_name must not be blank')
         if self.series_name is not None and self.product_id is not None:
             raise ValueError('product_id and series_name are alternative filters')
+        if self.official_product_name is not None and (self.series_name is not None or self.product_id is not None):
+            raise ValueError('official_product_name, product_id and series_name are alternative filters')
         if self.report_period is not None and any(value is not None for value in (
-                self.product_id, self.series_name, self.report_year, self.dividend_snapshot_id)):
+                self.product_id, self.series_name, self.official_product_name, self.report_year, self.dividend_snapshot_id)):
             raise ValueError('report_period is a company financial disclosure filter')
         if self.categories is not None:
             if self.report_period is not None and not {'solvency', 'securities_quarterly_report'}.intersection(self.categories):
                 raise ValueError('report_period requires a company financial disclosure category')
-            if any(value is not None for value in (self.series_name, self.report_year, self.dividend_snapshot_id)):
+            if any(value is not None for value in (self.series_name, self.official_product_name,
+                                                    self.report_year, self.dividend_snapshot_id)):
                 if 'dividend' not in self.categories:
                     raise ValueError('this year, series or snapshot filter requires the dividend category')
         if self.product_id is not None and set(self.categories or ()) == {'solvency'}:
@@ -114,10 +120,24 @@ class MaterialScope(BaseModel):
     items: list[dict]
 
 
+class OfficialProductCandidate(BaseModel):
+    official_product_name: str
+    product_code: str | None
+    evidence: list[dict]
+
+
+class OfficialProductMatch(BaseModel):
+    official_product_name: str
+    status: Literal['matched', 'ambiguous', 'unmatched', 'unavailable']
+    has_retained_result: bool
+    candidates: list[OfficialProductCandidate]
+
+
 class CoverageResult(BaseModel):
     model_config = ConfigDict(extra='allow')
 
     scopes: list[MaterialScope]
+    official_product_match: OfficialProductMatch | None = None
 
 
 class ProductArchive(BaseModel):
@@ -202,6 +222,9 @@ def _runtime_catalog_scopes(captures):
 
 
 def _matches_upstream(version, query):
+    if query.official_product_name is not None:
+        # Name resolution uses the company-scoped dividend catalog and rate associations.
+        return False
     category, period = version['category'], version['report_period']
     if query.categories is not None and category not in query.categories:
         return False
@@ -325,18 +348,22 @@ def _public_source(row, base):
 
 def _coverage_citations(coverage, base):
     citations = {}
+
+    def cite_dividend(evidence):
+        snapshot_id = evidence['snapshot_id']
+        source = evidence['source']
+        key = ('dividend', snapshot_id)
+        citation = citations.setdefault(key, dict(kind='company_materials', category='dividend',
+            snapshot_id=snapshot_id, version=evidence['version'], current=evidence['current'],
+            sha256=source.get('sha256'), source_url=source.get('url'), fetched_at=evidence['captured_at'],
+            original_url=f'{base}/dividend-originals/{snapshot_id}'))
+        evidence['original_url'] = citation['original_url']
+
     for scope in coverage['scopes']:
         for item in scope['items']:
             evidence = item['evidence'] or {}
             if scope['category'] == 'dividend' and 'snapshot_id' in evidence:
-                snapshot_id = evidence['snapshot_id']
-                source = evidence['source']
-                key = ('dividend', snapshot_id)
-                citation = citations.setdefault(key, dict(kind='company_materials', category='dividend',
-                    snapshot_id=snapshot_id, version=evidence['version'], current=evidence['current'],
-                    sha256=source.get('sha256'), source_url=source.get('url'), fetched_at=evidence['captured_at'],
-                    original_url=f'{base}/dividend-originals/{snapshot_id}'))
-                evidence['original_url'] = citation['original_url']
+                cite_dividend(evidence)
             if scope['category'] == 'solvency' and evidence.get('original'):
                 source = evidence['original']
                 key = ('solvency', evidence['resultPath'])
@@ -346,6 +373,9 @@ def _coverage_citations(coverage, base):
                     report_period=scope['report_period'], version=evidence['candidate']['version'],
                     current=item['current'], sha256=source['sha256'], source_url=source['url'],
                     fetched_at=evidence.get('capturedAt'), original_url=original_url)
+    for candidate in coverage.get('official_product_match', {}).get('candidates', []):
+        for evidence in candidate['evidence']:
+            cite_dividend(evidence)
     return list(citations.values())
 
 
@@ -414,7 +444,7 @@ class CompanyMaterials:
     def _read_coverage(self, company_id, query, load_snapshots, versions, gaps):
         categories = None if query.categories is None else [kind for kind in query.categories if kind in NATIVE_CATEGORIES]
         has_dividend_filter = any(value is not None for value in (
-            query.series_name, query.report_year, query.dividend_snapshot_id))
+            query.series_name, query.official_product_name, query.report_year, query.dividend_snapshot_id))
         if has_dividend_filter:
             categories = ['dividend']
         if query.report_period is not None and (categories is None or 'solvency' in categories):
@@ -448,7 +478,8 @@ class CompanyMaterials:
         result = coverage.read(company_id, categories=categories, product_id=query.product_id,
                              series_name=query.series_name, report_year=query.report_year,
                              report_period=query.report_period, dividend_snapshot_id=query.dividend_snapshot_id,
-                             start_year=query.start_year, end_year=query.end_year, load_snapshots=load_snapshots)
+                             start_year=query.start_year, end_year=query.end_year, load_snapshots=load_snapshots,
+                             official_product=query.official_product_name is not None)
         captures = []
         if (query.product_id is None and (categories is None or 'product_catalog' in categories)
                 and self.upstream is not None and self.upstream.tasks is not None):
@@ -490,7 +521,14 @@ class CompanyMaterials:
             saved = await self.acquisition.read(query.receipt_id, company_id=company_id, product_id=query.product_id,
                                                 principal=principal)
         @cache
+        def load_official_product():
+            return resolve_official_product(self.dividend_history, company_id, query.official_product_name,
+                                            query.dividend_snapshot_id)
+
+        @cache
         def load_snapshots():
+            if query.official_product_name is not None:
+                return load_official_product()[1]
             return dividend_snapshots(self.dividend_history, company_id, query.dividend_snapshot_id,
                                       series_name=query.series_name)
 
@@ -510,6 +548,13 @@ class CompanyMaterials:
             gaps = [dict(gap, company_id=company_id) for gap in failures
                     if gap.get('review_id') not in resolved and _matches_upstream(gap, query)]
         coverage = await asyncio.to_thread(self._read_coverage, company_id, query, load_snapshots, versions, gaps)
+        if query.official_product_name is not None:
+            if any(scope['status'] == 'unavailable' for scope in coverage['scopes']):
+                match = dict(official_product_name=query.official_product_name, status='unavailable', candidates=[])
+            else:
+                match, _ = load_official_product()
+            coverage['official_product_match'] = dict(match, has_retained_result=any(
+                scope['items'] for scope in coverage['scopes'] if scope['source'] == 'official_dividend_rates'))
         citations = _coverage_citations(coverage, base)
         company = dict(id=company_id, name=coverage['company_name'])
         categories = {scope['category'] for scope in coverage['scopes']}

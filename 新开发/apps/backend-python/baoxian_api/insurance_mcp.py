@@ -335,6 +335,8 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
         company_id: _ProductId, query: CompanyMaterialsQuery | None = None,
     ) -> CallToolResult:
         """按法人读取留存资料、产品版本、披露、原件引用及覆盖缺口。按产品、红利系列/年度/快照或偿付季度筛选。
+        红利官网产品全名传 official_product_name，官网系列名传 series_name，本地产品版本传 product_id。
+        读取 official_product_match 以区分名称匹配、同名候选和未匹配，并查看留存快照及本地归属。
         query.view=dossier 同时读取主档、股东、机构历史、季报和年度红利统计。as_of 限定主档时点，
         institution_key 限定机构沿革，start_period/end_period 限定季度，start_year/end_year 限定红利统计年度，
         product_id 限定产品版本。

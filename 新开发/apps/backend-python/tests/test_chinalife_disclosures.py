@@ -10,6 +10,7 @@ import httpx
 
 from baoxian_api.company_gateway import CompanyHttpGateway
 from baoxian_api.company_material_coverage import CompanyMaterialCoverage
+from baoxian_api.company_materials import CompanyMaterials, CompanyMaterialsQuery
 from baoxian_api.dividend.history import read_dividend_original
 
 
@@ -35,8 +36,9 @@ class MemoryHistory:
         self.snapshots.append(item)
         return {'id': item['id'], 'version': 1, 'created': True}
 
-    def read(self, company_id):
-        return [item for item in self.snapshots if item['companyId'] == company_id]
+    def read(self, company_id, *, snapshot_id=None):
+        return [item for item in self.snapshots if item['companyId'] == company_id
+                and (item['current'] if snapshot_id is None else item['id'] == snapshot_id)]
 
 
 class MemoryObjects:
@@ -131,6 +133,16 @@ class ChinaLifeDividendTest(unittest.IsolatedAsyncioTestCase):
                        if part.get('scope', {}).get('period_kind') == 'since_2013_cumulative']
         self.assertEqual(cumulative['observed_count'], 1)
         self.assertEqual(cumulative['items'][0]['evidence']['also_observed'][0]['snapshot_id'], saved[3]['id'])
+
+        materials = CompanyMaterials(store, SimpleNamespace(), SimpleNamespace(storage=storage), None, store)
+        named = await materials.read(9, CompanyMaterialsQuery(official_product_name=PRODUCT))
+        match = named['coverage']['official_product_match']
+        self.assertEqual((match['status'], match['has_retained_result']), ('matched', True))
+        candidate, = match['candidates']
+        self.assertEqual(candidate['product_code'], 'SDG')
+        self.assertEqual([scope['counts'] for scope in named['coverage']['scopes']],
+                         [{'stored': 1}, {'stored': 1}, {'not_applicable': 1}])
+        self.assertEqual(json.loads(await materials.read_dividend_original(9, saved[2]['id'])), raw)
 
 
 class ChinaLifeSolvencyTest(unittest.IsolatedAsyncioTestCase):

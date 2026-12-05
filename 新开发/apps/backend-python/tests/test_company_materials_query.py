@@ -21,6 +21,7 @@ from baoxian_api.tasks import TaskNotFoundError
 from test_dividend_queries import COMPANY_ID, DividendProducts, HistoryFixture, companies
 from test_insurance_conversation import ControlledRunner, lookup, read
 from test_company_disclosure_analytics import report
+from test_up14_identity_dividends import OFFICIAL_NAME, chinalife_snapshots
 
 
 PATH = f'/api/insurance/companies/{COMPANY_ID}/materials'
@@ -198,6 +199,36 @@ class CompanyMaterialsQueryTests(unittest.TestCase):
 
         business_mcp = asyncio.run(read_business_mcp())
         self.assertEqual(business_mcp.structuredContent, full.json())
+
+    def test_official_dividend_name_preserves_agent_result_and_pinned_original(self):
+        products, documents, tasks, history = query_services()
+        snapshots = chinalife_snapshots(company_id=COMPANY_ID, product_id=None, name=OFFICIAL_NAME)
+        snapshots[1]['source'].update(sha256=DIGEST, bytes=len(ORIGINAL), storageKey='dividend-original')
+        history.snapshots.extend(snapshots)
+        query = {'official_product_name': OFFICIAL_NAME, 'dividend_snapshot_id': 22}
+        runner = QueryRunner(query)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        registry = companies()
+        service = CompanyMaterials(registry, products, documents, tasks, history)
+        conversation = ConversationService(root, runner, runner, company_materials=service)
+        app = create_app(internal_api_token='test', company_service=registry, product_service=products,
+                         document_service=documents, task_service=tasks, dividend_history=history,
+                         illustration_reader=read, illustration_lookup=lookup, conversation_service=conversation,
+                         company_materials=service)
+        with TestClient(app, headers={'Authorization': 'Bearer test'}) as api:
+            response = api.get(PATH, params=query)
+            self.assertEqual(response.status_code, 200, response.text)
+            materials = response.json()
+            self.assertTrue(materials['coverage']['official_product_match']['has_retained_result'])
+            chat = api.post('/api/insurance/chat', json={'request_id': 'official-dividend', 'message': OFFICIAL_NAME})
+            self.assertEqual(chat.status_code, 200, chat.text)
+            turn = chat.json()
+            self.assertEqual(json.loads(turn['answer']), materials)
+            self.assertIn(DIGEST, json.dumps(turn['evidence']))
+            pinned = next(citation for citation in materials['citations'] if citation['snapshot_id'] == 22)
+            self.assertEqual(api.get(pinned['original_url']).content, ORIGINAL)
+            self.assertEqual(api.get(pinned['original_url'].replace('/71/', '/72/')).status_code, 404)
+        tasks.create_company_task.assert_not_called()
 
     def test_original_and_dossier_survive_individual_retained_source_failures(self):
         products, documents, tasks, history = query_services()

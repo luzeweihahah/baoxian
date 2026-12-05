@@ -630,7 +630,11 @@ class ConversationTools:
             + ('先用 find_insurance_companies 按法人名称、别名或外部编码定位保司。保留多法人候选和证据时点。'
                '查询保司资料时用 get_insurance_company_materials，按类别、产品、期间或回执限定范围。'
                '查询单季偿付时指定 categories=["solvency"] 和 report_period，并引用该期现行报告及对应物理页。'
-               '查主档、股东、机构沿革、综合季报或年度红利统计时，传 query.view=dossier。按机构键查询时传 institution_key。'
+               '按官网披露的产品全名查历史红利时，传 query.official_product_name。官网系列名传 series_name，本地版本传 product_id。'
+               '按官网产品名读取时核对 official_product_match 和快照，报告候选、来源及本地待核归属。'
+               '名称未匹配、同名待消歧和所选范围暂无留存结果分别说明。'
+               '同时查年度和累计红利时，省略 report_year 或使用 view=dossier 单列累计披露窗口。'
+               '查主档、股东、机构沿革、季报或年度红利统计时，传 query.view=dossier。按机构键查询时传 institution_key。'
                '用 as_of 指定主档时点、start_period 和 end_period 指定季度区间、start_year 和 end_year 指定红利年度。'
                '引用对应快照、报告版次或文档号及原件链接，待核归属和覆盖缺口按回执说明。'
                if self.company_materials is not None else '')
@@ -685,7 +689,8 @@ class ConversationTools:
                 ), handler=serial(self._find_companies)),
                 dict(schema=dict(
                     name='get_insurance_company_materials',
-                    description='按法人查留存资料。单季偿付用 report_period。可用 detail 和 offset 续查大档案中的偿付或覆盖。',
+                    description='按法人查留存资料。红利官网产品全名传 query.official_product_name，系列名传 series_name。'
+                    '按法人查留存资料。单季偿付用 report_period。可用 detail 和 offset 续查大档案中的偿付或覆盖。',
                     parameters=CompanyMaterialsAgentInput.model_json_schema(),
                 ), handler=serial(self._company_materials)),
             ))

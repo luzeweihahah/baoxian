@@ -36,7 +36,7 @@ from test_dividend_queries import (
 from test_cash_value_model import sample
 from test_illustration import RULE
 from test_insurance_conversation import ControlledRunner, RATE, lookup, read
-from test_up14_identity_dividends import chinalife_snapshots
+from test_up14_identity_dividends import OFFICIAL_NAME, chinalife_snapshots
 
 try:
     from mcp import ClientSession, StdioServerParameters
@@ -245,6 +245,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_company_materials_read_via_http_and_stdio(self):
         products, documents, tasks, history = query_services()
+        history.snapshots.extend(chinalife_snapshots(company_id=COMPANY_ID, product_id=None, name=OFFICIAL_NAME))
         service = CompanyMaterials(companies(), products, documents, tasks, history)
         self.url = self.start_http(self.conversations, company_materials=service)
         scope = {'categories': ['product_catalog', 'dividend'], 'receipt_id': 4}
@@ -260,6 +261,16 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['receipt']['task_id'], 4)
             self.assertTrue(any(item['snapshot_id'] == 11 for item in result['citations']
                                 if item['category'] == 'dividend'))
+            query = {'official_product_name': OFFICIAL_NAME, 'report_year': 2025}
+            named = await self.call(client, 'get_insurance_company_materials', {
+                'company_id': COMPANY_ID, 'query': query,
+            })
+            selected = await http.get(MATERIALS_PATH, params=query)
+            self.assertEqual(selected.status_code, 200, selected.text)
+            self.assertEqual(named, selected.json())
+            self.assertTrue(named['coverage']['official_product_match']['has_retained_result'])
+            observation, = named['coverage']['scopes'][0]['items']
+            self.assertEqual(observation['evidence']['rate']['percent'], '118')
             missing = await self.call(client, 'get_insurance_company_materials', {
                 'company_id': 72, 'query': scope,
             }, error=True)

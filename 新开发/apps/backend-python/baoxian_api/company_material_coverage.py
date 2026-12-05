@@ -149,7 +149,7 @@ def _dividend_inventory(catalog, blocks, years):
                   observed_at=source['captured_at'], evidence=source, **scope)
 
 
-def _dividend_items(source, association, rows, matched, product):
+def _dividend_items(source, association, rows, matched, product, *, official_product=False):
     product_id = product['id'] if product is not None else None
     pending = matched is None if product is not None else association['status'] != 'matched'
     code = association.get('officialProductCode')
@@ -162,7 +162,8 @@ def _dividend_items(source, association, rows, matched, product):
                       'not_disclosed': 'not_disclosed'}.get(rate['status'], 'coverage_unknown')
             if not field_present:
                 status = 'coverage_unknown'
-            if pending and (product is not None or status == 'stored' and association['scope'] == 'product'):
+            if pending and (product is not None or status == 'stored' and association['scope'] == 'product'
+                            and not official_product):
                 status = 'pending_identity'
             yield (row['period_kind'], row['report_year']), _item(
                 status, product_id=product_id, name=source['query_name'], rate_kind=kind,
@@ -174,10 +175,11 @@ def _dividend_items(source, association, rows, matched, product):
             )
 
 
-def _dividend_scopes(snapshots, company_id, identities, product, series_name, report_year, start_year, end_year):
+def _dividend_scopes(snapshots, company_id, identities, product, series_name, report_year, start_year, end_year,
+                     *, official_product=False):
     blocks = list(dividend_blocks(snapshots, company_id, series_name=series_name, product=product,
                                   identities=company_product_identities(identities)))
-    if product is None and series_name is None:
+    if product is None and series_name is None and not official_product:
         years = next((item for item in snapshots if snapshot_kind(item) == CHINALIFE_YEARS), None)
         catalogs = [item for item in snapshots if snapshot_kind(item) in ('aia-catalog', CHINALIFE_CATALOG)]
         for catalog in catalogs:
@@ -199,7 +201,8 @@ def _dividend_scopes(snapshots, company_id, identities, product, series_name, re
     periods = defaultdict(list)
     repeated_cumulative = {}
     for source, association, rows, matched in blocks:
-        for period, item in _dividend_items(source, association, rows, matched, product):
+        for period, item in _dividend_items(source, association, rows, matched, product,
+                                            official_product=official_product):
             period_kind, year = period
             if start_year is not None and period_kind == 'annual' and not start_year <= year <= end_year:
                 continue
@@ -281,7 +284,8 @@ class CompanyMaterialCoverage:
         self.solvency_reports = solvency_reports if solvency_reports is not None else {}
 
     def read(self, company_id, *, categories=None, product_id=None, series_name=None, report_year=None,
-             report_period=None, dividend_snapshot_id=None, start_year=None, end_year=None, load_snapshots=None):
+             report_period=None, dividend_snapshot_id=None, start_year=None, end_year=None, load_snapshots=None,
+             official_product=False):
         company = next((item for item in self.companies.list() if item['id'] == company_id), None)
         if company is None:
             raise CompanyNotFoundError(company_id)
@@ -329,7 +333,8 @@ class CompanyMaterialCoverage:
                                                 series_name=series_name))
                 scopes.extend(_dividend_scopes(snapshots, company_id, identities,
                                                selected[0] if product_id is not None else None,
-                                               series_name, report_year, start_year, end_year))
+                                               series_name, report_year, start_year, end_year,
+                                               official_product=official_product))
             except DividendHistoryUnavailable as error:
                 scopes.append(_scope('official_dividend_rates', 'dividend', 'disclosure_cell',
                                      report_year=report_year, status='unavailable',
