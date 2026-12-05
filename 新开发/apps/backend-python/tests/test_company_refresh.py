@@ -104,15 +104,17 @@ class CompanyRefreshTests(unittest.IsolatedAsyncioTestCase):
         recovery = []
         url = 'https://example.test/public-notice'
         body = b'<html>test notice</html>'
+        next_body = body
+        healthy = False
 
         async def process(company_row, category, publish, retry):
             recovery.append(retry)
             self.assertEqual(company_row['id'], company['id'])
             record = SourceObservation(category=category, source='notice', source_scope='test', source_url=url,
-                                       fetched_at=datetime.now(timezone.utc), unit='notice', body=body,
+                                       fetched_at=datetime.now(timezone.utc), unit='notice', body=next_body,
                                        content_type='text/html', facts={'name': name})
             await publish(record)
-            failures = [{'reason': 'timeout', 'target': 'https://example.test/second'}] if not retry else []
+            failures = [{'reason': 'timeout', 'target': 'https://example.test/second'}] if not (healthy or retry) else []
             return {'failures': failures}
 
         upstream.refresh = SimpleNamespace(process=process)
@@ -140,4 +142,18 @@ class CompanyRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retry['status'], 'completed')
         self.assertEqual(recovery, [{}, {'targets': ['https://example.test/second']}])
         version, = upstream.versions(company['id'])
+        self.assertEqual((await upstream.original(company['id'], version['id']))['body'], body)
+
+        scheduler = CompanyRefresh(None, upstream, product, enabled=True)
+        scheduler.plans = lambda issuer: {'legal_entity': url} if issuer['id'] == company['id'] else {}
+        healthy = True
+        for revision in (1, 2):
+            next_body = f'<html>revision {revision}</html>'.encode()
+            await scheduler.enqueue('legal_entity', f'round-{revision}')
+            scheduled = tasks.latest_source_refresh(company['id'], 'legal_entity')
+            self.assertEqual((await finish(scheduled))['status'], 'completed')
+            current, = [row for row in upstream.versions(company['id']) if row['current']]
+            self.assertEqual(current['sha256'], sha256(next_body).hexdigest())
+        self.assertEqual(len(upstream.versions(company['id'])), 3)
+        self.assertEqual(upstream.reviews.list(company['id']), [])
         self.assertEqual((await upstream.original(company['id'], version['id']))['body'], body)

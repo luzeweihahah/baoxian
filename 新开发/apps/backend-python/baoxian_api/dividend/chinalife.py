@@ -114,9 +114,10 @@ def _rates(data, option, year, remark, frame_url):
 class ChinaLifeDividendHistoryProcessor:
     """Persist the official options and only the caller's selected (product code, year) details."""
 
-    def __init__(self, store, storage, client, *, wait_for_domain=None):
+    def __init__(self, store, storage, client, *, wait_for_domain=None, retry=None):
         self.store, self.storage, self.client = store, storage, client
         self.wait_for_domain = wait_for_domain
+        self.retry = retry
 
     async def process(self, company_id, selections, *, discover=False):
         if type(company_id) is not int or company_id <= 0:
@@ -133,7 +134,10 @@ class ChinaLifeDividendHistoryProcessor:
         receipt = {'companyId': company_id, 'catalog': None, 'years': None, 'snapshots': [], 'failures': []}
 
         async def fetch(url, **options):
-            return await _get(self.client, url, wait=self.wait_for_domain, **options)
+            async def request():
+                return await _get(self.client, url, wait=self.wait_for_domain, **options)
+
+            return await self.retry(request) if self.retry else await request()
 
         try:
             url, frame, headers, remark = await _component(fetch)

@@ -195,7 +195,7 @@ class CompanyProfile(MySQLCompanyService):
             raise CompanyProfileUnavailable(CompanyProfileUnavailable.message) from error
         return cursor.fetchall()
 
-    async def publish(self, company_id, company_name, source, body, facts):
+    async def publish(self, company_id, company_name, source, body, facts, *, publish_observation=None):
         """Publish a reviewed projection of one original in an atomic MySQL batch."""
         source = _source_record(source, body, company_name=company_name)
         identity_source = {key: value for key, value in source.items() if key != 'capturedAt'}
@@ -232,8 +232,9 @@ class CompanyProfile(MySQLCompanyService):
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)''', row)
                 ids.append(cursor.lastrowid)
+            result = publish_observation(cursor) if publish_observation else ids
             connection.commit()
-        return ids
+        return result
 
     def _check_name(self, cursor, company_id, name, *, lock=False):
         if self._get_company(cursor, company_id, lock=lock)['name'] != name:

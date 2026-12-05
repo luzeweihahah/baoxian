@@ -1,4 +1,4 @@
-"""Queue an explicitly selected legacy capture for company evidence migration."""
+"""Import company captures or assign and replay an upstream business exception."""
 
 import argparse
 import asyncio
@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from .company_materials import RetainedSolvencyReports
 from .company_upstream import CompanyUpstream, SourceObservation
+from .company_upstream_reviews import CompanyUpstreamReviews
 from .queue import BullMQTaskQueue
 from .storage import MinioStorage
 from .tasks import MySQLTaskService
@@ -77,8 +78,13 @@ def solvency_observations(root, company_id):
 
 
 async def _run(args, env):
-    load = manifest_observations if args.command == 'import-manifest' else solvency_observations
-    observations = list(load(args.capture, args.company_id))
+    if args.command in ('review-list', 'review-assign'):
+        reviews = CompanyUpstreamReviews(MySQLTaskService(env['CRAWL_DATABASE_URL']))
+        if args.command == 'review-assign':
+            if any(not value.strip() or len(value) > 64 for value in (args.assignee, args.operator)):
+                raise ValueError('operator and assignee must be nonempty and at most 64 characters')
+            await asyncio.to_thread(reviews.assign, args.company_id, args.review_id, args.assignee, args.operator)
+        return await asyncio.to_thread(reviews.list, args.company_id)
     queue = BullMQTaskQueue(env['REDIS_URL'], env.get('CRAWL_QUEUE_NAME', '').strip() or 'crawl')
     try:
         product_url, crawl_url = env['DATABASE_URL'], env['CRAWL_DATABASE_URL']
@@ -86,7 +92,15 @@ async def _run(args, env):
         storage = MinioStorage(env['MINIO_ENDPOINT'], int(env.get('MINIO_PORT', '9000')),
                                env.get('MINIO_USE_SSL', 'false').lower() == 'true',
                                env['MINIO_ACCESS_KEY'], env['MINIO_SECRET_KEY'], env['MINIO_BUCKET'])
-        task = await CompanyUpstream(product_url, tasks, storage).submit(args.company_id, observations)
+        upstream = CompanyUpstream(product_url, tasks, storage)
+        if args.command == 'review-replay' and args.capture is None:
+            task = await upstream.replay_source(args.company_id, args.review_id, operator=args.operator,
+                                                note=args.note, request_id=args.request_id)
+        else:
+            load = solvency_observations if args.command == 'import-solvency' else manifest_observations
+            observations = list(load(args.capture, args.company_id))
+            replay = (args.review_id, args.operator, args.note) if args.command == 'review-replay' else None
+            task = await upstream.submit(args.company_id, observations, replay=replay)
         return {'taskId': task['id'], 'status': task['status'], 'sourceCount': len(task['units'])}
     finally:
         await queue.close()
@@ -99,6 +113,18 @@ def main():
         command = commands.add_parser(name)
         command.add_argument('company_id', type=int)
         command.add_argument('capture', type=Path)
+    for name in ('review-list', 'review-assign', 'review-replay'):
+        command = commands.add_parser(name)
+        command.add_argument('company_id', type=int)
+        if name != 'review-list':
+            command.add_argument('review_id', type=int)
+            command.add_argument('--operator', required=True)
+        if name == 'review-assign':
+            command.add_argument('--assignee', required=True)
+        if name == 'review-replay':
+            command.add_argument('capture', type=Path, nargs='?')
+            command.add_argument('--note', required=True)
+            command.add_argument('--request-id', default='')
     print(json.dumps(asyncio.run(_run(parser.parse_args(), os.environ)), ensure_ascii=False, indent=2))
 
 

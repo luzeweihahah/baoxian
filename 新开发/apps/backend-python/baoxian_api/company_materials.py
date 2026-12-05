@@ -149,6 +149,7 @@ class CompanyMaterialsResult(BaseModel):
     dividend_statistics: dict | None = None
     dossier_coverage: dict | None = None
     upstream_versions: list[dict] | None = None
+    upstream_reviews: list[dict] | None = None
 
 
 @lru_cache(maxsize=32)
@@ -500,10 +501,14 @@ class CompanyMaterials:
             versions = [version for version in versions if _matches_upstream(version, query)]
             for version in versions:
                 version['original_url'] = f"{base}/upstream-originals/{version['id']}"
-        gaps = []
+        gaps, reviews = [], []
+        if self.upstream is not None and self.upstream.reviews is not None:
+            reviews = await asyncio.to_thread(self.upstream.reviews.list, company_id)
+        resolved = {review['id'] for review in reviews if review['status'] == 'resolved'}
         if self.upstream is not None and self.upstream.tasks is not None:
             failures = await asyncio.to_thread(self.upstream.tasks.company_upstream_gaps, company_id)
-            gaps = [dict(gap, company_id=company_id) for gap in failures if _matches_upstream(gap, query)]
+            gaps = [dict(gap, company_id=company_id) for gap in failures
+                    if gap.get('review_id') not in resolved and _matches_upstream(gap, query)]
         coverage = await asyncio.to_thread(self._read_coverage, company_id, query, load_snapshots, versions, gaps)
         citations = _coverage_citations(coverage, base)
         company = dict(id=company_id, name=coverage['company_name'])
@@ -545,10 +550,19 @@ class CompanyMaterials:
                      status='partial' if gap['state'] == 'partial_failed' else 'failed', items=[],
                      scope=dict(source_scope=gap['source_scope'], report_period=gap['report_period']),
                      evidence=dict(task_id=gap['task_id'], source_url=gap.get('target') or gap['source_url'],
-                                   reason=gap['reason']))
+                                   reason=gap['reason'], **({'review_id': gap['review_id']} if gap.get('review_id') else {})))
                 for gap in gaps if not gap.get('candidate')
             )
             upstream['upstream_versions'] = versions
+            if self.upstream.reviews is not None:
+                upstream['upstream_reviews'] = [
+                    dict({key: review[key] for key in ('id', 'status', 'task_id', 'kind', 'scope')},
+                         evidence={key: review['evidence'][key] for key in ('reason', 'sha256', 'fetched_at', 'fields')
+                                   if key in review['evidence']})
+                    for review in reviews if _matches_upstream(review['scope'], query)
+                    and (saved is None or review['task_id'] == saved['taskId']
+                         or any(failure.get('review_id') == review['id'] for failure in saved['failures']))
+                ]
         return CompanyMaterialsResult(company=company, coverage=coverage, product_archive=archive, receipt=receipt,
                                       citations=_unique_citations(company_id, citations), **dossier,
                                       **upstream).model_dump(mode='json', exclude_unset=True)

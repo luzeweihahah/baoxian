@@ -13,15 +13,16 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from .company_disclosures import (
     AiaCompanyDisclosures, ChinaLifeCompanyDisclosures, AXACompanyDisclosures,
     china_listing, china_pdf_url,
 )
-from .company_profile import CompanyProfile
 from .company_registry import CompanyRegistry, REGISTRATIONS, domain_matches, official_host
 from .company_securities_filing import TITLE, filing_period, read_securities_filing
 from .company_upstream import SourceObservation
+from .company_upstream_reviews import REASONS
 from .dividend.acquisition import SOURCE_URLS
 from .official_catalog import CatalogReader
 from .tasks import upstream_fingerprint
@@ -52,6 +53,7 @@ CHINA_REPORTS = (
     'https://www.e-chinalife.com/tzzgx/tzzgx/dqbg/jb/',
 )
 REGISTRY = {row.legal_name: row.domains for row in REGISTRATIONS}
+INVALID_PDF = {'format', 'empty', 'archive_pdf_unconfirmed', 'unconfirmed_source_pdf'}
 
 
 def _allowed(url, hosts):
@@ -80,7 +82,6 @@ def _observation(category, source, url, key, body, mime, facts, *, coverage=None
 class CompanyRefresh:
     def __init__(self, gateway, upstream, product_url, *, enabled):
         self.gateway, self.upstream, self.enabled = gateway, upstream, enabled
-        self.profile = CompanyProfile(product_url, upstream.storage)
 
     async def schedule(self, queue):
         for category, minutes in SOURCES.items():
@@ -120,7 +121,8 @@ class CompanyRefresh:
             previous = await asyncio.to_thread(self.upstream.tasks.latest_source_refresh, company['id'], category)
             if previous and previous['status'] in {'queued', 'running'}:
                 continue
-            if previous and previous['status'] in {'failed', 'partial_failed'} and not previous['parent_task_id']:
+            if (previous and previous['status'] in {'failed', 'partial_failed'} and
+                    not previous['parent_task_id'] and not previous.get('review_only')):
                 await self.upstream.tasks.retry_failed(previous['id'])
                 continue
             source = dict(category=category, source='scheduled_company_source', source_scope=category,
@@ -189,12 +191,22 @@ class CompanyRefresh:
                     continue
                 if handled is not None:
                     handled.add(target)
-                report = await adapter.acquire(candidate['candidateId'])
+                try:
+                    report = await adapter.acquire(candidate['candidateId'])
+                except Exception as error:
+                    yield {'reason': type(error).__name__, 'target': target,
+                           'report_period': candidate['reportPeriod'], 'candidate': candidate}
+                    continue
                 original = report['original']
-                if not original or not report['facts']:
+                if not original:
+                    kind = next((REASONS[issue['reason']] for issue in report['issues']
+                                 if issue['reason'] in REASONS), None)
+                    if any(issue['reason'] in INVALID_PDF for issue in report['issues']):
+                        kind = 'original_integrity'
                     yield {'reason': 'solvency_report_unavailable', 'target': target,
                            'report_period': candidate['reportPeriod'], 'candidate': candidate,
-                           'issues': report['issues']}
+                           'record_key': candidate['version'], 'issues': report['issues'], 'review_kind': kind,
+                           'source': original}
                     continue
                 body = Path(folder, original['path']).read_bytes()
                 receipt = {key: report[key] for key in ('companyId', 'status', 'issues', 'facts')}
@@ -204,7 +216,7 @@ class CompanyRefresh:
                 )}
                 receipt['original'] = {key: original[key] for key in ('url', 'finalUrl', 'sha256', 'sizeBytes')}
                 shareholders = report['facts'].pop('shareholders', [])
-                if shareholders:
+                if shareholders and not report['issues']:
                     try:
                         yield await self._profile(company, 'shareholding', 'official_solvency_shareholders',
                                                   original['finalUrl'], candidate['version'] + ':' + candidate['reportPeriod'],
@@ -218,7 +230,8 @@ class CompanyRefresh:
                                    candidate['version'], body, 'application/pdf', {'solvency_receipt': receipt},
                                    period=candidate['reportPeriod'],
                                    provenance={'disclosed_on': candidate['disclosedOn'],
-                                               'listing_url': candidate['disclosure']['url']})
+                                               'listing_url': candidate['disclosure']['url'], 'discovery_target': target,
+                                               'solvency_candidate': dict(receipt['candidate'], candidateId=candidate['candidateId'])})
 
     async def securities(self, company, targets=(), handled=None):
         hosts = REGISTRY[company['name']]
@@ -245,6 +258,7 @@ class CompanyRefresh:
                 if handled is not None:
                     handled.add(target)
                 url = target
+                source = {}
                 try:
                     if not urlsplit(url).path.lower().endswith('.pdf'):
                         article = await self._page(url, hosts)
@@ -254,9 +268,13 @@ class CompanyRefresh:
                     issuer = dict(company, securitiesCode='601628')
                     report = await asyncio.to_thread(read_securities_filing, issuer, period, source, body)
                 except Exception as error:
-                    yield {'reason': f'securities_report:{error}', 'target': target, 'report_period': period}
+                    kind = REASONS.get(str(error))
+                    if isinstance(error, PdfReadError) or str(error) in INVALID_PDF:
+                        kind = 'original_integrity'
+                    yield {'reason': f'securities_report:{error}', 'target': target, 'report_period': period,
+                           'record_key': 'full_report', 'review_kind': kind, 'source': source}
                     continue
-                if report['shareholders']:
+                if report['shareholders'] and not report['issues'] and not report['missing_fields']:
                     try:
                         yield await self._profile(company, 'shareholding', 'issuer_shareholders', final, period,
                                                   body, 'application/pdf', report['shareholders'], published=row['date'])
@@ -264,7 +282,8 @@ class CompanyRefresh:
                         yield {'reason': f'shareholder_publication:{error}', 'target': target}
                 yield _observation('securities_quarterly_report', 'official_securities_filings', final,
                                    'full_report', body, 'application/pdf', {'securities_filing': report},
-                                   period=period, provenance={'listing_url': listing_url, 'disclosed_on': row['date']})
+                                   period=period, provenance={'listing_url': listing_url, 'disclosed_on': row['date'],
+                                                              'discovery_target': target})
 
     async def catalog(self, company):
         adapter = CompanyRegistry(self.gateway).catalog_for(company, [])
@@ -296,7 +315,7 @@ class CompanyRefresh:
         evidence = dict(kind='regulator' if source.startswith('nfra_') else 'insurer', url=url,
                         capturedAt=observation.fetched_at.isoformat(), sha256=sha256(body).hexdigest(),
                         contentType=mime, publishedOn=published)
-        await self.profile.publish(company['id'], company['name'], evidence, body, facts)
+        observation.provenance['profile_evidence'] = evidence
         return observation
 
     async def legal_entities(self, company):
@@ -310,17 +329,28 @@ class CompanyRefresh:
         if not ids:
             raise ValueError('nfra_legal_entity_notice_not_found')
         for doc_id in ids:
-            detail = await self._page(NFRA_DETAIL + doc_id, ('www.nfra.gov.cn',))
-            data = json.loads(detail['html'])['data']
-            links = [item['urlOtherName'] for item in data['attachmentInfoVOList']
-                     if '保险机构法人名单' in item['title'] and item['title'].lower().endswith('.pdf')]
-            if len(links) != 1:
-                yield 'nfra_legal_entity_attachment_unconfirmed:' + doc_id
+            target = NFRA_DETAIL + doc_id
+            try:
+                detail = await self._page(target, ('www.nfra.gov.cn',))
+                data = json.loads(detail['html'])['data']
+                links = [item['urlOtherName'] for item in data['attachmentInfoVOList']
+                         if '保险机构法人名单' in item['title'] and item['title'].lower().endswith('.pdf')]
+                if len(links) != 1:
+                    yield {'reason': 'nfra_legal_entity_attachment_unconfirmed', 'target': target, 'record_key': doc_id}
+                    continue
+                target = urljoin(NFRA, links[0])
+                url, body = await self._pdf(target, ('www.nfra.gov.cn',))
+                facts = await asyncio.to_thread(nfra_facts, body, company['name'])
+            except Exception as error:
+                kind = REASONS.get(str(error))
+                if isinstance(error, PdfReadError) or str(error) in INVALID_PDF:
+                    kind = 'original_integrity'
+                yield {'reason': str(error) if isinstance(error, ValueError) else type(error).__name__,
+                       'target': target, 'record_key': doc_id, 'review_kind': kind}
                 continue
-            url, body = await self._pdf(urljoin(NFRA, links[0]), ('www.nfra.gov.cn',))
-            facts = await asyncio.to_thread(nfra_facts, body, company['name'])
             if not facts:
-                yield 'nfra_legal_entity_row_unconfirmed:' + doc_id
+                yield {'reason': 'nfra_legal_entity_row_unconfirmed', 'target': url, 'record_key': doc_id,
+                       'source': {'sha256': sha256(body).hexdigest()}}
                 continue
             yield await self._profile(company, 'legal_entity', 'nfra_legal_entities', url, doc_id, body,
                                       'application/pdf', facts, published=data['publishDate'][:10])
@@ -341,7 +371,8 @@ class CompanyRefresh:
                 page = await self._page(url, REGISTRY[AXA])
                 facts = institution_facts(page['html'], company['name'])
                 if not facts:
-                    yield {'reason': 'institution_notice_unresolved', 'target': url}
+                    yield {'reason': 'institution_notice_unresolved', 'target': url,
+                           'record_key': urlsplit(url).path, 'source': {'sha256': sha256(_body(page)).hexdigest()}}
                     continue
                 yield await self._profile(company, 'institution_event', 'official_license_notices', page['url'],
                                           urlsplit(url).path, _body(page), 'text/html', facts)
@@ -370,7 +401,8 @@ class CompanyRefresh:
                                    coverage={'unit': 'disclosure_row', 'observed_count': len(cells),
                                              'declared_total': None, 'status': 'coverage_unknown'})
             except Exception as error:
-                yield {'reason': f'dividend_report:{error}', 'target': url, 'report_period': period}
+                yield {'reason': f'dividend_report:{error}', 'target': url, 'report_period': period,
+                       'record_key': 'anniversary_disclosure', 'review_kind': REASONS.get(str(error))}
 
 
 def nfra_facts(body, name):

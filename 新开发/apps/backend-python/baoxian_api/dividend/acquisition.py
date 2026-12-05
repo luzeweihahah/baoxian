@@ -47,8 +47,11 @@ class DividendAcquisition:
             return await identity(await self.company(company_id))
 
         async def limited_fetch(url, payload):
-            await wait_for_domain(urlsplit(url).netloc)
-            return await fetch(url, payload)
+            async def request():
+                await wait_for_domain(urlsplit(url).netloc)
+                return await fetch(url, payload)
+
+            return await gateway.retry_transport(request)
 
         async def wait_for_domain(host):
             await limiter.wait(host, DEFAULTS['domainIntervalMs'])
@@ -56,7 +59,7 @@ class DividendAcquisition:
         self.aia = AiaDividendHistoryProcessor(store.publish, storage, read_identity,
                                                fetch=limited_fetch, read_terms=identity.read_terms)
         self.china_life = ChinaLifeDividendHistoryProcessor(store, storage, gateway.client,
-                                                           wait_for_domain=wait_for_domain)
+                                                           wait_for_domain=wait_for_domain, retry=gateway.retry_transport)
 
     async def company(self, company_id):
         row = next((row for row in await asyncio.to_thread(self.store.list) if row['id'] == company_id), None)

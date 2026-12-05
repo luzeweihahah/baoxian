@@ -16,7 +16,6 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from .company_gateway import CompanyHttpError, CompanyHttpGateway
-from .downloader import download_pdf
 
 PROFILE_URL = 'https://www.aia.com.cn/zh-cn/gongkaixinxipilou/jibenxinxi/gongsigaikuang.jibenxinxi'
 SOLVENCY_URL = 'https://www.aia.com.cn/zh-cn/gongkaixinxipilou/zhuanxiangxinxi/changfunengli'
@@ -420,9 +419,7 @@ class _OfficialCompanyDisclosures:
 
     async def _acquire_report(self, candidate, result):
         url = candidate['url']
-        settings = await asyncio.to_thread(self.gateway.settings)
-        await self.gateway.wait_for_domain(urlsplit(url).netloc, settings['domainIntervalMs'])
-        download = await download_pdf(url, client=self.gateway.client, timeout_ms=settings['requestTimeoutMs'])
+        download = await self.gateway.fetch_pdf(url, allow_archive=False)
         if not download['ok']:
             result['issues'] = [{'reason': download['reason'], 'message': download['message']}]
             return
