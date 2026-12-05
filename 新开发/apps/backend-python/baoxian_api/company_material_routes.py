@@ -4,15 +4,16 @@ import asyncio
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import Path, Query, Response
+from fastapi import Path, Query, Request, Response
 
 from .company_materials import CompanyMaterialsQuery, CompanyMaterialsResult, MATERIALS_PATH, PositiveId
 
 
 def mount_company_materials(router, service):
     @router.get(MATERIALS_PATH, response_model=CompanyMaterialsResult, response_model_exclude_unset=True)
-    async def get_company_materials(company_id: PositiveId, query: Annotated[CompanyMaterialsQuery, Query()]):
-        return await service.read(company_id, query)
+    async def get_company_materials(company_id: PositiveId, query: Annotated[CompanyMaterialsQuery, Query()],
+                                    request: Request):
+        return await service.read(company_id, query, principal=request.state.principal)
 
     @router.get(MATERIALS_PATH + '/originals/{document_id}')
     async def get_company_material_original(company_id: PositiveId, document_id: PositiveId):

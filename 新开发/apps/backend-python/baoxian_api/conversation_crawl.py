@@ -11,7 +11,7 @@ from fastapi import APIRouter, Path, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .identity import TenantPrincipal
+from .identity import TenantPrincipal, tenant_owner_key
 from .products import ProductNotFoundError
 from .tasks import CompanySubmission, QueueUnavailableError, TaskNotFoundError, TaskSubmissionConflictError
 
@@ -109,10 +109,6 @@ def _key(*values):
     return sha256(json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode('utf8')).hexdigest()
 
 
-def _owner_key(principal):
-    return _key(principal.tenant_id, principal.principal_id)
-
-
 class TenantCrawlAccess:
     def __init__(self, tasks, companies, products, writers, *, credentials=None):
         self.tasks, self.companies, self.products = tasks, companies, products
@@ -145,7 +141,7 @@ class TenantCrawlAccess:
             raise CrawlError(403, 'crawl_write_forbidden', '当前客户端无权发起采集任务')
         product_ids = sorted(set(product_ids))
         submission = CompanySubmission(
-            _owner_key(principal),
+            tenant_owner_key(principal),
             _key(principal.tenant_id, principal.principal_id, principal.client_id, 'company_documents', request_id),
             _key(product_ids),
         )
@@ -183,7 +179,7 @@ class TenantCrawlAccess:
         if not self._active(principal):
             raise CrawlError(403, 'crawl_forbidden', '此入口需要有效的租户客户端凭证')
         try:
-            return _company_receipt(self.tasks.get(task_id, owner_key=_owner_key(principal)))
+            return _company_receipt(self.tasks.get(task_id, owner_key=tenant_owner_key(principal)))
         except TaskNotFoundError as error:
             raise CrawlError(404, 'task_not_found', '采集任务不存在') from error
 

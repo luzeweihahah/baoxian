@@ -27,7 +27,7 @@ from .conversation_materials import ProductDocumentRead
 from .dividend.queries import DividendHistoryUnavailable
 from .illustration import Conditions, RateConditions
 from .illustration_tools import CALCULATION_REPLY, calculation_definitions, calculation_inputs
-from .identity import TenantPrincipal
+from .identity import ManagementPrincipal, TenantPrincipal
 from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
 from .products import ProductNotFoundError
 from .quote_cases import CaseError, Revision
@@ -373,7 +373,8 @@ class ConversationService(ConversationStore):
                 crawl_tasks = self.crawl_access.for_turn(self.principal, turn_id)
             tools = ConversationTools(products, read, lookup, product_id, conditions,
                                       read_rates=read_rates, crawl_tasks=crawl_tasks, documents=self.documents,
-                                      case_context=case_context, company_materials=self.company_materials)
+                                      case_context=case_context, company_materials=self.company_materials,
+                                      principal=self.principal if self.profile else ManagementPrincipal())
             if data.product_id is not None:
                 tools.select(data.product_id)
             receipt = dict(conversation_id=key, turn_id=turn_id, request_id=data.request_id,
@@ -411,11 +412,12 @@ class ConversationService(ConversationStore):
 
 class ConversationTools:
     def __init__(self, products, read, lookup, product_id, conditions, *, read_rates=None, crawl_tasks=None,
-                 documents=None, case_context=None, company_materials=None):
+                 documents=None, case_context=None, company_materials=None, principal=ManagementPrincipal()):
         self.business = InsuranceService(products, read, lookup, read_rates=read_rates, documents=documents)
         self.read_rates = read_rates
         self.crawl_tasks = crawl_tasks
         self.company_materials = company_materials
+        self.principal = principal
         self.documents = documents
         self.crawl_submissions = []
         self.product_id, self.conditions = product_id, conditions
@@ -511,7 +513,7 @@ class ConversationTools:
         except ValidationError:
             return {'code': 'validation_error', 'error': '请提供有效的法人 ID 和资料范围。'}
         try:
-            result = asyncio.run(self.company_materials.read(request.company_id, request.query))
+            result = asyncio.run(self.company_materials.read(request.company_id, request.query, principal=self.principal))
         except (CompanyNotFoundError, ProductNotFoundError, TaskNotFoundError):
             return {'code': 'not_found', 'error': '所选法人、产品或补采回执不存在。'}
         except DividendHistoryUnavailable:

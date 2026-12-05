@@ -11,7 +11,9 @@ from fastapi.testclient import TestClient
 from baoxian_api.app import create_app
 from baoxian_api.company_dossier import RetainedSecuritiesFilings
 from baoxian_api.company_materials import CompanyMaterials, RetainedSolvencyReports
-from baoxian_api.insurance_conversation import ConversationService
+from baoxian_api.conversation_crawl import TenantCrawlAccess
+from baoxian_api.identity import TenantPrincipal, tenant_owner_key
+from baoxian_api.insurance_conversation import ConversationService, ConversationTools
 from baoxian_api.tasks import TaskNotFoundError
 from test_dividend_queries import COMPANY_ID, DividendProducts, HistoryFixture, companies
 from test_insurance_conversation import ControlledRunner, lookup, read
@@ -69,11 +71,14 @@ def query_services():
     )
     documents.storage = SimpleNamespace(get=AsyncMock(return_value={'body': ORIGINAL}))
     tasks = Mock()
+    owner_key = tenant_owner_key(TenantPrincipal(tenant_id='A', principal_id='person-a', client_id='workbuddy'))
+
     receipt = dict(id=4, type='company_documents', status='completed', config={'private': True},
                    scope=dict(company={'id': COMPANY_ID}, acquisition={'categories': ['clause'], 'source': 'official_documents'},
-                              products=[{'id': 1}], _insuranceSubmission={'owner_key': 'private'}))
-    def get_task(task_id):
-        if task_id != 4:
+                              products=[{'id': 1}], _insuranceSubmission={'owner_key': owner_key}))
+    def get_task(task_id, *, owner_key=None):
+        allowed_owner = receipt['scope']['_insuranceSubmission']['owner_key']
+        if task_id != 4 or owner_key not in (None, allowed_owner):
             raise TaskNotFoundError(task_id)
         return receipt
 
@@ -244,6 +249,67 @@ class CompanyMaterialsQueryTests(unittest.TestCase):
             self.assertEqual(api.get(PATH, params={'categories': 'unknown'}).status_code, 400)
             self.assertEqual(api.get(PATH, headers={'Authorization': 'Bearer wrong'}).status_code, 401)
         tasks.create_company_task.assert_not_called()
+
+    def test_tenant_submission_receipt_uses_the_authenticated_owner(self):
+        products, documents, tasks, fixture = query_services()
+        products.list = lambda *, company_id: [products.get(1)] if company_id == COMPANY_ID else []
+        registry = SimpleNamespace(list=lambda: [
+            dict(id=COMPANY_ID, name=companies().list()[0]['name'], officialSiteUrl='https://example.test'),
+            dict(id=72, name='another company'),
+        ])
+        service = CompanyMaterials(registry, products, documents, tasks, fixture)
+        owner = TenantPrincipal(tenant_id='first', principal_id='owner', client_id='web')
+        other = TenantPrincipal(tenant_id='second', principal_id='owner', client_id='web')
+        peer = TenantPrincipal(tenant_id='first', principal_id='peer', client_id='web')
+        credentials = Mock()
+        credentials.resolve.side_effect = {'owner': owner, 'other': other, 'peer': peer}.get
+        receipts = {}
+
+        async def create(company, selected, *, submission):
+            receipt = dict(id=4, type='company_documents', status='queued',
+                           scope=dict(company=company, products=selected))
+            receipts[4] = (submission.owner_key, receipt)
+            return receipt
+
+        def get(task_id, *, owner_key=None):
+            stored_owner, receipt = receipts.get(task_id, (None, None))
+            if receipt is None or owner_key not in (None, stored_owner):
+                raise TaskNotFoundError(task_id)
+            return receipt
+
+        tasks.create_company_task = AsyncMock(side_effect=create)
+        tasks.replay_company_submission = AsyncMock(return_value=None)
+        tasks.get.side_effect = get
+        access = TenantCrawlAccess(tasks, registry, products, {'first': {'web'}}, credentials=credentials)
+        app = create_app(internal_api_token='test', company_materials=service,
+                         client_credentials=credentials, crawl_access=access)
+
+        with TestClient(app) as api:
+            response = api.post('/api/insurance/crawl-tasks', headers={'Authorization': 'Bearer owner'},
+                                json={'product_ids': [1], 'request_id': 'test-batch'})
+            self.assertEqual(response.status_code, 202, response.text)
+            task_id = response.json()['task_id']
+            params = {'receipt_id': task_id, 'categories': 'product_catalog'}
+            response = api.get(PATH, params=params, headers={'Authorization': 'Bearer owner'})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['receipt']['task_id'], task_id)
+            self.assertIn('clause', response.json()['receipt']['categories'])
+            self.assertEqual(api.get(PATH, params=params, headers={'Authorization': 'Bearer test'}).status_code, 200)
+            for token in ('other', 'peer'):
+                response = api.get(PATH, params=params, headers={'Authorization': f'Bearer {token}'})
+                self.assertEqual(response.status_code, 404, response.text)
+            self.assertEqual(api.get('/api/insurance/companies/72/materials', params=params,
+                                     headers={'Authorization': 'Bearer owner'}).status_code, 404)
+
+        for principal, available in ((owner, True), (peer, False), (None, False)):
+            tools = ConversationTools(products, read, lookup, None, {}, company_materials=service,
+                                      principal=principal)
+            result = tools._company_materials({
+                'company_id': COMPANY_ID, 'query': {'categories': ['product_catalog'], 'receipt_id': task_id},
+            })
+            self.assertEqual('receipt' in result, available)
+            if not available:
+                self.assertEqual(result['code'], 'not_found')
 
     def test_pinned_dividend_and_solvency_originals_are_exact_and_company_scoped(self):
         products, documents, tasks, fixture = query_services()

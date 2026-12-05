@@ -11,6 +11,7 @@ from threading import Lock
 from weakref import WeakValueDictionary
 
 from ..conversation_crawl import ConversationCrawlTasks, TenantCrawlAccess
+from ..identity import ManagementPrincipal
 from ..illustration import prepare_reader, read_external
 from ..insurance_conversation import ConversationTools, _json
 from ..insurance_gateway import GatewayReceipts, _PREFIX
@@ -85,11 +86,15 @@ class InsurancePlugin:
             return None
         return saved, root, adapter, admission.request_id, context, selection
 
-    def _crawl_tools(self, turn_id, binding):
+    def _crawl_tools(self, turn_id, principal):
         if self.crawl_access is None:
             return self.crawl_tasks
-        principal = self.store.crawl_principal(turn_id, binding)
         return self.crawl_access.for_turn(principal, turn_id)
+
+    def _turn_principal(self, turn_id, binding):
+        if self.store.profile:
+            return self.store.crawl_principal(turn_id, binding)
+        return ManagementPrincipal()
 
     def before_model(self, *, session_id, conversation_history, **fields):
         from gateway.platforms.api_server_authority_runs import run_projection
@@ -116,9 +121,11 @@ class InsurancePlugin:
                 if self.store.profile and row['case_context'] is not None:
                     case_context = json.loads(row['case_context'])
                 product_id, conditions = row['product_id'], json.loads(row['conditions'])
+            principal = self._turn_principal(turn_id, row)
             tools = ConversationTools(self.products, self.read, self.lookup, product_id, conditions,
-                                      crawl_tasks=self._crawl_tools(turn_id, row), documents=self.documents,
-                                      case_context=case_context, company_materials=self.company_materials)
+                                      crawl_tasks=self._crawl_tools(turn_id, principal), documents=self.documents,
+                                      case_context=case_context, company_materials=self.company_materials,
+                                      principal=principal)
             if run['product_id'] is not None:
                 tools.select(run['product_id'])
             self.store.prepare(turn_id, tools.receipt(), conversation_history[-1]['timestamp'])
@@ -157,10 +164,11 @@ class InsurancePlugin:
             calls = json.loads(run['tool_calls'])
             if calls and calls[0]['turn_id'] != call['turn_id']:
                 return _json({'error': '保险工具回合关联不一致'})
+            principal = self._turn_principal(turn_id, context)
             tools = ConversationTools(self.products, self.read, self.lookup,
                                       candidate['product_id'], candidate['conditions'], read_rates=self.read_rates,
-                                      crawl_tasks=self._crawl_tools(turn_id, context), documents=self.documents,
-                                      company_materials=self.company_materials,
+                                      crawl_tasks=self._crawl_tools(turn_id, principal), documents=self.documents,
+                                      company_materials=self.company_materials, principal=principal,
                                       case_context={field: candidate[field] for field in ('case_id', 'revision')}
                                       if candidate.get('case_id') else None)
             tools.candidates = candidate['candidates']

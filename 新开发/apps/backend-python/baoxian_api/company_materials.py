@@ -21,6 +21,8 @@ from .company_profile import CompanyProfile
 from .dividend.history import read_dividend_original
 from .dividend.queries import _read, validate_report_year
 from .documents import DocumentNotFoundError, DocumentOriginalIntegrityError
+from .identity import ManagementPrincipal
+from .products import MATERIAL_LABELS
 from .tasks import TaskNotFoundError
 
 
@@ -300,7 +302,13 @@ class CompanyMaterials:
                              series_name=query.series_name, report_year=query.report_year,
                              report_period=query.report_period, dividend_snapshot_id=query.dividend_snapshot_id)
 
-    async def read(self, company_id, query):
+    async def read(self, company_id, query, *, principal=ManagementPrincipal()):
+        saved = None
+        if query.receipt_id is not None:
+            if self.acquisition is None:
+                raise TaskNotFoundError(query.receipt_id)
+            saved = await self.acquisition.read(query.receipt_id, company_id=company_id, product_id=query.product_id,
+                                                principal=principal)
         coverage = await asyncio.to_thread(self._read_coverage, company_id, query)
         base = MATERIALS_PATH.format(company_id=company_id)
         citations = _coverage_citations(coverage, base)
@@ -311,12 +319,9 @@ class CompanyMaterials:
             archive = await self.archive.read(company_id, product_id=query.product_id)
             archive.pop('company')
             citations.extend(_archive_citations(archive, base, categories))
-        if query.receipt_id is not None:
-            if self.acquisition is None:
-                raise TaskNotFoundError(query.receipt_id)
-            saved = await self.acquisition.read(query.receipt_id, company_id=company_id, product_id=query.product_id)
+        if saved is not None:
             scope = saved['scope']
-            acquisition = scope['acquisition']
+            acquisition = scope.get('acquisition', {'source': 'official_documents', 'categories': list(MATERIAL_LABELS)})
             receipt = dict(task_id=saved['taskId'], company_id=company_id, status=saved['status'],
                            product_ids=[item['id'] for item in scope['products']],
                            source=acquisition['source'], categories=acquisition['categories'],

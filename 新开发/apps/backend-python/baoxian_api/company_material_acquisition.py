@@ -6,6 +6,7 @@ import json
 
 from .companies import CompanyNotFoundError
 from .company_registry import official_host
+from .identity import ManagementPrincipal, TenantPrincipal, tenant_owner_key
 from .products import MATERIAL_LABELS
 from .tasks import CompanySubmission, TaskNotFoundError
 
@@ -54,9 +55,14 @@ class CompanyMaterialAcquisition:
         )
         return await self._receipt(task)
 
-    async def _task(self, task_id):
-        task = await asyncio.to_thread(self.tasks.get, task_id)
-        if not task['scope'].get('acquisition'):
+    async def _task(self, task_id, principal):
+        if isinstance(principal, TenantPrincipal):
+            task = await asyncio.to_thread(self.tasks.get, task_id, owner_key=tenant_owner_key(principal))
+        elif isinstance(principal, ManagementPrincipal):
+            task = await asyncio.to_thread(self.tasks.get, task_id)
+        else:
+            raise TaskNotFoundError(task_id)
+        if task['type'] != 'company_documents' or not task['scope'].get('company'):
             raise TaskNotFoundError(task_id)
         return task
 
@@ -68,8 +74,8 @@ class CompanyMaterialAcquisition:
         )
         return {**task, 'taskId': task_id, 'sources': sources, 'failures': failures}
 
-    async def read(self, task_id, *, company_id=None, product_id=None):
-        task = await self._task(task_id)
+    async def read(self, task_id, *, company_id=None, product_id=None, principal=ManagementPrincipal()):
+        task = await self._task(task_id, principal)
         scope = task['scope']
         if (company_id is not None and scope['company']['id'] != company_id
                 or product_id is not None and not any(item['id'] == product_id for item in scope['products'])):
@@ -77,9 +83,9 @@ class CompanyMaterialAcquisition:
         return await self._receipt(task)
 
     async def retry_failed(self, task_id):
-        await self._task(task_id)
+        await self._task(task_id, ManagementPrincipal())
         return await self._receipt(await self.tasks.retry_failed(task_id))
 
     async def read_original(self, task_id, source_id):
-        await self._task(task_id)
+        await self._task(task_id, ManagementPrincipal())
         return await self.documents.get_task_material_original(task_id, source_id)
