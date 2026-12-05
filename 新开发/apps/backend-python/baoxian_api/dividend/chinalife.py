@@ -118,7 +118,7 @@ class ChinaLifeDividendHistoryProcessor:
         self.store, self.storage, self.client = store, storage, client
         self.wait_for_domain = wait_for_domain
 
-    async def process(self, company_id, selections):
+    async def process(self, company_id, selections, *, discover=False):
         if type(company_id) is not int or company_id <= 0:
             raise ValueError('company_id must be a positive local company ID')
         company = next((row for row in await asyncio.to_thread(self.store.list) if row['id'] == company_id), None)
@@ -127,7 +127,7 @@ class ChinaLifeDividendHistoryProcessor:
         if company['name'] != COMPANY:
             raise ValueError('dividend_company_not_chinalife')
         selected = list(selections)
-        if not selected or any(not isinstance(code, str) or not PRODUCT_CODE.fullmatch(code)
+        if (not selected and not discover) or any(not isinstance(code, str) or not PRODUCT_CODE.fullmatch(code)
                                or type(year) is not int or not 1000 <= year <= 9999 for code, year in selected):
             raise ValueError('select at least one official product code and four-digit year')
         receipt = {'companyId': company_id, 'catalog': None, 'years': None, 'snapshots': [], 'failures': []}
@@ -161,6 +161,8 @@ class ChinaLifeDividendHistoryProcessor:
             return {**receipt, 'status': 'failed'}
 
         by_code = {option['product_code']: option for option in options}
+        if discover:
+            selected = [(code, max(years)) for code in by_code]
         for code, year in dict.fromkeys(tuple(pair) for pair in selected):
             scope = {'productCode': code, 'reportYear': year}
             if code not in by_code or year not in years:

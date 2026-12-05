@@ -84,6 +84,7 @@ class CompanyUpstream(MySQLCompanyService):
         self.tasks = tasks
         self.storage = storage
         self.dividends = dividends
+        self.refresh = None
 
     async def _find_company(self, company_id):
         if type(company_id) is not int or company_id <= 0:
@@ -216,6 +217,9 @@ class CompanyUpstream(MySQLCompanyService):
             if not await asyncio.to_thread(self.tasks.start_company_upstream_unit, task_id, key):
                 return
             item = scope['upstreamSources'][key]
+            if 'live_refresh' in item:
+                await self._process_refresh(task_id, key, scope['company']['id'], item)
+                continue
             if 'dividend_request' in item:
                 await self._process_dividend(task_id, key, scope['company']['id'], item)
                 continue
@@ -231,6 +235,39 @@ class CompanyUpstream(MySQLCompanyService):
                     error = type(failure).__name__
             await asyncio.to_thread(self.tasks.finish_company_upstream_unit, task_id, key, error, result=result)
         await asyncio.to_thread(self.tasks.finish_company_upstream, task_id)
+
+    async def _process_refresh(self, task_id, key, company_id, item):
+        versions = []
+        snapshots = []
+
+        async def publish(observation):
+            row = observation.model_dump(mode='json')
+            row['sha256'] = sha256(observation.body).hexdigest()
+            row['size_bytes'] = len(observation.body)
+            await self.storage.put_if_absent(_object(row['sha256']), observation.body, observation.content_type)
+            await self._body(row, key)
+            version_id = await asyncio.to_thread(self._publish, company_id, task_id, row)
+            versions.append(dict(version_id=version_id, **{field: row[field] for field in
+                            ('category', 'source', 'source_scope', 'source_url', 'report_period',
+                             'unit', 'fetched_at', 'sha256')}))
+
+        try:
+            if self.refresh is None:
+                raise ValueError('company_source_refresh_unavailable')
+            company = await self._find_company(company_id)
+            result = await self.refresh.process(company, item['live_refresh'], publish, item.get('refresh_retry', {}))
+            failures = [{key: failure[key] for key in ('stage', 'productName', 'productCode', 'reportYear', 'reason',
+                                                       'target', 'report_period', 'candidate', 'issues', 'catalog_key', 'cursor', 'source_url')
+                         if key in failure} for failure in result['failures']]
+            snapshots = [snapshot['id'] for snapshot in
+                         [result.get('catalog'), result.get('years'), *result.get('snapshots', [])] if snapshot]
+        except Exception as error:
+            logging.getLogger(__name__).exception('公司资料增量更新失败 task=%s', task_id)
+            failures = [{'reason': str(error) if isinstance(error, ValueError) else type(error).__name__}]
+        state = ('partial_failed' if versions or snapshots else 'failed') if failures else 'completed'
+        await asyncio.to_thread(self.tasks.finish_company_upstream_unit, task_id, key,
+                                failures[0]['reason'][:255] if failures else None, state=state,
+                                result={'versions': versions, 'snapshot_ids': snapshots, 'failures': failures})
 
     async def _process_dividend(self, task_id, key, company_id, item):
         try:

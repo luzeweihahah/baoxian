@@ -73,14 +73,15 @@ class CompanyMaterialAcquisition:
             observed, failures = [], []
             for unit in task['units']:
                 item = sources[unit['unitKey']]
-                reference = {key: item[key] for key in (
+                reference = {key: item.get(key) for key in (
                     'category', 'source', 'source_scope', 'source_url', 'report_period', 'unit', 'fetched_at', 'sha256',
                 )}
                 result = task['scope']['upstreamResults'].get(unit['unitKey']) or {}
                 if result.get('snapshot_ids'):
                     observed.extend(dict(reference, snapshot_id=snapshot_id) for snapshot_id in result['snapshot_ids'])
-                elif unit['state'] == 'completed':
+                if result.get('version_id') is not None:
                     observed.append(dict(reference, version_id=result['version_id']))
+                observed.extend(result.get('versions', ()))
                 if unit['state'] in {'failed', 'partial_failed'}:
                     failures.extend({**reference, **failure} for failure in
                                     (result.get('failures') or [{'reason': unit['lastError']}]))

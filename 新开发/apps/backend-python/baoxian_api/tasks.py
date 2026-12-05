@@ -20,8 +20,19 @@ def upstream_fingerprint(value):
 def _retry_upstream_source(source, result):
     request = source.get('dividend_request')
     failures = result.get('failures', [])
-    if not request or not failures:
+    live = source.get('live_refresh')
+    if not failures or (not request and not live):
         return source
+    if live:
+        if all('productCode' in item and 'reportYear' in item for item in failures):
+            retry = {'selections': sorted({(item['productCode'], item['reportYear']) for item in failures})}
+        elif all('productName' in item for item in failures):
+            retry = {'names': sorted({item['productName'] for item in failures})}
+        elif all('target' in item for item in failures):
+            retry = {'targets': sorted({item['target'] for item in failures})}
+        else:
+            retry = {}
+        return dict(source, refresh_retry=retry)
     if all('productCode' in item and 'reportYear' in item for item in failures):
         selected = sorted({(item['productCode'], item['reportYear']) for item in failures})
         return dict(source, dividend_request={'selections': selected})
@@ -445,6 +456,16 @@ class MySQLTaskService(MySQLCompanyService):
 
         return await self._company_submission_receipt(await asyncio.to_thread(create))
 
+    def latest_source_refresh(self, company_id, category):
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT t.id,t.status,t.parent_task_id FROM crawl_task t JOIN crawl_task_unit u ON u.task_id=t.id "
+                "WHERE t.type=%s AND t.scope->'$.company.id'=%s "
+                "AND JSON_UNQUOTE(JSON_EXTRACT(t.scope, CONCAT('$.upstreamSources.\"',u.unit_key,'\".live_refresh')))=%s "
+                "ORDER BY t.id DESC LIMIT 1", (UPSTREAM_TASK, company_id, category),
+            )
+            return cursor.fetchone()
+
     def start_company_upstream(self, task_id):
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute("UPDATE crawl_task SET status='running',started_at=COALESCE(started_at,UTC_TIMESTAMP()),"
@@ -497,7 +518,8 @@ class MySQLTaskService(MySQLCompanyService):
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
                 "SELECT t.id,u.state,u.last_error,JSON_EXTRACT(t.scope, CONCAT('$.upstreamSources.\"',"
-                "u.unit_key,'\"')) AS source FROM crawl_task t JOIN crawl_task_unit u ON u.task_id=t.id "
+                "u.unit_key,'\"')) AS source, JSON_EXTRACT(t.scope, CONCAT('$.upstreamResults.\"',u.unit_key,"
+                "'\".failures')) AS failures,u.updated_at FROM crawl_task t JOIN crawl_task_unit u ON u.task_id=t.id "
                 "WHERE t.type=%s AND t.scope->'$.company.id'=%s AND u.state IN ('completed','partial_failed','failed') "
                 "ORDER BY t.id DESC,u.id DESC", (UPSTREAM_TASK, company_id),
             )
@@ -510,7 +532,12 @@ class MySQLTaskService(MySQLCompanyService):
                 continue
             seen.add(key)
             if row['state'] != 'completed':
-                gaps.append(dict(item, task_id=row['id'], reason=row['last_error'], state=row['state']))
+                fetched_at = item.get('fetched_at') or row['updated_at'].replace(tzinfo=timezone.utc).isoformat()
+                base = dict(item, task_id=row['id'], reason=row['last_error'], state=row['state'], fetched_at=fetched_at)
+                if item.get('live_refresh') and row['failures']:
+                    gaps.extend({**base, **failure} for failure in json.loads(row['failures']))
+                else:
+                    gaps.append(base)
         return gaps
 
     async def resume(self, task_id):

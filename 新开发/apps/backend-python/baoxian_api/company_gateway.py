@@ -45,7 +45,7 @@ class CompanyHttpGateway:
                     )
                 if not response.is_success:
                     raise CompanyHttpError(response.status_code)
-                return {'url': str(response.url) or url, 'html': response.text, 'contentType': response.headers.get('content-type', '')}
+                return {'url': str(response.url) or url, 'html': response.text, 'body': response.content, 'contentType': response.headers.get('content-type', '')}
             except CompanyHttpError as error:
                 if error.status < 500 or attempt == attempts - 1:
                     raise

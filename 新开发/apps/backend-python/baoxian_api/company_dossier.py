@@ -105,7 +105,7 @@ class CompanyDossier:
                      locator=fact.get('locator'), temporal_status=fact['temporalStatus'])
         return profile
 
-    def _read_quarters(self, company, query, base, cite, reports, solvency_failures):
+    def _read_quarters(self, company, query, base, cite, reports, solvency_failures, upstream_filings):
         company_id = company['id']
         if reports is None:
             retained, solvency_failures = self.solvency.scan(company_id)
@@ -122,17 +122,19 @@ class CompanyDossier:
             manifest_failed = True
         periods = ([row['candidate']['reportPeriod'] for row in reports]
                    + [period for row in discoveries for period in row['periods']]
-                   + [row['period'] for row in entries])
+                   + [row['period'] for row in [*entries, *upstream_filings]])
         start = query.start_period or query.report_period or min(periods, default=None)
         end = query.end_period or query.report_period or max(periods, default=None)
         if start is None:
             return [], manifest_failed, failures
-        filings = []
+        filings = list(upstream_filings)
         failed_filings = {}
         for entry in entries:
             if start <= entry['period'] <= end:
                 try:
-                    filings.append(self.securities.filing(company, entry))
+                    filing = self.securities.filing(company, entry)
+                    if all(item['original']['sha256'] != filing['original']['sha256'] for item in filings):
+                        filings.append(filing)
                 except (OSError, ValueError, LookupError, TypeError, PdfReadError, DocumentOriginalIntegrityError) as error:
                     logging.getLogger(__name__).warning('证券报告不可读 %s %s: %s', company_id, entry['period'], error)
                     failed_filings.setdefault(entry['period'], []).append(
@@ -152,7 +154,7 @@ class CompanyDossier:
                          fetched_at=report.get('capturedAt'), original_url=source['original_url'])
             for filing in quarter['securities_filings']:
                 source = filing['original']
-                source['original_url'] = f"{base}/securities-originals/{source['sha256']}"
+                source.setdefault('original_url', f"{base}/securities-originals/{source['sha256']}")
                 cite('securities_quarterly_report', report_period=quarter['period'], sha256=source['sha256'],
                      source_url=source['url'], original_url=source['original_url'])
             failures = failed_filings.get(quarter['period'], [])
@@ -160,13 +162,13 @@ class CompanyDossier:
                 quarter['securities_failures'] = failures
             stored = quarter['securities_filings']
             quarter['securities_status'] = (
-                'partial' if stored and (failures or any(row['missing_fields'] for row in stored))
+                'partial' if stored and (failures or any(row['missing_fields'] or row.get('issues') for row in stored))
                 else 'available' if stored else 'failed' if failures else 'coverage_unknown'
             )
         return quarters, manifest_failed, failures
 
     def read(self, company, query, base, *, load_snapshots=None, product=None, identities=None,
-             reports=None, solvency_failures=()):
+             reports=None, solvency_failures=(), upstream_filings=()):
         company_id = company['id']
         citations = []
 
@@ -175,7 +177,7 @@ class CompanyDossier:
 
         profile = self._read_profile(company_id, query.as_of, query.institution_key, base, cite)
         quarters, manifest_failed, solvency_failures = self._read_quarters(company, query, base, cite, reports,
-                                                                         list(solvency_failures))
+                                                                         list(solvency_failures), upstream_filings)
         analytics = CompanyDisclosureAnalytics(self.companies, self.dividend_history)
         try:
             dividends = analytics.read_dividends(company_id, query.start_year or query.report_year,

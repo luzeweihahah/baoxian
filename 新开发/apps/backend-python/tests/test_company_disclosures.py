@@ -122,7 +122,7 @@ class CompanyDisclosureTests(unittest.IsolatedAsyncioTestCase):
         with patch('baoxian_api.company_disclosures.PdfReader') as reader:
             reader.return_value.pages = [Mock(**{'extract_text.return_value': text}) for text in pages]
             result = await self.service.acquire(discovery['candidates'][0]['candidateId'])
-        self.assertEqual(result['status'], 'acquired')
+        self.assertEqual(result['status'], 'partial')
         self.assertEqual(result['candidate']['version'], 'corrected')
         core = result['facts']['coreSolvencyRatio']
         self.assertEqual((core['period'], core['value'], core['unit']), ('2026-Q3', '225.02', '%'))
@@ -191,5 +191,7 @@ class CompanyDisclosureTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((self.output / result['original']['path']).is_file())
         self.assertEqual(result['facts']['coreSolvencyRatio']['value'], '245.19')
         self.assertEqual(len(result['facts']['riskRatings']), 1)
-        self.assertEqual({issue['field'] for issue in result['issues']}, {'comprehensiveSolvencyRatio', 'riskRatings'})
+        self.assertEqual({issue['field'] for issue in result['issues']},
+                         {'comprehensiveSolvencyRatio', 'riskRatings', 'insuranceRevenue', 'netProfit',
+                          'totalAssets', 'netAssets', 'insuranceContractLiabilities'})
         self.read_result(result)

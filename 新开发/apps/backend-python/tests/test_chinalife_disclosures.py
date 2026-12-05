@@ -175,7 +175,8 @@ class ChinaLifeSolvencyTest(unittest.IsolatedAsyncioTestCase):
                     ]]
                     result = await service.acquire(candidate['candidateId'])
             facts = result['facts']
-            self.assertEqual(result['status'], 'acquired')
+            self.assertEqual(result['status'], 'partial')
+            self.assertEqual({issue['field'] for issue in result['issues']}, {'netAssets', 'insuranceContractLiabilities'})
             self.assertEqual([(fact['period'], fact['value']) for fact in facts['riskRatings']],
                              [('2026-Q1', 'AA'), ('2026-Q2', 'AA')])
             self.assertEqual(facts['coreSolvencyRatio']['value'], '156.29')

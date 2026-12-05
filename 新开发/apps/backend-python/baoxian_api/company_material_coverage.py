@@ -239,13 +239,26 @@ def _solvency_scopes(company_id, reports, report_period):
         verified = [report for report in versions.values()
                     if report['original'] and all(key in report['facts'] for key in
                                                  ('coreSolvencyRatio', 'comprehensiveSolvencyRatio'))]
-        current = max(reversed(verified), default=None, key=lambda report: (
-            report['candidate']['disclosedOn'], report['candidate']['version'] == 'corrected',
-            report.get('capturedAt', ''),
-        ))
+        ranks = {'original': 0, 'audited': 1, 'corrected': 2}
+
+        def priority(report):
+            candidate = report['candidate']
+            return (ranks.get(candidate['version'], -1), candidate['disclosedOn'] or '',
+                    report.get('capturedAt', ''))
+
+        current = max(reversed(verified), default=None, key=priority)
+        warnings = [
+            {'reason': 'preferred_solvency_version_incomplete', 'candidate': report['candidate'],
+             'resultPath': report['resultPath'], 'issues': report['issues']}
+            for report in versions.values()
+            if current is not None and report is not current and priority(report) > priority(current)
+            and report['status'] != 'acquired'
+        ]
         states = {'acquired': 'stored', 'partial': 'partial', 'acquisition_failed': 'failed'}
         yield _scope('official_solvency_reports', 'solvency', 'report_version', [
-            _item(states[report['status']], current=report is current, evidence=report)
+            _item(states[report['status']], current=report is current,
+                  evidence={**report, 'issues': [*report['issues'], *warnings]}
+                  if report is current and warnings else report)
             for report in versions.values()
         ], report_period=period, observed_count=sum(bool(report['original']) for report in versions.values()),
                      observed_at=max((report.get('capturedAt', '') for report in versions.values()), default='') or None)

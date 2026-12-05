@@ -2,6 +2,7 @@ import asyncio
 
 from bullmq import Worker
 
+from .company_refresh import REFRESH_JOB
 from .tasks import UPSTREAM_TASK
 
 
@@ -36,7 +37,7 @@ def create_dividend_worker(queue_name, redis_url, acquisition, company_lock):
     return Worker(queue_name, consume, {'connection': redis_url, 'concurrency': 1})
 
 
-def create_worker(queue_name, redis_url, tasks, processors, concurrency=1, company_lock=None, refresh_scheduler=None, schedule_service=None, worker_options=None):
+def create_worker(queue_name, redis_url, tasks, processors, concurrency=1, company_lock=None, refresh_scheduler=None, schedule_service=None, worker_options=None, source_refresh=None):
     async def consume(job, token):
         if job.name == 'task_state_recovery_check':
             await tasks.reconcile_worker_state()
@@ -45,6 +46,11 @@ def create_worker(queue_name, redis_url, tasks, processors, concurrency=1, compa
             if refresh_scheduler is None:
                 raise ValueError('尚未接入协会自动复查')
             await refresh_scheduler.check()
+            return
+        if job.name == REFRESH_JOB:
+            if source_refresh is None:
+                raise ValueError('尚未接入公司资料自动更新')
+            await source_refresh.enqueue(job.data.get('category'), job.id)
             return
         if job.name == 'scheduled_index':
             names = ('人寿保险', '年金保险', '健康保险', '意外伤害保险', '委托管理业务')

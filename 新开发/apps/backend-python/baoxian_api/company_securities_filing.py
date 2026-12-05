@@ -1,5 +1,7 @@
 """Read explicitly supplied securities filings with separate financial statement scopes."""
 
+from datetime import date
+from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
 import re
@@ -10,12 +12,12 @@ from .company_disclosures import AMOUNT, PERIOD_ID
 
 
 QUARTER_NAMES = {'一': '1', '二': '2', '三': '3', '四': '4'}
-TITLE = re.compile(r'([0-9]{4})\s*年\s*第?\s*([一二三四])\s*季度报告')
+TITLE = re.compile(r'([0-9]{4})\s*年\s*(?:第?\s*([一二三四1-4])\s*季度报告|((?:半)?年度报告|中期报告))')
 SCOPES = ('consolidated_group', 'reporting_company')
 COLUMN_LABELS = ('本集团', '本公司')
 MONEY = rf'(?:\({AMOUNT}\)|{AMOUNT})'
 COLUMNS = re.compile(r'^本集团\s+本集团\s+本公司\s+本公司\s*$', re.MULTILINE)
-UNIT = re.compile(r'金额单位为\s*(人民币(?:百万元|万元|元))')
+UNIT = re.compile(r'(?:金额单位为|单位\s*[:：])\s*(人民币(?:百万元|万元|元))')
 SUMMARY_COLUMNS = re.compile(
     r'项目\s+年初至\s*报告期末\s*[（(]1-(\d+)\s*月[）)]\s*年初至报告期末\s*比上年同期\s*增减变动幅度'
     r'\s*本报告期\s*[（(](\d+)-(\d+)\s*月[）)]\s*本报告期\s*比上年同期\s*增减变动幅度'
@@ -29,6 +31,12 @@ BALANCE_FIELDS = ('totalAssets', 'netAssets', 'insuranceContractLiabilities')
 PROFIT_FIELDS = ('operatingRevenue', 'insuranceServiceRevenue', 'netProfit')
 
 
+def filing_period(match):
+    quarter = match[2]
+    return f'{match[1]}-Q' + (QUARTER_NAMES.get(quarter, quarter) if quarter else
+                            '2' if match[3] in {'半年度报告', '中期报告'} else '4')
+
+
 def _fact(original, period, unit, page, basis, scope, label, column, raw):
     value = raw.replace(',', '')
     if value.startswith('('):
@@ -40,8 +48,10 @@ def _fact(original, period, unit, page, basis, scope, label, column, raw):
 def _statement_facts(text, page, period, original, year, month, day):
     unit = UNIT.search(text)
     header = COLUMNS.search(text)
-    if not unit or not header:
+    if not unit:
         return {}
+    if not header:
+        return _split_statement(text, page, period, original, year, month, day, unit[1])
     if re.search(rf'{year}\s*年\s*{month}\s*月\s*{day}\s*日\s*资产负债表', text[:header.start()]):
         fields, basis, span = BALANCE_FIELDS, 'period_end', f'{year}年{month}月{day}日'
     elif ('利润表' in text[:header.start()] and
@@ -68,12 +78,54 @@ def _statement_facts(text, page, period, original, year, month, day):
     return facts
 
 
+def _split_statement(text, page, period, original, year, month, day, unit):
+    heading = re.search(r'(?m)^([^\S\n]*(?:截至)?[0-9年月日止个期间度半年 \t]*)'
+                        r'(合并|母公司|公司)(资产负债表|利润表)(?:[（(]续[）)])?[^\S\n]*$', text)
+    if not heading:
+        return {}
+    scope = 'consolidated_group' if heading[2] == '合并' else 'reporting_company'
+    section = text[heading.start():]
+    if heading[3] == '资产负债表':
+        if not re.search(rf'{year}\s*年\s*{month}\s*月\s*{day}\s*日', section):
+            return {}
+        basis, fields = 'period_end', BALANCE_FIELDS
+    else:
+        if not (re.search(rf'{year}\s*年\s*(?:0?1\s*[-—－至]\s*{month}\s*月|度|半年度)', section)
+                or re.search(rf'{year}\s*年\s*{month}\s*月\s*{day}\s*日\s*止\s*{month}\s*个?月', section)):
+            return {}
+        basis, fields = 'year_to_date', PROFIT_FIELDS
+    labels = {field: STATEMENT_ROWS[field] for field in fields}
+    if basis == 'year_to_date' and scope == 'consolidated_group':
+        labels['netProfitAttributableToParent'] = PARENT_PROFIT
+    facts = {}
+    for field, label in labels.items():
+        rows = re.findall(rf'^\s*(?:[一二三四五][^\S\n]*、)?{label}[^\S\n]+(?:[0-9]+[^\S\n]+)?({MONEY})[^\S\n]+{MONEY}[^\S\n]*$',
+                          section, re.MULTILINE)
+        if len(rows) == 1:
+            facts[field] = [_fact(original, period, unit, page, basis, scope, label, heading[0].strip(), rows[0])]
+    return facts
+
+
 def _summary_facts(text, page, period, original, month):
+    unit = re.search(r'单位\s*[:：]\s*(人民币(?:百万元|万元|元))', text)
+    if not unit:
+        return {}
+    if month in (6, 12) and re.search(r'(?m)^\s*财务摘要\s*$', text):
+        year = int(period[:4])
+        months = r'\s*1\s*[-—－至]\s*6\s*月' if month == 6 else ''
+        header = re.search(rf'{year}\s*年{months}\s*{year - 1}\s*年{months}', text)
+        if header:
+            part = text[header.end():]
+            rows = re.findall(rf'(?m)^\s*{PARENT_PROFIT}[^\S\n]+({MONEY})[^\S\n]+{MONEY}[^\n]*$', part)
+            if len(rows) == 1:
+                return {'netProfitAttributableToParent': [
+                    _fact(original, period, unit[1], page, 'year_to_date', SCOPES[0],
+                          PARENT_PROFIT, f'{year}年' + ('1-6月' if month == 6 else '度'), rows[0]),
+                ]}
     if '主要会计数据和财务指标' not in text:
         return {}
-    unit = re.search(r'单位\s*[:：]\s*(人民币(?:百万元|万元|元))', text)
     header = SUMMARY_COLUMNS.search(text)
-    if not unit or not header or tuple(map(int, header.groups())) != (month, month - 2, month):
+    if not header or tuple(map(int, header.groups())) != (month, month - 2, month):
         return {}
     rows = re.findall(rf'^{PARENT_PROFIT}\s+({MONEY})\s+\S+\s+({MONEY})\s+\S+[^\S\n]*$',
                       text[header.end():].split('非经常性损益项目和金额', 1)[0], re.MULTILINE)
@@ -95,18 +147,54 @@ def read_securities_filing(company, period, original, body):
     pages = PdfReader(BytesIO(body)).pages
     cover = pages[0].extract_text() if pages else ''
     identity = re.search(rf'^\s*{re.escape(company["name"])}\s*{TITLE.pattern}', cover, re.MULTILINE)
-    if not identity or f'{identity[1]}-Q{QUARTER_NAMES[identity[2]]}' != period:
+    if identity:
+        confirmed = filing_period(identity) == period
+    else:
+        # Some published annual PDFs render their cover with a broken Chinese font mapping.
+        # The issuer's verified exchange code and the running year heading independently identify it.
+        issuer_code = company.get('securitiesCode')
+        year_zh = period[:4].translate(str.maketrans('0123456789', '零一二三四五六七八九'))
+        front = '\n'.join(page.extract_text() or '' for page in pages[1:8])
+        confirmed = (period.endswith('-Q4') and issuer_code and
+                     re.search(rf'[:：]\s*{re.escape(issuer_code)}\b', cover) and
+                     re.search(rf'{year_zh}年(?:年度报告|年报)\s*[|｜]', front))
+    if not confirmed:
         raise ValueError('unconfirmed securities filing identity')
     quarter = int(period[-1])
     year, month = int(period[:4]), quarter * 3
     day = (31, 30, 30, 31)[quarter - 1]
-    facts, summary = {}, {}
+    facts, summary, shareholders = {}, {}, []
+    observed = date(year, month, day).isoformat()
     for number, page in enumerate(pages, 1):
         text = page.extract_text()
-        facts.update(_statement_facts(text, number, period, original, year, month, day))
+        for field, cells in _statement_facts(text, number, period, original, year, month, day).items():
+            for cell in cells:
+                if all(existing['subject_scope'] != cell['subject_scope'] for existing in facts.get(field, ())):
+                    facts.setdefault(field, []).append(cell)
         summary.update(_summary_facts(text, number, period, original, month))
-    facts.update(summary)
+        if '前十名股东持股情况' in text and '期末持股数量' in text:
+            section = text.split('前十名股东持股情况', 1)[1]
+            for row in re.finditer(rf'(?m)^([^\n]+?)\s+国有法人\s+({AMOUNT})[%％]\s+({AMOUNT})\s+', section):
+                shareholders.append(dict(kind='shareholding', observedOn=observed,
+                    locator=f'第{number}页 前十名股东持股情况：{row[0].strip()}',
+                    value=dict(holder=row[1].strip(), percent=row[2], shares=int(row[3].replace(',', '')),
+                               scope='direct')))
+    issues = []
+    scales = {'人民币元': 1, '人民币万元': 10_000, '人民币百万元': 1_000_000}
+    for field, cells in summary.items():
+        for cell in cells:
+            observations = facts.setdefault(field, [])
+            match = next((item for item in observations if (item['basis'], item['subject_scope'])
+                          == (cell['basis'], cell['subject_scope'])), None)
+            if match is None:
+                observations.append(cell)
+                continue
+            statement_amount = Decimal(match['value']) * scales[match['unit']]
+            summary_amount = Decimal(cell['value']) * scales[cell['unit']]
+            if statement_amount != summary_amount:
+                issues.append({'reason': 'summary_statement_mismatch', 'field': field,
+                               'statement': match['evidence'], 'summary': cell['evidence']})
     return {'company_id': company['id'], 'company_name': company['name'], 'period': period,
-            'report_type': 'securities_quarterly_report', 'original': original, 'facts': facts,
+            'report_type': 'securities_quarterly_report', 'original': original, 'facts': facts, 'issues': issues, 'shareholders': shareholders,
             'missing_fields': [field for field in (*STATEMENT_ROWS, 'netProfitAttributableToParent')
                                if field not in facts]}

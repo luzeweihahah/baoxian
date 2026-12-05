@@ -64,8 +64,10 @@ class DividendAcquisition:
             raise CompanyNotFoundError(company_id)
         return row
 
-    async def process(self, company_id, *, names=None, selections=None):
+    async def process(self, company_id, *, names=None, selections=None, discover=False):
         company = await self.company(company_id)
+        if discover and company['name'] == CHINA_LIFE:
+            return await self.china_life.process(company_id, (), discover=True)
         scope = dividend_request(company, names=names, selections=selections)
         if company['name'] == CHINA_LIFE:
             return await self.china_life.process(company_id, scope['selections'])

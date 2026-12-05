@@ -207,7 +207,7 @@ def _matches_upstream(version, query):
     if query.report_period is not None and period != query.report_period:
         return False
     if query.start_period is not None and category in {'solvency', 'securities_quarterly_report'}:
-        if not query.start_period <= period <= query.end_period:
+        if period is None or not query.start_period <= period <= query.end_period:
             return False
     ownership = version.get('ownership', {})
     if query.product_id is not None and query.product_id not in ownership.get('product_ids', []):
@@ -221,7 +221,7 @@ def _matches_upstream(version, query):
     if query.report_year is not None:
         return category == 'dividend' and period == str(query.report_year)
     if query.start_year is not None and category == 'dividend':
-        return str(query.start_year) <= period <= str(query.end_year)
+        return period is not None and str(query.start_year) <= period <= str(query.end_year)
     return True
 
 
@@ -238,7 +238,7 @@ def _upstream_scopes(versions):
                                            source_url=row['source_url'], original_url=row['original_url']))
 
 
-def _merge_solvency(retained, versions):
+def _merge_solvency(retained, versions, gaps=()):
     def identity(report):
         source = report['original']
         return (report['candidate'].get('candidateId'), report['candidate']['version'],
@@ -251,6 +251,14 @@ def _merge_solvency(retained, versions):
             report = dict(receipt, resultPath=f"upstream:{row['id']}", capturedAt=row['fetched_at'],
                           original=dict(receipt['original'], original_url=row['original_url']))
             reports[identity(report)] = report
+    for gap in gaps:
+        if gap['category'] != 'solvency' or not gap.get('candidate'):
+            continue
+        candidate = gap['candidate']
+        report = dict(companyId=gap['company_id'], candidate=candidate, status='acquisition_failed',
+                      capturedAt=gap['fetched_at'], original=None, facts={}, issues=gap.get('issues', []),
+                      resultPath=f"upstream-failure:{gap['task_id']}:{candidate['candidateId']}")
+        reports[identity(report)] = report
     return list(reports.values())
 
 
@@ -402,7 +410,7 @@ class CompanyMaterials:
     async def find_companies(self, query):
         return await asyncio.to_thread(find_companies, self.companies, self.dossier.profile, query)
 
-    def _read_coverage(self, company_id, query, load_snapshots, versions):
+    def _read_coverage(self, company_id, query, load_snapshots, versions, gaps):
         categories = None if query.categories is None else [kind for kind in query.categories if kind in NATIVE_CATEGORIES]
         has_dividend_filter = any(value is not None for value in (
             query.series_name, query.report_year, query.dividend_snapshot_id))
@@ -432,7 +440,7 @@ class CompanyMaterials:
         reports, solvency_failures = [], []
         if (categories is None or 'solvency' in categories) and query.product_id is None:
             records, solvency_failures = self.solvency.scan(company_id)
-            reports = _merge_solvency((report for _, report in records), versions)
+            reports = _merge_solvency((report for _, report in records), versions, gaps)
         coverage = CompanyMaterialCoverage(self.companies, self.products, self.dividend_history,
                                            catalog_reports={company_id: catalogs},
                                            solvency_reports={company_id: reports})
@@ -454,7 +462,7 @@ class CompanyMaterials:
                 status='failed', items=[], evidence=dict(failures=solvency_failures)))
         return result
 
-    def _read_dossier(self, company, query, base, load_snapshots, versions):
+    def _read_dossier(self, company, query, base, load_snapshots, versions, gaps):
         product, identities = None, None
         if query.product_id is not None:
             records = self.products.list_catalog_products(company['id'])
@@ -463,9 +471,15 @@ class CompanyMaterials:
                 raise ProductNotFoundError(query.product_id)
             identities = company_product_identities(records)
         retained, failures = self.solvency.scan(company['id'])
-        reports = _merge_solvency((report for _, report in retained), versions)
+        reports = _merge_solvency((report for _, report in retained), versions, gaps)
+        filings = []
+        for row in versions:
+            filing = row['facts'].get('securities_filing') if row['category'] == 'securities_quarterly_report' else None
+            if filing and row['current']:
+                filings.append(dict(filing, original=dict(filing['original'], original_url=row['original_url'])))
         return self.dossier.read(company, query, base, load_snapshots=load_snapshots,
-                                 product=product, identities=identities, reports=reports, solvency_failures=failures)
+                                 product=product, identities=identities, reports=reports, solvency_failures=failures,
+                                 upstream_filings=filings)
 
     async def read(self, company_id, query, *, principal=ManagementPrincipal()):
         saved = None
@@ -486,7 +500,11 @@ class CompanyMaterials:
             versions = [version for version in versions if _matches_upstream(version, query)]
             for version in versions:
                 version['original_url'] = f"{base}/upstream-originals/{version['id']}"
-        coverage = await asyncio.to_thread(self._read_coverage, company_id, query, load_snapshots, versions)
+        gaps = []
+        if self.upstream is not None and self.upstream.tasks is not None:
+            failures = await asyncio.to_thread(self.upstream.tasks.company_upstream_gaps, company_id)
+            gaps = [dict(gap, company_id=company_id) for gap in failures if _matches_upstream(gap, query)]
+        coverage = await asyncio.to_thread(self._read_coverage, company_id, query, load_snapshots, versions, gaps)
         citations = _coverage_citations(coverage, base)
         company = dict(id=company_id, name=coverage['company_name'])
         categories = {scope['category'] for scope in coverage['scopes']}
@@ -512,7 +530,7 @@ class CompanyMaterials:
                                   receipt_url=f"{base}?receipt_id={receipt['task_id']}"))
         dossier = {}
         if query.view == 'dossier':
-            dossier, sources = await asyncio.to_thread(self._read_dossier, company, query, base, load_snapshots, versions)
+            dossier, sources = await asyncio.to_thread(self._read_dossier, company, query, base, load_snapshots, versions, gaps)
             citations.extend(sources)
         upstream = {}
         if self.upstream is not None:
@@ -521,16 +539,15 @@ class CompanyMaterials:
                     key: version[key] for key in ('category', 'sha256', 'source_url', 'fetched_at', 'original_url', 'current')
                 }))
             coverage['scopes'].extend(_upstream_scopes(versions))
-            if self.upstream.tasks is not None:
-                gaps = await asyncio.to_thread(self.upstream.tasks.company_upstream_gaps, company_id)
-                coverage['scopes'].extend(
-                    dict(source=gap['source'], category=gap['category'], unit='source_record', observed_count=0,
-                         declared_total=None, denominator_status='unknown', observed_at=gap['fetched_at'],
-                         status='partial' if gap['state'] == 'partial_failed' else 'failed', items=[],
-                         scope=dict(source_scope=gap['source_scope'], report_period=gap['report_period']),
-                         evidence=dict(task_id=gap['task_id'], source_url=gap['source_url'], reason=gap['reason']))
-                    for gap in gaps if _matches_upstream(gap, query)
-                )
+            coverage['scopes'].extend(
+                dict(source=gap['source'], category=gap['category'], unit='source_record', observed_count=0,
+                     declared_total=None, denominator_status='unknown', observed_at=gap.get('fetched_at'),
+                     status='partial' if gap['state'] == 'partial_failed' else 'failed', items=[],
+                     scope=dict(source_scope=gap['source_scope'], report_period=gap['report_period']),
+                     evidence=dict(task_id=gap['task_id'], source_url=gap.get('target') or gap['source_url'],
+                                   reason=gap['reason']))
+                for gap in gaps if not gap.get('candidate')
+            )
             upstream['upstream_versions'] = versions
         return CompanyMaterialsResult(company=company, coverage=coverage, product_archive=archive, receipt=receipt,
                                       citations=_unique_citations(company_id, citations), **dossier,
