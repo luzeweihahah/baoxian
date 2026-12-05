@@ -62,9 +62,14 @@ class SavedLayoutsTests(unittest.TestCase):
         self.body = table_pdf()
         digest = hashlib.sha256(self.body).hexdigest()
         self.rows = [
-            dict(id=index, type=kind, mime_type='application/pdf', sha256=digest,
+            dict(id=index, type=kind, mime_type=mime_type, sha256=digest,
                  storage_key=f'documents/{index}.pdf')
-            for index, kind in enumerate(('clause', 'rate_table', 'cash_value_table', 'prospectus'), 1)
+            for index, (kind, mime_type) in enumerate((
+                ('clause', 'application/pdf;charset=UTF-8'),
+                ('rate_table', 'application/pdf; charset=UTF-8'),
+                ('cash_value_table', ' Application/PDF '),
+                ('prospectus', 'application/pdf'),
+            ), 1)
         ]
         for row in self.rows:
             self.storage.objects[row['storage_key']] = self.body
@@ -74,7 +79,7 @@ class SavedLayoutsTests(unittest.TestCase):
 
         def query(_, sql, args):
             if 'LEFT JOIN document' in sql:
-                self.assertIn("d.link_status='current' AND d.mime_type='application/pdf'", sql)
+                self.assertIn("d.link_status='current'", sql)
                 if args[-1] == 12:
                     return self.rows
                 return [{'id': None}] if args[-1] == 13 else []
