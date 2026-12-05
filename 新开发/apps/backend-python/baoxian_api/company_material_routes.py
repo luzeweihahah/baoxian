@@ -6,10 +6,15 @@ from urllib.parse import quote
 
 from fastapi import Path, Query, Request, Response
 
+from .company_lookup import COMPANIES_PATH, CompanyLookupQuery, CompanyLookupResult
 from .company_materials import CompanyMaterialsQuery, CompanyMaterialsResult, MATERIALS_PATH, PositiveId
 
 
 def mount_company_materials(router, service):
+    @router.get(COMPANIES_PATH, response_model=CompanyLookupResult, response_model_exclude_none=True)
+    async def find_companies(query: Annotated[CompanyLookupQuery, Query()]):
+        return await service.find_companies(query)
+
     @router.get(MATERIALS_PATH, response_model=CompanyMaterialsResult, response_model_exclude_unset=True)
     async def get_company_materials(company_id: PositiveId, query: Annotated[CompanyMaterialsQuery, Query()],
                                     request: Request):

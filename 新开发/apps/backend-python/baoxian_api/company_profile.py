@@ -1,5 +1,6 @@
 """Import reviewed public evidence and query it by the existing insurance company ID."""
 
+from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
@@ -10,23 +11,23 @@ from pymysql.constants.ER import NO_SUCH_TABLE
 from pymysql.err import ProgrammingError
 
 from .companies import CompanyNotFoundError, MySQLCompanyService
+from .company_registry import REGISTRATIONS, domain_matches
 
 
 SOURCE_HOSTS = {
     'regulator': {'www.nfra.gov.cn'},
-    'insurer': {'www.aia.com.cn', 'www.e-chinalife.com', 'www.chinalife.com.cn',
-                'chinalife.com.cn', 'www.icbc-axa.com'},
     'issuer': {'static.cninfo.com.cn', 'www.sse.com.cn', 'www.icbc.com.cn', 'v.icbc.com.cn'},
 }
-IDENTIFIER_NAMESPACES = {
-    'nfra_legal_entity', 'unified_social_credit', 'sse_security', 'hkex_security',
-}
+INSURER_DOMAINS = {item.legal_name: item.domains for item in REGISTRATIONS}
+IDENTIFIER_NAMESPACES = ('nfra_legal_entity', 'unified_social_credit', 'sse_security', 'hkex_security')
 INSTITUTION_EVENTS = {
     'establishment', 'rename', 'relocation', 'license_reissued', 'lost_license',
     'license_revocation', 'cessation', 'license_surrender', 'deregistration',
 }
 FACT_KINDS = ('legal_entity', 'identifier', 'shareholding', 'shareholding_event',
               'institution', 'institution_event')
+PROFILE_FACT_GROUPS = ('facts', 'priorObservations', 'priorEvents', 'expiredFacts', 'futureFacts',
+                       'undatedFacts', 'supersededFacts')
 
 
 def _json(value):
@@ -39,10 +40,16 @@ def _day(value):
     raise ValueError('Expected date in YYYY-MM-DD format')
 
 
-def _source_record(source, body):
+def _source_record(source, body, *, company_name=None):
     url = urlsplit(source['url'])
-    if (url.scheme != 'https' or url.hostname not in SOURCE_HOSTS.get(source['kind'], ())
-            or url.username is not None or url.port not in (None, 443)):
+    if source['kind'] == 'insurer':
+        domains = (INSURER_DOMAINS.get(company_name, ()) if company_name is not None else
+                   (domain for registered in INSURER_DOMAINS.values() for domain in registered))
+        trusted = url.hostname and any(domain_matches(url.hostname, domain) for domain in domains)
+    else:
+        trusted = url.hostname in SOURCE_HOSTS.get(source['kind'], ())
+    if (url.scheme != 'https' or not trusted or url.username is not None
+            or url.port not in (None, 443)):
         raise ValueError('Source must be a verified public disclosure host')
     digest = sha256(body).hexdigest()
     if source['sha256'] != digest:
@@ -100,6 +107,12 @@ def _validate_fact(fact):
         return namespace, code
     if kind == 'legal_entity':
         _text(value['name'])
+        for field in ('aliases', 'formerNames'):
+            names = value.get(field, [])
+            if not isinstance(names, list):
+                raise ValueError(f'{field} must be a list of names')
+            for name in names:
+                _text(name, 255)
     elif kind == 'shareholding':
         _text(value['holder'])
         _text(value['scope'])
@@ -132,14 +145,20 @@ def _temporal_status(fact, as_of):
     start, end = fact.get('validFrom'), fact.get('validTo')
     observed = fact.get('observedOn')
     effective_on = fact.get('dates', {}).get('effectiveOn')
-    if start and start <= as_of and (end is None or as_of < end):
+    if start:
+        if as_of < start:
+            return 'future'
+        if end and as_of >= end:
+            return 'expired'
         return 'effective'
     if effective_on == as_of:
         return 'effective_event'
-    if observed == as_of:
-        return 'observed'
     if effective_on and effective_on < as_of:
         return 'prior_event'
+    if effective_on and effective_on > as_of:
+        return 'future'
+    if observed == as_of:
+        return 'observed'
     if observed and observed < as_of:
         return 'prior_observation'
     if not start and not observed and not effective_on:
@@ -178,7 +197,7 @@ class CompanyProfile(MySQLCompanyService):
 
     async def publish(self, company_id, company_name, source, body, facts):
         """Publish a reviewed projection of one original in an atomic MySQL batch."""
-        source = _source_record(source, body)
+        source = _source_record(source, body, company_name=company_name)
         identity_source = {key: value for key, value in source.items() if key != 'capturedAt'}
         source_json = _json(source)
         rows = []
@@ -220,20 +239,46 @@ class CompanyProfile(MySQLCompanyService):
         if self._get_company(cursor, company_id, lock=lock)['name'] != name:
             raise ValueError('Reviewed legal name does not match the selected company')
 
+    def _lookup_facts(self, condition, params=()):
+        with self._connect() as connection, connection.cursor() as cursor:
+            return self._read_facts(cursor, '''SELECT f.id, f.company_id, f.fact, f.source FROM company_profile_fact f
+                WHERE ''' + condition + '''
+                AND NOT EXISTS (SELECT 1 FROM company_profile_fact r
+                    WHERE r.company_id=f.company_id AND r.revises_fact_id=f.id)
+                ORDER BY f.id''', params)
+
+    def name_facts(self):
+        return self._lookup_facts("f.kind='legal_entity'")
+
     def identify(self, namespace, code, *, as_of=None):
-        """Return exact local ID candidates. An external identifier never creates or merges a company."""
+        """Return exact local ID candidates without creating or merging a company."""
+        return sorted(self.identification_evidence(namespace, code, as_of=as_of))
+
+    def identification_evidence(self, namespace, code, *, as_of=None):
+        """Keep eligible interval evidence and the latest observation per candidate."""
         if namespace not in IDENTIFIER_NAMESPACES:
             raise ValueError('Unknown legal-entity identifier namespace')
         _text(code, 128)
-        as_of = _day(as_of.isoformat()) if as_of is not None else None
-        with self._connect() as connection, connection.cursor() as cursor:
-            rows = self._read_facts(cursor, '''SELECT f.company_id, f.fact FROM company_profile_fact f
-                WHERE f.identifier_namespace=%s AND f.identifier_code=%s
-                AND NOT EXISTS (SELECT 1 FROM company_profile_fact r
-                    WHERE r.company_id=f.company_id AND r.revises_fact_id=f.id)''', (namespace, code))
-            return sorted({row['company_id'] for row in rows
-                           if as_of is None or _temporal_status(json.loads(row['fact']), as_of)
-                           in ('effective', 'observed')})
+        day = _day(as_of.isoformat()) if as_of is not None else None
+        rows = self._lookup_facts('f.identifier_namespace=%s AND f.identifier_code=%s', (namespace, code))
+        intervals = defaultdict(list)
+        observations = defaultdict(list)
+        latest_end = {}
+        for row in rows:
+            fact = json.loads(row['fact'])
+            status = _temporal_status(fact, day) if day else 'retained'
+            company_id = row['company_id']
+            if status in ('observed', 'prior_observation'):
+                observations[company_id].append((row, fact, status))
+            elif status in ('effective', 'retained'):
+                intervals[company_id].append((row, fact, status))
+            elif status == 'expired':
+                latest_end[company_id] = max(fact['validTo'], latest_end.get(company_id, ''))
+        for company_id, points in observations.items():
+            latest = max(fact['observedOn'] for _, fact, _ in points)
+            if latest >= latest_end.get(company_id, ''):
+                intervals[company_id].extend(point for point in points if point[1]['observedOn'] == latest)
+        return dict(intervals)
 
     def read(self, company_id, *, as_of=None, institution_key=None):
         as_of = _day(as_of.isoformat()) if as_of is not None else None
@@ -243,18 +288,19 @@ class CompanyProfile(MySQLCompanyService):
             company = self._get_company(cursor, company_id)
             rows = self._read_facts(cursor, '''SELECT id, revises_fact_id, fact, source FROM company_profile_fact
                 WHERE company_id=%s ORDER BY id''', (company_id,))
-            facts = []
-            prior = []
-            prior_events = []
-            unresolved = []
-            superseded = []
+            groups = {group: [] for group in PROFILE_FACT_GROUPS}
+            group_by_status = {
+                'prior_observation': 'priorObservations', 'prior_event': 'priorEvents',
+                'expired': 'expiredFacts', 'future': 'futureFacts', 'undated': 'undatedFacts',
+            }
             replaced_ids = {row['revises_fact_id'] for row in rows}
             for row in rows:
                 fact = {**json.loads(row['fact']), 'id': row['id'], 'source': json.loads(row['source'])}
-                if institution_key is not None and fact['value'].get('institutionKey') != institution_key:
+                if fact['kind'] not in coverage or (
+                        institution_key is not None and fact['value'].get('institutionKey') != institution_key):
                     continue
                 if row['id'] in replaced_ids:
-                    superseded.append({**fact, 'temporalStatus': 'superseded'})
+                    groups['supersededFacts'].append({**fact, 'temporalStatus': 'superseded'})
                     continue
                 scope = coverage[fact['kind']]
                 scope['retainedCount'] += 1
@@ -263,17 +309,8 @@ class CompanyProfile(MySQLCompanyService):
                 if status is None:
                     continue
                 fact['temporalStatus'] = status
-                if status == 'prior_observation':
-                    prior.append(fact)
-                elif status == 'prior_event':
-                    prior_events.append(fact)
-                elif status == 'undated':
-                    unresolved.append(fact)
-                else:
-                    facts.append(fact)
-        return {'company': company, 'asOf': as_of, 'facts': facts,
-                'priorObservations': prior, 'priorEvents': prior_events, 'undatedFacts': unresolved,
-                'supersededFacts': superseded, 'coverage': coverage}
+                groups[group_by_status.get(status, 'facts')].append(fact)
+        return {'company': company, 'asOf': as_of, **groups, 'coverage': coverage}
 
     async def _read_object(self, source):
         result = await self.storage.get(source['objectKey'])

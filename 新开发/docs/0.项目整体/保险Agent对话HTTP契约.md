@@ -107,13 +107,16 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 
 如需纳入离线官网目录或偿付报告，将 API 与 Hermes Gateway 的 `BAOXIAN_CATALOG_RECEIPT_DIRS` 或 `BAOXIAN_SOLVENCY_RECEIPT_DIRS` 指向留存目录。目录清单读取已校验的 `manifest.json`，偿付读取采集回执目录下的 `a/` 与原件 `s/`。多个目录用系统路径分隔符分开，Windows 使用分号，Linux 和 macOS 使用冒号。服务按法人全名匹配目录清单，按本地法人 ID 匹配偿付回执。缺少留存证据时返回覆盖未知。
 
+租户可通过 `GET /api/insurance/companies` 发现法人 ID，或按 `name` 查询名称、别名和曾用名，按字符串 `code` 确认外部编码候选。业务 MCP 和 Hermes 会话使用 `find_insurance_companies`，MCP 将筛选字段包装在 `query` 内。请求使用 `insurance:calculate` 授权。 [保司查找及证据时点](../1.信息接入与资料获取/保司主档与机构沿革.md#租户只读查询)
+
 #### 保司全景
 
 同一 HTTP 路由传 `view=dossier`。业务 MCP 和 Hermes 在同一工具的 `query` 中传入该参数。可组合以下条件。
 
 | 参数 | 全景范围 |
 | --- | --- |
-| `as_of` | 主档、股东及机构沿革时点，使用 `YYYY-MM-DD`。省略时返回留存事实。历史观察、在此之前的事件、日期未决和更正前事实各自保留 |
+| `as_of` | 主档、股东及机构沿革时点，使用 `YYYY-MM-DD`。省略时返回留存事实。已生效区间、已终止区间、未来生效事实、历史观测、较早事件、日期未决与更正前事实各自保留 |
+| `institution_key` | 仅按法人内机构键限定主档的机构及沿革。同一响应的季报、红利和产品资料沿用已有筛选条件 |
 | `start_period`、`end_period` | 季度闭区间，格式为 `YYYY-Qn`。两端同时给出。省略时按该法人最早和最晚有留存发现或报告的季度取区间 |
 | `start_year`、`end_year` | 红利年度闭区间。两端同时给出。省略时按当前快照中最早和最晚有年度观测的年份取区间 |
 | `product_id` | 精确本地产品版本，同时限定产品覆盖和档案。股东、机构、季报和红利统计仍属于同一法人 |
@@ -282,7 +285,8 @@ python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --
 | `get_insurance_product_distribution` | 必填 `company_id`，可选 `sales_status`，返回本地险种与销售状态分布和每格产品明细 | `GET /api/insurance/products/distribution` |
 | `get_insurance_product_dividend_history` | 必填 `product_id`，可选 `report_year`、`snapshot_id`，返回已核归属的公开历史红利 | `GET /api/insurance/products/{product_id}/dividends/history` |
 | `get_insurance_series_dividend_history` | 必填 `company_id` 和精确的 `series_name`，可选 `report_year`、`snapshot_id`，返回官网系列披露 | `GET /api/insurance/companies/{company_id}/dividends/series` |
-| `get_insurance_company_materials` | `company_id` 和可选 `query`，返回同版档案、披露、覆盖、回执和证据链接 | `GET /api/insurance/companies/{company_id}/materials` |
+| `find_insurance_companies` | 可选 `query`，按法人名称、别名或外部编码读取候选及证据时点 | `GET /api/insurance/companies` |
+| `get_insurance_company_materials` | `company_id` 和可选 `query`，返回同版档案、披露、覆盖、回执和证据链接。全景视图支持 `institution_key` | `GET /api/insurance/companies/{company_id}/materials` |
 | `get_insurance_company_dividend_summary` | 必填 `company_id`、`report_year`，返回按口径拆分的有效样本数、均值和出处 | `GET /api/insurance/companies/{company_id}/dividends/summary` |
 | `diagnose_product_materials` | `product_id`，返回披露和资料状态、当前及历史原件引用 | `GET /api/insurance/products/{product_id}/materials` |
 | `read_product_document` | `product_id` 和 `request`，内含 `document_id` 及可选 `page`、`section`、`offset`。返回版本、哈希、解析状态、原页引文和正文或目录，用 `next_offset` 翻页 | `POST /api/insurance/products/{product_id}/materials/read` |

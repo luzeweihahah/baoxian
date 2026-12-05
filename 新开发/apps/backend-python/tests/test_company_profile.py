@@ -61,6 +61,11 @@ class CompanyProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.identify('nfra_legal_entity', self.code), [self.company['id']])
         self.assertEqual(self.service.identify('hkex_security', self.code), [self.other['id']])
         self.assertEqual(self.service.identify('nfra_legal_entity', self.code[2:]), [])
+        lookup = self.service.identification_evidence('nfra_legal_entity', self.code, as_of=date(2026, 1, 15))
+        self.assertEqual(list(lookup), [self.company['id']])
+        row, retained, status = lookup[self.company['id']][0]
+        self.assertEqual(row['id'], first[0])
+        self.assertEqual((retained['value']['code'], status), (self.code, 'prior_observation'))
         profile = self.service.read(self.company['id'], as_of=date(2025, 12, 31))
         self.assertEqual(profile['company']['id'], self.company['id'])
         fact, = profile['facts']

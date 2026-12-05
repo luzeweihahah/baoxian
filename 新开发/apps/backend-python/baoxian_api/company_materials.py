@@ -14,6 +14,7 @@ from .catalog_acceptance import read_catalog_report
 from .companies import CompanyNotFoundError
 from .company_disclosure_analytics import _quarter_number
 from .company_dossier import CompanyDossier, RetainedSecuritiesFilings
+from .company_lookup import find_companies
 from .company_material_acquisition import CompanyMaterialAcquisition
 from .company_material_coverage import CompanyMaterialCoverage
 from .company_product_archive import CompanyProductArchive
@@ -47,6 +48,7 @@ class CompanyMaterialsQuery(BaseModel):
     receipt_id: PositiveId | None = None
     view: Literal['materials', 'dossier'] = 'materials'
     as_of: date | None = None
+    institution_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)] | None = None
     start_period: Quarter | None = None
     end_period: Quarter | None = None
     start_year: Year | None = None
@@ -56,8 +58,8 @@ class CompanyMaterialsQuery(BaseModel):
     def validate_scope(self):
         validate_report_year(self.report_year)
         if self.view != 'dossier' and any(value is not None for value in (
-                self.as_of, self.start_period, self.end_period, self.start_year, self.end_year)):
-            raise ValueError('as_of and period ranges require view=dossier')
+                self.as_of, self.institution_key, self.start_period, self.end_period, self.start_year, self.end_year)):
+            raise ValueError('as_of, institution_key and period ranges require view=dossier')
         for start, end in ((self.start_period, self.end_period), (self.start_year, self.end_year)):
             if (start is None) != (end is None) or start is not None and start > end:
                 raise ValueError('provide both range endpoints in chronological order')
@@ -273,6 +275,9 @@ class CompanyMaterials:
                    catalog_roots=roots('BAOXIAN_CATALOG_RECEIPT_DIRS'),
                    profile=CompanyProfile(env['DATABASE_URL'], documents.storage),
                    securities=RetainedSecuritiesFilings(env.get('BAOXIAN_SECURITIES_FILINGS_MANIFEST', '').strip()))
+
+    async def find_companies(self, query):
+        return await asyncio.to_thread(find_companies, self.companies, self.dossier.profile, query)
 
     def _read_coverage(self, company_id, query):
         categories = query.categories

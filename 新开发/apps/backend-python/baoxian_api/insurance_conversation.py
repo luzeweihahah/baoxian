@@ -22,7 +22,9 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
 from .benefit_requirements import BenefitRequirements
 from .companies import CompanyNotFoundError
+from .company_lookup import CompanyLookupQuery
 from .company_materials import CompanyMaterialsInput
+from .company_profile import CompanyProfileUnavailable
 from .conversation_materials import ProductDocumentRead
 from .dividend.queries import DividendHistoryUnavailable
 from .illustration import Conditions, RateConditions
@@ -507,6 +509,16 @@ class ConversationTools:
             return {'code': 'invalid_task_id', 'error': '请输入有效的采集任务 ID。'}
         return self.crawl_tasks.get(task_id)
 
+    def _find_companies(self, args):
+        try:
+            query = CompanyLookupQuery.model_validate(args)
+        except ValidationError:
+            return {'code': 'validation_error', 'error': '请提供有效的公司名称、外部编码或时点。'}
+        try:
+            return asyncio.run(self.company_materials.find_companies(query))
+        except CompanyProfileUnavailable as error:
+            return {'code': error.code, 'error': error.message}
+
     def _company_materials(self, args):
         try:
             request = CompanyMaterialsInput.model_validate(args)
@@ -615,8 +627,9 @@ class ConversationTools:
             '事实只填用户明确提供或已核验的值，保留明确未知为 null，省略未给的事实。'
             '事件、时点、关键金额和估值证据须有依据。说明给付分支、金额或缺项、条款来源及此次试算的口径。'
             + CALCULATION_REPLY + crawl
-            + ('查询保司资料时用 get_insurance_company_materials，按用户提问的类别、产品、期间或回执限定范围。'
-               '查主档、股东、机构沿革、季报或年度红利统计时，传 query.view=dossier。'
+            + ('先用 find_insurance_companies 按法人名称、别名或外部编码定位保司。保留多法人候选和证据时点。'
+               '查询保司资料时用 get_insurance_company_materials，按类别、产品、期间或回执限定范围。'
+               '查主档、股东、机构沿革、季报或年度红利统计时，传 query.view=dossier。按机构键查询时传 institution_key。'
                '用 as_of 指定主档时点、start_period 和 end_period 指定季度区间、start_year 和 end_year 指定红利年度。'
                '引用对应快照、报告版次或文档号及原件链接，待核归属和覆盖缺口按回执说明。'
                if self.company_materials is not None else '')
@@ -663,11 +676,18 @@ class ConversationTools:
                      'task_id', {'type': 'integer', 'minimum': 1}),
             ))
         if self.company_materials is not None:
-            tools.append(dict(schema=dict(
-                name='get_insurance_company_materials',
-                description='按法人查留存产品版本、披露、原件和覆盖缺口。query.view=dossier 加查主档、股东、机构历史、季报和红利统计。',
-                parameters=CompanyMaterialsInput.model_json_schema(),
-            ), handler=serial(self._company_materials)))
+            tools.extend((
+                dict(schema=dict(
+                    name='find_insurance_companies',
+                    description='按名称、别名、曾用名或外部编码查法人候选及证据。编码使用字符串并保留前导零。',
+                    parameters=CompanyLookupQuery.model_json_schema(),
+                ), handler=serial(self._find_companies)),
+                dict(schema=dict(
+                    name='get_insurance_company_materials',
+                    description='按法人查留存资料。query.view=dossier 加查主档等资料，可用 institution_key 限定机构沿革。',
+                    parameters=CompanyMaterialsInput.model_json_schema(),
+                ), handler=serial(self._company_materials)),
+            ))
         if self.documents is not None:
             tools.append(dict(schema=dict(
                 name='read_product_document',

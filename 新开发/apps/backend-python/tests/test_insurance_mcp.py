@@ -29,6 +29,7 @@ from baoxian_api.quote_cases import QuoteCases
 from test_benefits import GROUP, setup as benefit_fixture
 from test_conversation_materials import MaterialDocuments, MaterialProducts
 from test_company_materials_query import PATH as MATERIALS_PATH, query_services
+from test_company_profile_lookup import LOOKUP, fact_row, profile_fixture
 from test_dividend_queries import (
     COMPANY_ID, PRODUCT_PATH, SERIES, SERIES_PATH, SUMMARY_PATH, DividendProducts, HistoryFixture, companies,
 )
@@ -263,12 +264,31 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             }, error=True)
             self.assertEqual(missing['code'], 'not_found')
 
+    async def test_company_lookup_over_business_mcp(self):
+        products, documents, tasks, history = query_services()
+        profile = profile_fixture(fact_row(1, COMPANY_ID, 'identifier',
+                                           {'namespace': 'nfra_legal_entity', 'code': '000037'},
+                                           observedOn='2025-12-31'))
+        service = CompanyMaterials(companies(), products, documents, tasks, history, profile=profile)
+        self.url = self.start_http(self.conversations, company_materials=service)
+        query = {'code': '000037', 'as_of': '2026-01-15'}
+        async with self.http_client(self.token) as http, self.connect(assistant=False) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            self.assertTrue(tools['find_insurance_companies'].annotations.readOnlyHint)
+            response = await http.get(LOOKUP, params=query)
+            self.assertEqual(response.status_code, 200, response.text)
+            result = await self.call(client, 'find_insurance_companies', {'query': query})
+            self.assertEqual(result, response.json())
+            company, = result['candidates']
+            self.assertEqual(company['company_id'], COMPANY_ID)
+            self.assertEqual(company['matches'][0]['temporal_status'], 'prior_observation')
+
     async def test_company_dossier_scope_matches_http_over_business_mcp(self):
         products, documents, tasks, history = query_services()
         service = CompanyMaterials(companies(), products, documents, tasks, history)
         self.url = self.start_http(self.conversations, company_materials=service)
         query = {'view': 'dossier', 'as_of': '2025-12-31', 'product_id': 1,
-                 'start_period': '2026-Q1', 'end_period': '2026-Q2', 'start_year': 2025, 'end_year': 2025}
+                 'institution_key': '00003701', 'start_period': '2026-Q1', 'end_period': '2026-Q2', 'start_year': 2025, 'end_year': 2025}
         async with self.http_client(self.token) as http, self.connect(assistant=False) as client:
             response = await http.get(MATERIALS_PATH, params=query)
             self.assertEqual(response.status_code, 200, response.text)
@@ -277,6 +297,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             })
             self.assertEqual(result, response.json())
             self.assertEqual(result['profile']['asOf'], query['as_of'])
+            self.assertEqual(set(result['profile']['coverage']), {'institution', 'institution_event'})
             self.assertEqual([row['period'] for row in result['quarters']], ['2026-Q1', '2026-Q2'])
             self.assertEqual(result['dividend_statistics']['years'], [{'report_year': 2025, 'status': 'observed'}])
             without_filters = await self.call(client, 'get_insurance_company_materials', {
@@ -376,7 +397,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             self.assertEqual(set(tools), {
                 'get_insurance_identity', 'search_insurance_products', 'get_insurance_product',
-                'get_insurance_product_distribution',
+                'get_insurance_product_distribution', 'find_insurance_companies',
                 'get_insurance_product_dividend_history', 'get_insurance_series_dividend_history',
                 'get_insurance_company_dividend_summary', 'get_insurance_company_materials',
                 'diagnose_product_materials', 'read_product_document', 'calculate_insurance_premium',

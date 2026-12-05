@@ -5,7 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from .company_disclosure_analytics import CompanyDisclosureAnalytics
-from .company_profile import FACT_KINDS, CompanyProfileUnavailable
+from .company_profile import FACT_KINDS, PROFILE_FACT_GROUPS, CompanyProfileUnavailable
 from .company_securities_filing import read_securities_filing
 from .dividend.queries import DividendHistoryUnavailable
 from .documents import DocumentNotFoundError, DocumentOriginalIntegrityError
@@ -56,18 +56,18 @@ class CompanyDossier:
         self.profile = profile
         self.securities = securities if securities is not None else RetainedSecuritiesFilings()
 
-    def _read_profile(self, company_id, as_of, base, cite):
+    def _read_profile(self, company_id, as_of, institution_key, base, cite):
         if self.profile is None:
-            return {'asOf': as_of, 'facts': [], 'priorObservations': [], 'priorEvents': [],
-                    'undatedFacts': [], 'supersededFacts': [],
-                    'coverage': {kind: {'status': 'unknown', 'retainedCount': 0} for kind in FACT_KINDS}}
+            kinds = FACT_KINDS if institution_key is None else ('institution', 'institution_event')
+            return {'asOf': as_of, **{group: [] for group in PROFILE_FACT_GROUPS},
+                    'coverage': {kind: {'status': 'unknown', 'retainedCount': 0} for kind in kinds}}
         try:
-            profile = self.profile.read(company_id, as_of=as_of)
+            profile = self.profile.read(company_id, as_of=as_of, institution_key=institution_key)
         except CompanyProfileUnavailable as error:
             return dict(status='unavailable', code=error.code, message=error.message, asOf=as_of)
         profile.pop('company')
-        for group in ('facts', 'priorObservations', 'priorEvents', 'undatedFacts', 'supersededFacts'):
-            for fact in profile[group]:
+        for group in PROFILE_FACT_GROUPS:
+            for fact in profile.get(group, []):
                 source = {key: value for key, value in fact['source'].items() if key != 'objectKey'}
                 source['original_url'] = f"{base}/profile-originals/{fact['id']}"
                 fact['source'] = source
@@ -121,7 +121,7 @@ class CompanyDossier:
         def cite(category, **source):
             citations.append(dict(kind='company_materials', category=category, company_id=company_id, **source))
 
-        profile = self._read_profile(company_id, query.as_of, base, cite)
+        profile = self._read_profile(company_id, query.as_of, query.institution_key, base, cite)
         quarters = self._read_quarters(company, query, base, cite)
         analytics = CompanyDisclosureAnalytics(self.companies, self.dividend_history)
         try:

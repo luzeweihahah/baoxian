@@ -137,13 +137,14 @@ class CompanyMaterialsQueryTests(unittest.TestCase):
                       capturedAt='2026-01-01T00:00:00Z', contentType='application/pdf')
         company = {'id': COMPANY_ID, 'name': companies().list()[0]['name']}
 
-        def profile_read(company_id, *, as_of):
+        def profile_read(company_id, *, as_of, institution_key):
+            self.assertIsNone(institution_key)
             self.assertEqual(company_id, COMPANY_ID)
             facts = [dict(kind=kind, id=number, value={'name': kind}, temporalStatus='effective',
                           locator={'page': number}, source=source.copy()) for number, kind in enumerate(
                               ('legal_entity', 'shareholding'), 1)]
             return dict(company=company, asOf=as_of.isoformat(), facts=facts, priorObservations=[], undatedFacts=[],
-                        supersededFacts=[], priorEvents=[dict(id=3, kind='institution_event', value={'event': 'rename'},
+                        supersededFacts=[], expiredFacts=[], futureFacts=[], priorEvents=[dict(id=3, kind='institution_event', value={'event': 'rename'},
                             temporalStatus='prior_event', locator={'page': 4}, source=source.copy())], coverage={})
 
         async def profile_original(company_id, fact_id):

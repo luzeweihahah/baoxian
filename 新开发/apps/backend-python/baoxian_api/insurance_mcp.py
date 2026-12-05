@@ -16,6 +16,7 @@ from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
 from .client_credentials import is_client_token
+from .company_lookup import COMPANIES_PATH, CompanyLookupQuery, CompanyLookupResult
 from .company_materials import CompanyMaterialsQuery, CompanyMaterialsResult, MATERIALS_PATH
 from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
 from .benefit_requirements import BenefitRequirements
@@ -321,13 +322,22 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
             params['sales_status'] = sales_status
         return await _forward(api, 'GET', '/api/insurance/products/distribution', params=params)
 
+    @server.business_tool(CompanyLookupResult)
+    async def find_insurance_companies(query: CompanyLookupQuery | None = None) -> CallToolResult:
+        """按法人全名、简称、曾用名或外部编码查本地候选。code 保留前导零，默认监管法人码。
+        as_of 用于判断事实时点；历史观测可定位候选。多法人命中时保留各自 ID 与依据。
+        """
+        params = query.model_dump(mode='json', exclude_none=True) if query is not None else None
+        return await _forward(api, 'GET', COMPANIES_PATH, params=params, output=CompanyLookupResult)
+
     @server.business_tool(CompanyMaterialsResult)
     async def get_insurance_company_materials(
         company_id: _ProductId, query: CompanyMaterialsQuery | None = None,
     ) -> CallToolResult:
         """按法人读取留存资料、产品版本、披露、原件引用及覆盖缺口。按产品、红利系列/年度/快照或偿付季度筛选。
         query.view=dossier 同时读取主档、股东、机构历史、季报和年度红利统计。as_of 限定主档时点，
-        start_period/end_period 限定季度，start_year/end_year 限定红利统计年度，product_id 限定产品版本。
+        institution_key 限定机构沿革，start_period/end_period 限定季度，start_year/end_year 限定红利统计年度，
+        product_id 限定产品版本。
         传入 receipt_id 可查看同一法人的限定补采回执。原件链接需要保险客户端凭证。
         """
         params = query.model_dump(mode='json', exclude_none=True) if query is not None else None
