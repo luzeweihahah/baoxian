@@ -103,6 +103,8 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 
 响应包含 `company`、`coverage`、`product_archive`、`receipt` 和 `citations`。覆盖按来源保留计数单位、发现数、可证分母和条目状态。未获取、待核归属、有证据的未披露以及覆盖未知保持各自状态。红利保留快照、报告年度和原始单元定位，偿付报告保留报告期、版本、指标口径及原页证据。Agent 的引用随回合保存，可在会话详情读回。
 
+Hermes 会话查询单季偿付时，在 `query` 中传 `categories=["solvency"]` 和 `report_period`。定向偿付查询及含偿付报告的大档案优先返回 `current_solvency`，其中包括现行报告版次、比率和原页定位、认证原件链接。首屏摘要及续读页的字符预算为 8,000。沿用原 `company_id` 和 `query`，在工具顶层传 `detail=solvency_history` 查看其他版次及原件，或传 `detail=coverage` 查看覆盖状态、分母和覆盖缺口。根据 `page.next_offset` 继续传同一个 `detail` 和 `offset`，直到 `next_offset` 为 `null`。`full_result_url` 按原查询和凭证取回完整档案。HTTP 和业务 MCP 均提供完整档案。
+
 跟随 `original_url` 可经同一凭证读取已留存的文档、红利快照 JSON 或偿付报告 PDF。读取按法人及具体文档 ID、快照 ID 或 SHA-256 定位，并校验原件完整性。条款及说明书的章节与页码正文继续用 `read_product_document` 查阅。资料查询和原件回读只访问本地留存数据。
 
 如需纳入离线官网目录或偿付报告，将 API 与 Hermes Gateway 的 `BAOXIAN_CATALOG_RECEIPT_DIRS` 或 `BAOXIAN_SOLVENCY_RECEIPT_DIRS` 指向留存目录。目录清单读取已校验的 `manifest.json`，偿付读取采集回执目录下的 `a/` 与原件 `s/`。多个目录用系统路径分隔符分开，Windows 使用分号，Linux 和 macOS 使用冒号。服务按法人全名匹配目录清单，按本地法人 ID 匹配偿付回执。缺少留存证据时返回覆盖未知。

@@ -23,7 +23,7 @@ from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
 from .benefit_requirements import BenefitRequirements
 from .companies import CompanyNotFoundError
 from .company_lookup import CompanyLookupQuery
-from .company_materials import CompanyMaterialsInput
+from .company_materials_agent import CompanyMaterialsAgentInput, company_materials_agent_result
 from .company_profile import CompanyProfileUnavailable
 from .conversation_materials import ProductDocumentRead
 from .dividend.queries import DividendHistoryUnavailable
@@ -521,7 +521,7 @@ class ConversationTools:
 
     def _company_materials(self, args):
         try:
-            request = CompanyMaterialsInput.model_validate(args)
+            request = CompanyMaterialsAgentInput.model_validate(args)
         except ValidationError:
             return {'code': 'validation_error', 'error': '请提供有效的法人 ID 和资料范围。'}
         try:
@@ -531,7 +531,7 @@ class ConversationTools:
         except DividendHistoryUnavailable:
             return {'code': 'dividend_history_unavailable', 'error': '历史红利快照服务未就绪。'}
         self.evidence.extend(citation for citation in result['citations'] if citation not in self.evidence)
-        return result
+        return company_materials_agent_result(request, result)
 
     def _diagnose_materials(self, args):
         if self.product_id is None:
@@ -629,7 +629,8 @@ class ConversationTools:
             + CALCULATION_REPLY + crawl
             + ('先用 find_insurance_companies 按法人名称、别名或外部编码定位保司。保留多法人候选和证据时点。'
                '查询保司资料时用 get_insurance_company_materials，按类别、产品、期间或回执限定范围。'
-               '查主档、股东、机构沿革、季报或年度红利统计时，传 query.view=dossier。按机构键查询时传 institution_key。'
+               '查询单季偿付时指定 categories=["solvency"] 和 report_period，并引用该期现行报告及对应物理页。'
+               '查主档、股东、机构沿革、综合季报或年度红利统计时，传 query.view=dossier。按机构键查询时传 institution_key。'
                '用 as_of 指定主档时点、start_period 和 end_period 指定季度区间、start_year 和 end_year 指定红利年度。'
                '引用对应快照、报告版次或文档号及原件链接，待核归属和覆盖缺口按回执说明。'
                if self.company_materials is not None else '')
@@ -684,8 +685,8 @@ class ConversationTools:
                 ), handler=serial(self._find_companies)),
                 dict(schema=dict(
                     name='get_insurance_company_materials',
-                    description='按法人查留存资料。query.view=dossier 加查主档等资料，可用 institution_key 限定机构沿革。',
-                    parameters=CompanyMaterialsInput.model_json_schema(),
+                    description='按法人查留存资料。单季偿付用 report_period。可用 detail 和 offset 续查大档案中的偿付或覆盖。',
+                    parameters=CompanyMaterialsAgentInput.model_json_schema(),
                 ), handler=serial(self._company_materials)),
             ))
         if self.documents is not None:

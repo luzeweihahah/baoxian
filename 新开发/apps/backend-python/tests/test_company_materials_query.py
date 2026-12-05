@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 from baoxian_api.app import create_app
@@ -14,6 +16,7 @@ from baoxian_api.company_materials import CompanyMaterials, RetainedSolvencyRepo
 from baoxian_api.conversation_crawl import TenantCrawlAccess
 from baoxian_api.identity import TenantPrincipal, tenant_owner_key
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
+from baoxian_api.insurance_mcp import build_server
 from baoxian_api.tasks import TaskNotFoundError
 from test_dividend_queries import COMPANY_ID, DividendProducts, HistoryFixture, companies
 from test_insurance_conversation import ControlledRunner, lookup, read
@@ -39,11 +42,12 @@ class QueryRunner(ControlledRunner):
     def __init__(self, query=None):
         super().__init__()
         self.query = query if query is not None else {'categories': ['product_catalog'], 'receipt_id': 4}
+        self.detail_args = {}
 
     def __call__(self, message, instructions, conversation_id, turn_id, checkpoint, tools, **kwargs):
         handlers = {item['schema']['name']: item['handler'] for item in tools}
         result = handlers['get_insurance_company_materials']({
-            'company_id': COMPANY_ID, 'query': self.query,
+            'company_id': COMPANY_ID, 'query': self.query, **self.detail_args,
         })
         return self.complete(conversation_id, checkpoint, message, json.dumps(result, ensure_ascii=False))
 
@@ -87,6 +91,114 @@ def query_services():
 
 
 class CompanyMaterialsQueryTests(unittest.TestCase):
+    def test_agent_keeps_current_quarter_inline_for_large_retained_archive(self):
+        products, documents, tasks, history = query_services()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'a').mkdir()
+        (root / 's').mkdir()
+        period = '2025-Q2'
+        for index in range(26):
+            if index == 25:
+                version, core, comprehensive = 'corrected', '143.27', '219.54'
+            else:
+                version, core, comprehensive = 'original', '121.39', '183.41'
+            original = f'published original {index}'.encode()
+            digest = sha256(original).hexdigest()
+            path = f's/report-{index}.pdf'
+            (root / path).write_bytes(original)
+            item = report(period, version, company_id=COMPANY_ID, value=core)
+            item['resultPath'] = f'a/{index:02d}.json'
+            item['original'].update(sha256=digest, path=path, sizeBytes=len(original))
+            item['facts']['comprehensiveSolvencyRatio'].update(value=comprehensive, rawValue=comprehensive + '%')
+            for field in ('coreSolvencyRatio', 'comprehensiveSolvencyRatio'):
+                item['facts'][field]['evidence'] = {**item['original'], 'page': 7, 'row': field, 'column': '本季度数'}
+            (root / item['resultPath']).write_text(json.dumps(item, ensure_ascii=False), encoding='utf-8')
+        later = report('2025-Q3', 'original', company_id=COMPANY_ID, value='199.77')
+        (root / later['resultPath']).write_text(json.dumps(later), encoding='utf-8')
+        query = {'categories': ['solvency'], 'report_period': period}
+        runner = QueryRunner(query)
+        service = CompanyMaterials(companies(), products, documents, tasks, history, solvency=RetainedSolvencyReports([root]))
+        conversation = ConversationService(root / 'chat', runner, runner, company_materials=service)
+        app = create_app(internal_api_token='test', conversation_service=conversation, company_materials=service)
+        current_url = f'{PATH}/solvency-originals/{digest}'
+        with TestClient(app, headers={'Authorization': 'Bearer test'}) as api:
+            full = api.get(PATH, params={'categories': 'solvency', 'report_period': period})
+            self.assertEqual(full.status_code, 200, full.text)
+            scope, = full.json()['coverage']['scopes']
+            self.assertEqual(len(scope['items']), 26)
+
+            response = api.post('/api/insurance/chat', json={'request_id': 'large-solvency', 'message': '查看本季偿付'})
+            self.assertEqual(response.status_code, 200, response.text)
+            turn = response.json()
+            preview = turn['answer'][:1500]
+            self.assertTrue(all(value in preview for value in ('143.27', '219.54', current_url)),
+                            f"Current ratios and original missing from preview (total {len(turn['answer'])} chars)")
+            self.assertLessEqual(len(turn['answer']), 8000)
+            projection = json.loads(turn['answer'])
+            self.assertNotIn('121.39', turn['answer'])
+            self.assertEqual(api.get(projection['full_result_url']).json(), full.json())
+            self.assertEqual(api.get(current_url).content, original)
+            self.assertEqual(api.get(current_url, headers={'Authorization': 'Bearer wrong'}).status_code, 401)
+            self.assertEqual(api.get(current_url.replace(f'/companies/{COMPANY_ID}/', '/companies/72/')).status_code, 404)
+            saved = api.get('/api/insurance/conversations/' + turn['conversation_id']).json()
+            self.assertEqual(saved['turns'][0]['evidence'], turn['evidence'])
+            self.assertEqual({citation['original_url'] for citation in turn['evidence']},
+                             {citation['original_url'] for citation in full.json()['citations']})
+
+            self.assertEqual(projection['current_solvency'][0]['facts']['coreSolvencyRatio']['evidence']['page'], 7)
+            self.assertEqual(projection['current_solvency'][0]['version'], 'corrected')
+
+            def agent_reply(request_id):
+                response = api.post('/api/insurance/chat', json={'request_id': request_id, 'message': '按范围取证'})
+                self.assertEqual(response.status_code, 200, response.text)
+                answer = response.json()['answer']
+                self.assertLessEqual(len(answer), 8000)
+                return json.loads(answer)
+
+            historical = []
+            offset = 0
+            while offset is not None:
+                runner.detail_args = {'detail': 'solvency_history', 'offset': offset}
+                detail = agent_reply(f'solvency-history-{offset}')
+                historical.extend(detail['solvency_history'])
+                next_offset = detail['page']['next_offset']
+                if next_offset is not None:
+                    self.assertGreater(next_offset, offset)
+                offset = next_offset
+            self.assertEqual(len(historical), 25)
+            expected_urls = {citation['original_url'] for citation in full.json()['citations'] if not citation['current']}
+            self.assertEqual({row['original_url'] for row in historical}, expected_urls)
+            self.assertTrue(all(not row['current'] and row['report_period'] == period for row in historical))
+            self.assertEqual(historical[0]['facts']['coreSolvencyRatio']['value'], '121.39')
+
+            runner.detail_args = {'detail': 'coverage'}
+            coverage, = agent_reply('solvency-coverage')['coverage']
+            self.assertEqual(coverage['report_period'], period)
+            self.assertEqual(coverage['status'], scope['status'])
+            self.assertEqual(coverage['item_count'], 26)
+
+            runner.detail_args = {}
+            runner.query = {'view': 'dossier', 'start_period': period, 'end_period': period}
+            dossier = agent_reply('solvency-dossier')
+            current, = dossier['current_solvency']
+            self.assertEqual((current['report_period'], current['original_url']), (period, current_url))
+            quarters = api.get(dossier['full_result_url']).json()['quarters']
+            self.assertEqual(len(quarters[0]['reports']), 26)
+            runner.detail_args = {'detail': 'coverage'}
+            period_coverage = agent_reply('dossier-coverage')['coverage'][0]
+            self.assertEqual(period_coverage['report_period'], period)
+            self.assertEqual(period_coverage['missing_fields'], quarters[0]['missing_fields'])
+
+        async def read_business_mcp():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                         headers={'Authorization': 'Bearer test'}) as http:
+                return await build_server(http).call_tool('get_insurance_company_materials', {
+                    'company_id': COMPANY_ID, 'query': query,
+                })
+
+        business_mcp = asyncio.run(read_business_mcp())
+        self.assertEqual(business_mcp.structuredContent, full.json())
+
     def test_original_and_dossier_survive_individual_retained_source_failures(self):
         products, documents, tasks, history = query_services()
         documents.get_product_material_original.return_value['filename'] = None
@@ -207,7 +319,9 @@ class CompanyMaterialsQueryTests(unittest.TestCase):
             citation = next(row for row in result['citations'] if row['category'] == 'dividend_statistics')
             self.assertTrue(citation['source_url'].startswith('https://'))
             turn = api.post('/api/insurance/chat', json={'request_id': 'up-12', 'message': '查看全景'}).json()
-            self.assertEqual(json.loads(turn['answer']), result)
+            answer = json.loads(turn['answer'])
+            self.assertEqual(answer['current_solvency'][0]['original_url'], current['original']['original_url'])
+            self.assertEqual(api.get(answer['full_result_url']).json(), result)
             self.assertIn(citation, turn['evidence'])
             self.assertIn(url, json.dumps(turn['evidence']))
 
