@@ -102,6 +102,15 @@ class CompanyMaterialAcquisitionTests(unittest.IsolatedAsyncioTestCase):
                 catalog, = first['scope']['catalogCoverage']
                 self.assertEqual((catalog['unit'], catalog['observedCount'], catalog['declaredTotal']),
                                  ('directory_row', 0, None))
+                from baoxian_api.company_materials import CompanyMaterials, CompanyMaterialsQuery
+                from baoxian_api.company_upstream import CompanyUpstream
+
+                materials = CompanyMaterials(companies, products, documents, tasks, None,
+                                             upstream=CompanyUpstream(product_url, tasks, storage))
+                result = await materials.read(company['id'], CompanyMaterialsQuery(categories=['product_catalog']))
+                captured, = [scope for scope in result['coverage']['scopes'] if scope['source'] == 'official_catalog']
+                self.assertEqual(captured['evidence']['task_id'], first['taskId'])
+                self.assertIsNone(captured['declared_total'])
                 self.assertEqual(set(downloads), {'a', 'b'})
                 self.assertEqual(downloads.count('a'), 1)
                 failed_attempts = downloads.count('b')

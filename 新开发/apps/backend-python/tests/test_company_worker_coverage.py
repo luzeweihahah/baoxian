@@ -81,6 +81,46 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.product_cursor.close()
         self.product_connection.close()
 
+    def make_scoped_processor(self, result):
+        scope = dict(self.scope, acquisition={'source': 'official_documents', 'categories': ['clause']})
+        self.crawl_cursor.execute('UPDATE crawl_task SET scope=%s WHERE id=%s', (json.dumps(scope), self.task_id))
+        processor = CompanyDocumentProcessor(test_crawl_url(), Mock(), self.ingestion, self.review)
+        processor._discover_documents = AsyncMock(return_value=result)
+        return processor
+
+    async def test_scoped_abort_keeps_the_completed_unit(self):
+        first, second = self.on_sale_id, self.stopped_id
+        processor = self.make_scoped_processor({
+            'candidates': [{'type': 'clause', 'productIds': [first]}, {'type': 'clause', 'productIds': [second]}],
+            'searchedPages': [], 'searchedProductIds': [first, second],
+        })
+        processor.acquire_candidate = AsyncMock(side_effect=[
+            {'status': 'stored', 'attributionStatus': 'confirmed', 'linkedProductIds': [first]},
+            RuntimeError('second source exited unexpectedly'),
+        ])
+        with self.assertRaisesRegex(RuntimeError, 'second source'):
+            await processor.process(self.task_id)
+        task = self.tasks.get(self.task_id)
+        self.assertEqual(task['status'], 'partial_failed')
+        self.assertEqual({unit['unitKey']: unit['state'] for unit in task['units']}, {
+            f'company:{self.company_id}:product:{first}': 'completed',
+            f'company:{self.company_id}:product:{second}': 'failed',
+        })
+
+    async def test_scoped_attribution_pending_is_reported_as_incomplete(self):
+        first, second = self.on_sale_id, self.stopped_id
+        processor = self.make_scoped_processor({
+            'candidates': [], 'searchedPages': [], 'searchedProductIds': [first, second],
+            'unconfirmedOfficialIdentities': [
+                {'productId': first, 'matchEvidence': {'reason': 'multiple_filing_matches'}},
+                {'productId': second, 'matchEvidence': {'reason': 'multiple_filing_matches'}},
+            ],
+        })
+        await processor.process(self.task_id)
+        task = self.tasks.get(self.task_id)
+        self.assertEqual(task['status'], 'partial_failed')
+        self.assertTrue(all(unit['state'] == 'failed' and '归属待核' in unit['lastError'] for unit in task['units']))
+
     async def test_unsearched_sales_status_is_not_marked_failed_or_not_found(self):
         class Adapter:
             async def discover_documents(self, company, products):

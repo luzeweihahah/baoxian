@@ -51,22 +51,32 @@ class MemoryObjects:
 
 
 class ChinaLifeDividendTest(unittest.IsolatedAsyncioTestCase):
-    async def test_dedicated_worker_dispatches_only_explicit_china_life_selections(self):
+    async def test_dedicated_worker_passes_selections_to_legal_entity_dispatch(self):
         from baoxian_api.worker import DIVIDEND_JOB, create_dividend_worker
 
-        aia = SimpleNamespace(process=AsyncMock())
-        china_life = SimpleNamespace(process=AsyncMock(return_value={'status': 'completed'}))
+        acquisition = SimpleNamespace(process=AsyncMock(return_value={'status': 'completed'}))
         release = AsyncMock()
         lock = SimpleNamespace(acquire=AsyncMock(return_value=release))
         with patch('baoxian_api.worker.Worker') as constructor:
-            create_dividend_worker('test', 'redis://test', aia, lock, china_life=china_life)
+            create_dividend_worker('test', 'redis://test', acquisition, lock)
         consume = constructor.call_args.args[1]
         selection = {'productCode': 'SJJ', 'reportYear': 2025}
         job = SimpleNamespace(name=DIVIDEND_JOB, data={'companyId': 9, 'productSelections': [selection]})
         self.assertEqual(await consume(job, None), {'status': 'completed'})
-        china_life.process.assert_awaited_once_with(9, [('SJJ', 2025)])
-        aia.process.assert_not_awaited()
+        acquisition.process.assert_awaited_once_with(9, names=None, selections=[('SJJ', 2025)])
         release.assert_awaited_once()
+
+    def test_dividend_scope_is_validated_against_the_legal_issuer(self):
+        from baoxian_api.dividend.acquisition import dividend_request
+        from baoxian_api.dividend.chinalife import COMPANY
+
+        company = {'name': COMPANY, 'officialSiteUrl': 'https://www.e-chinalife.com'}
+        with self.assertRaisesRegex(ValueError, 'productSelections'):
+            dividend_request(company, names=['试点'])
+        self.assertEqual(dividend_request(company, selections=[('SJJ', 2025), ('SJJ', 2025)]),
+                         {'selections': [('SJJ', 2025)]})
+        with self.assertRaisesRegex(ValueError, 'dividend_company_not_registered'):
+            dividend_request(dict(company, officialSiteUrl='https://www.aia.com.cn'), selections=[('SJJ', 2025)])
 
     async def test_publishes_bounded_product_year_and_separate_cumulative_basis(self):
         from baoxian_api.dividend.chinalife import ChinaLifeDividendHistoryProcessor

@@ -173,6 +173,7 @@ class ProductCatalog:
              'targeted': scope.entry.scoped, 'unit': 'directory_row', 'observedAt': observed_at,
              'observedCount': scope.observed_rows, 'declaredTotal': scope.reported_total,
              'observedPages': len(scope.pages), 'reportedPages': scope.reported_pages,
+             'failures': [{'url': failure.url, 'message': failure.message} for failure in scope.failures],
              'complete': scope.complete}
             for scope in catalog.coverage
         ]

@@ -87,6 +87,31 @@ def query_services():
 
 
 class CompanyMaterialsQueryTests(unittest.TestCase):
+    def test_original_and_dossier_survive_individual_retained_source_failures(self):
+        products, documents, tasks, history = query_services()
+        documents.get_product_material_original.return_value['filename'] = None
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest = root / 'securities.json'
+        manifest.write_text(json.dumps([{
+            'company_id': COMPANY_ID, 'period': '2026-Q3', 'original': {
+                'path': 'missing.pdf', 'url': 'https://example.test/missing.pdf', 'sha256': DIGEST,
+            },
+        }]), encoding='utf-8')
+        service = CompanyMaterials(companies(), products, documents, tasks, history,
+                                   catalog_roots=[root / 'missing'], securities=RetainedSecuritiesFilings(manifest))
+        app = create_app(internal_api_token='test', company_materials=service)
+        with TestClient(app, headers={'Authorization': 'Bearer test'}, raise_server_exceptions=False) as api:
+            response = api.get(f'{PATH}/originals/52')
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('document-52.pdf', response.headers['Content-Disposition'])
+            response = api.get(PATH, params={'view': 'dossier'})
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            catalog = next(row for row in result['coverage']['scopes'] if row['source'] == 'official_catalog')
+            self.assertEqual(catalog['status'], 'failed')
+            self.assertEqual(result['quarters'][0]['securities_status'], 'failed')
+            self.assertTrue(result['product_archive']['series'])
+
     def test_dossier_shows_securities_filing_and_unacquired_solvency_separately(self):
         products, documents, tasks, history = query_services()
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -174,6 +199,11 @@ class CompanyMaterialsQueryTests(unittest.TestCase):
                               for row in reports}, {'original': (False, '120'), 'corrected': (True, '125.20')})
             current, = [row for row in reports if row['current']]
             self.assertEqual(api.get(current['original']['original_url']).content, ORIGINAL)
+            filtered = api.get(PATH, params={'view': 'dossier', 'report_period': '2026-Q3',
+                                             'as_of': '2025-12-31'}).json()
+            self.assertTrue(all(item['company_id'] == COMPANY_ID for item in filtered['citations']))
+            solvency, = [item for item in filtered['citations'] if item['category'] == 'solvency']
+            self.assertTrue(solvency['current'])
             citation = next(row for row in result['citations'] if row['category'] == 'dividend_statistics')
             self.assertTrue(citation['source_url'].startswith('https://'))
             turn = api.post('/api/insurance/chat', json={'request_id': 'up-12', 'message': '查看全景'}).json()

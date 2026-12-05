@@ -1,6 +1,7 @@
 """Read bounded China Life dividend results from its public query component."""
 
 import asyncio
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import re
@@ -144,7 +145,8 @@ class ChinaLifeDividendHistoryProcessor:
             request = {'action': action, **params}
             body = await fetch(url, params=request, headers=headers)
             source = {'key': key, 'url': url, 'page_url': PAGE_URL, 'component_url': frame, 'company': COMPANY,
-                      'method': 'GET', 'request': request, 'sha256': sha256(body).hexdigest(), 'bytes': len(body)}
+                      'method': 'GET', 'request': request, 'sha256': sha256(body).hexdigest(), 'bytes': len(body),
+                      'fetchedAt': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')}
             return body, await _save_source(self.storage, source, body, namespace='chinalife')
 
         try:

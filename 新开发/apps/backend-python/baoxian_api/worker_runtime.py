@@ -24,8 +24,11 @@ from .settings import MySQLSettingsService
 from .schedules import MySQLScheduleService
 from .site_worker import CompanySiteDiscoveryProcessor
 from .storage import MinioStorage
-from .tasks import MySQLTaskService
+from .tasks import MySQLTaskService, UPSTREAM_TASK
 from .worker import create_worker
+from .company_upstream import CompanyUpstream
+from .dividend.acquisition import DividendAcquisition
+from .dividend.history_store import MySQLDividendHistory
 
 
 def build_association(env, client, limiter, settings):
@@ -107,6 +110,8 @@ async def create_runtime(env, *, client=None, storage=None, download=None, enabl
         queue_name = env.get('CRAWL_QUEUE_NAME', '').strip() or 'crawl'
         queue = BullMQTaskQueue(redis_url, queue_name)
         task_service = MySQLTaskService(crawl_url, settings=settings, queue=queue, product_database_url=product_url)
+        dividends = DividendAcquisition(MySQLDividendHistory(product_url), storage, gateway, limiter)
+        processors[UPSTREAM_TASK] = CompanyUpstream(product_url, task_service, storage, dividends=dividends)
         if enable_recovery:
             await task_service.reconcile_worker_state()
         refresh = IndexRefreshScheduler(crawl_url, settings, task_service)

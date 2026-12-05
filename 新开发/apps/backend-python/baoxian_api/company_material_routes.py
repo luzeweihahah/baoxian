@@ -23,7 +23,7 @@ def mount_company_materials(router, service):
     @router.get(MATERIALS_PATH + '/originals/{document_id}')
     async def get_company_material_original(company_id: PositiveId, document_id: PositiveId):
         original = await service.read_product_original(company_id, document_id)
-        filename = quote(original['filename'], safe='')
+        filename = quote(original['filename'] or f'document-{document_id}.pdf', safe='')
         return Response(original['body'], media_type=original['contentType'],
                         headers={'Content-Disposition': f"attachment; filename*=UTF-8''{filename}"})
 
@@ -45,3 +45,9 @@ def mount_company_materials(router, service):
     async def get_company_securities_original(company_id: PositiveId, digest: str = Path(pattern=r'^[0-9a-f]{64}$')):
         return Response(await asyncio.to_thread(service.dossier.securities.read, company_id, digest),
                         media_type='application/pdf')
+
+    @router.get(MATERIALS_PATH + '/upstream-originals/{version_id}')
+    async def get_company_upstream_original(company_id: PositiveId, version_id: PositiveId):
+        original = await service.read_upstream_original(company_id, version_id)
+        return Response(original['body'], media_type=original['contentType'],
+                        headers={'Content-Disposition': 'attachment', 'X-Content-Type-Options': 'nosniff'})

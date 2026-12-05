@@ -8,7 +8,7 @@ from .companies import CompanyNotFoundError
 from .company_registry import official_host
 from .identity import ManagementPrincipal, TenantPrincipal, tenant_owner_key
 from .products import MATERIAL_LABELS
-from .tasks import CompanySubmission, TaskNotFoundError
+from .tasks import CompanySubmission, TaskNotFoundError, UPSTREAM_TASK
 
 
 def _digest(value):
@@ -62,12 +62,29 @@ class CompanyMaterialAcquisition:
             task = await asyncio.to_thread(self.tasks.get, task_id)
         else:
             raise TaskNotFoundError(task_id)
-        if task['type'] != 'company_documents' or not task['scope'].get('company'):
+        if task['type'] not in {'company_documents', UPSTREAM_TASK} or not task['scope'].get('company'):
             raise TaskNotFoundError(task_id)
         return task
 
     async def _receipt(self, task):
         task_id = task['id']
+        if task['type'] == UPSTREAM_TASK:
+            sources = task['scope']['upstreamSources']
+            observed, failures = [], []
+            for unit in task['units']:
+                item = sources[unit['unitKey']]
+                reference = {key: item[key] for key in (
+                    'category', 'source', 'source_scope', 'source_url', 'report_period', 'unit', 'fetched_at', 'sha256',
+                )}
+                result = task['scope']['upstreamResults'].get(unit['unitKey']) or {}
+                if result.get('snapshot_ids'):
+                    observed.extend(dict(reference, snapshot_id=snapshot_id) for snapshot_id in result['snapshot_ids'])
+                elif unit['state'] == 'completed':
+                    observed.append(dict(reference, version_id=result['version_id']))
+                if unit['state'] in {'failed', 'partial_failed'}:
+                    failures.extend({**reference, **failure} for failure in
+                                    (result.get('failures') or [{'reason': unit['lastError']}]))
+            return {**task, 'taskId': task_id, 'sources': observed, 'failures': failures}
         sources, failures = await asyncio.gather(
             self.documents.list_task_material_sources(task_id),
             self.documents.list_failures(task_id=task_id, limit=None),
@@ -78,7 +95,7 @@ class CompanyMaterialAcquisition:
         task = await self._task(task_id, principal)
         scope = task['scope']
         if (company_id is not None and scope['company']['id'] != company_id
-                or product_id is not None and not any(item['id'] == product_id for item in scope['products'])):
+                or product_id is not None and not any(item['id'] == product_id for item in scope.get('products', ()))):
             raise TaskNotFoundError(task_id)
         return await self._receipt(task)
 

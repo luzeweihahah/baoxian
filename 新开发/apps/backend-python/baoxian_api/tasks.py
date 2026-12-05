@@ -3,10 +3,31 @@ import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from hashlib import sha256
 
 from .companies import MySQLCompanyService
 from .database_helpers import qualified_database
 from .queue import ACTIVE_JOB_STATES, TERMINAL_JOB_STATES
+
+UPSTREAM_TASK = 'company_upstream'
+
+
+def upstream_fingerprint(value):
+    data = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+    return sha256(data.encode()).hexdigest()
+
+
+def _retry_upstream_source(source, result):
+    request = source.get('dividend_request')
+    failures = result.get('failures', [])
+    if not request or not failures:
+        return source
+    if all('productCode' in item and 'reportYear' in item for item in failures):
+        selected = sorted({(item['productCode'], item['reportYear']) for item in failures})
+        return dict(source, dividend_request={'selections': selected})
+    if all('productName' in item for item in failures):
+        return dict(source, dividend_request={'names': sorted({item['productName'] for item in failures})})
+    return source
 
 
 class AssociationDisabledError(Exception):
@@ -111,7 +132,13 @@ class MySQLTaskService(MySQLCompanyService):
                         return False
                     scope = json.loads(task['scope']) if isinstance(task['scope'], str) else task['scope']
                     cursor.execute("UPDATE crawl_task_unit SET state='failed',last_error=%s,updated_at=UTC_TIMESTAMP() WHERE task_id=%s AND state IN ('pending','running')", (reason, task_id))
-                    cursor.execute("UPDATE crawl_task SET status='failed',finished_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s AND status='running'", (task_id,))
+                    preserve = task['type'] == UPSTREAM_TASK or bool(scope.get('acquisition'))
+                    cursor.execute(
+                        "UPDATE crawl_task SET status=IF(%s AND EXISTS(SELECT 1 FROM crawl_task_unit WHERE task_id=%s "
+                        "AND state IN ('completed','partial_failed')),'partial_failed','failed'),"
+                        "finished_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP() WHERE id=%s AND status='running'",
+                        (preserve, task_id, task_id),
+                    )
                     if product_database and task['type'] == 'company_documents':
                         product_ids = [item.get('id') for item in scope.get('products', []) if isinstance(item.get('id'), int)]
                         if product_ids:
@@ -282,7 +309,7 @@ class MySQLTaskService(MySQLCompanyService):
                         raise TaskNotFoundError(task_id)
                     if task['status'] in forbidden_statuses:
                         raise TaskNotControllableError(f"任务 {task_id} 当前不可操作：状态为 {task['status']}")
-                    cursor.execute("UPDATE crawl_task_unit SET state = 'pending', last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE task_id = %s AND state IN ('failed','running')", (task_id,))
+                    cursor.execute("UPDATE crawl_task_unit SET state = 'pending', last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE task_id = %s AND state IN ('failed','partial_failed','running')", (task_id,))
                     cursor.execute("UPDATE crawl_task SET status = 'queued', started_at = NULL, finished_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = %s", (task_id,))
                 connection.commit()
             except BaseException:
@@ -391,6 +418,101 @@ class MySQLTaskService(MySQLCompanyService):
         await self._enqueue_task(task_id)
         return await asyncio.to_thread(self.get, task_id)
 
+    async def create_company_upstream_task(self, company, sources):
+        key = upstream_fingerprint([UPSTREAM_TASK, company['id'], sorted(sources)])
+        scope = {'company': {'id': company['id'], 'name': company['name']}, 'upstreamSources': sources,
+                 'upstreamResults': {},
+                 '_upstreamKey': key}
+
+        def create():
+            with self._connect() as conn, conn.cursor() as cursor:
+                cursor.execute('SELECT GET_LOCK(%s,5) AS acquired', (key,))
+                if cursor.fetchone()['acquired'] != 1:
+                    raise QueueUnavailableError()
+                cursor.execute("SELECT id FROM crawl_task WHERE type=%s AND parent_task_id IS NULL "
+                               "AND scope->>'$._upstreamKey'=%s", (UPSTREAM_TASK, key))
+                existing = cursor.fetchone()
+                if existing:
+                    return existing['id']
+                conn.begin()
+                cursor.execute('INSERT INTO crawl_task (type,status,scope) VALUES (%s,%s,%s)',
+                               (UPSTREAM_TASK, 'queued', json.dumps(scope, ensure_ascii=False, allow_nan=False)))
+                task_id = cursor.lastrowid
+                cursor.executemany('INSERT INTO crawl_task_unit (task_id,unit_key,page,state) VALUES (%s,%s,%s,%s)',
+                                   [(task_id, unit, index, 'pending') for index, unit in enumerate(sources, 1)])
+                conn.commit()
+                return task_id
+
+        return await self._company_submission_receipt(await asyncio.to_thread(create))
+
+    def start_company_upstream(self, task_id):
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute("UPDATE crawl_task SET status='running',started_at=COALESCE(started_at,UTC_TIMESTAMP()),"
+                           "updated_at=UTC_TIMESTAMP() WHERE id=%s AND status IN ('queued','running')", (task_id,))
+            if cursor.rowcount:
+                return True
+            cursor.execute("SELECT status FROM crawl_task WHERE id=%s", (task_id,))
+            return cursor.fetchone()['status'] == 'running'
+
+    def start_company_upstream_unit(self, task_id, key):
+        with self._connect() as conn, conn.cursor() as cursor:
+            return cursor.execute(
+                "UPDATE crawl_task_unit u JOIN crawl_task t ON t.id=u.task_id "
+                "SET u.state='running',u.attempts=u.attempts+1,u.updated_at=UTC_TIMESTAMP() "
+                "WHERE t.id=%s AND t.status='running' AND u.unit_key=%s AND u.state<>'completed'", (task_id, key),
+            )
+
+    def finish_company_upstream_unit(self, task_id, key, error, *, state=None, result=None):
+        state = state or ('failed' if error else 'completed')
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE crawl_task_unit u JOIN crawl_task t ON t.id=u.task_id "
+                "SET u.state=%s,u.last_error=%s,u.updated_at=UTC_TIMESTAMP(),"
+                "t.scope=JSON_SET(t.scope,%s,CAST(%s AS JSON)) "
+                "WHERE t.id=%s AND t.status='running' AND u.unit_key=%s AND u.state='running'",
+                (state, error, f'$.upstreamResults."{key}"', json.dumps(result), task_id, key),
+            )
+
+    def finish_company_upstream(self, task_id):
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE crawl_task t JOIN (SELECT task_id,COUNT(*) AS total,SUM(state='completed') AS done, "
+                "SUM(state='partial_failed') AS partial "
+                "FROM crawl_task_unit WHERE task_id=%s GROUP BY task_id) u ON u.task_id=t.id "
+                "SET t.status=CASE WHEN u.done=u.total THEN 'completed' WHEN u.done=0 AND u.partial=0 THEN 'failed' "
+                "ELSE 'partial_failed' END,t.read_count=u.total,t.unique_count=u.done,"
+                "t.finished_at=UTC_TIMESTAMP(),t.updated_at=UTC_TIMESTAMP() WHERE t.status='running'", (task_id,),
+            )
+
+    def company_catalog_captures(self, company_id):
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT id,scope->'$.catalogCoverage' AS coverage FROM crawl_task "
+                "WHERE type='company_documents' AND scope->'$.company.id'=%s "
+                "AND JSON_LENGTH(scope->'$.catalogCoverage')>0 ORDER BY id DESC", (company_id,),
+            )
+            return [(row['id'], json.loads(row['coverage'])) for row in cursor.fetchall()]
+
+    def company_upstream_gaps(self, company_id):
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT t.id,u.state,u.last_error,JSON_EXTRACT(t.scope, CONCAT('$.upstreamSources.\"',"
+                "u.unit_key,'\"')) AS source FROM crawl_task t JOIN crawl_task_unit u ON u.task_id=t.id "
+                "WHERE t.type=%s AND t.scope->'$.company.id'=%s AND u.state IN ('completed','partial_failed','failed') "
+                "ORDER BY t.id DESC,u.id DESC", (UPSTREAM_TASK, company_id),
+            )
+            rows = cursor.fetchall()
+        seen, gaps = set(), []
+        for row in rows:
+            item = json.loads(row['source'])
+            key = tuple(item.get(field) for field in ('category', 'source', 'source_scope', 'report_period', 'record_key'))
+            if key in seen:
+                continue
+            seen.add(key)
+            if row['state'] != 'completed':
+                gaps.append(dict(item, task_id=row['id'], reason=row['last_error'], state=row['state']))
+        return gaps
+
     async def resume(self, task_id):
         await asyncio.to_thread(self._reset_task, task_id, ('completed', 'queued'))
         await self._enqueue_task(task_id)
@@ -408,7 +530,9 @@ class MySQLTaskService(MySQLCompanyService):
                             raise TaskNotFoundError(task_id)
                         task = public_row(row)
                         acquisition = task['scope'].get('acquisition')
-                        if acquisition:
+                        upstream = task['type'] == UPSTREAM_TASK
+                        scoped_submission = bool(acquisition) or upstream
+                        if scoped_submission:
                             if task['status'] not in ('failed', 'partial_failed'):
                                 raise TaskNotControllableError(f'任务 {task_id} 当前没有可重试的失败回执')
                             cursor.execute('SELECT id FROM crawl_task WHERE parent_task_id=%s ORDER BY id LIMIT 1',
@@ -416,11 +540,20 @@ class MySQLTaskService(MySQLCompanyService):
                             child = cursor.fetchone()
                             if child is not None:
                                 return child['id'], True
-                        cursor.execute("SELECT * FROM crawl_task_unit WHERE task_id=%s AND state='failed' ORDER BY page", (task_id,))
+                        cursor.execute("SELECT * FROM crawl_task_unit WHERE task_id=%s AND state IN "
+                                       "('failed','partial_failed') ORDER BY page", (task_id,))
                         failed = cursor.fetchall()
                         if not failed:
                             raise TaskNotControllableError(f'任务 {task_id} 当前不可操作：没有失败单元')
                         scope = dict(task['scope'])
+                        if upstream:
+                            scope['upstreamSources'] = {
+                                unit['unit_key']: _retry_upstream_source(
+                                    scope['upstreamSources'][unit['unit_key']],
+                                    scope['upstreamResults'].get(unit['unit_key']) or {},
+                                ) for unit in failed
+                            }
+                            scope['upstreamResults'] = {}
                         if acquisition:
                             scope = {key: scope[key] for key in ('category', 'company', 'products', 'acquisition')}
                         product_ids = set()
@@ -438,7 +571,7 @@ class MySQLTaskService(MySQLCompanyService):
                         child_id = cursor.lastrowid
                         cursor.executemany("INSERT INTO crawl_task_unit (task_id,unit_key,page,state,`cursor`) VALUES (%s,%s,%s,'pending',%s)", [(child_id, unit['unit_key'], unit['page'], unit['cursor']) for unit in failed])
                     connection.commit()
-                    return child_id, bool(acquisition)
+                    return child_id, scoped_submission
                 except Exception:
                     connection.rollback()
                     raise

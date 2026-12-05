@@ -2,11 +2,13 @@ import asyncio
 
 from bullmq import Worker
 
+from .tasks import UPSTREAM_TASK
+
 
 DIVIDEND_JOB = 'company_dividend_history'
 
 
-def create_dividend_worker(queue_name, redis_url, processor, company_lock, *, china_life=None):
+def create_dividend_worker(queue_name, redis_url, acquisition, company_lock):
     async def consume(job, token):
         if job.name != DIVIDEND_JOB:
             raise ValueError(f'不支持的红利队列作业：{job.name}')
@@ -18,17 +20,16 @@ def create_dividend_worker(queue_name, redis_url, processor, company_lock, *, ch
                                   or any(not isinstance(name, str) or not name.strip() for name in names)):
             raise ValueError('红利任务的 productNames 必须为非空名称列表')
         selected = job.data.get('productSelections')
-        target, scope = processor, names
+        selections = None
         if selected is not None:
-            if (china_life is None or names is not None or not isinstance(selected, list) or not selected
+            if (names is not None or not isinstance(selected, list) or not selected
                     or any(not isinstance(item, dict) or not {'productCode', 'reportYear'} <= item.keys()
                            for item in selected)):
                 raise ValueError('国寿红利任务须单独指定 productSelections')
-            target = china_life
-            scope = [(item['productCode'], item['reportYear']) for item in selected]
+            selections = [(item['productCode'], item['reportYear']) for item in selected]
         release = await company_lock.acquire(f'dividend:{company_id}')
         try:
-            return await target.process(company_id, scope)
+            return await acquisition.process(company_id, names=names, selections=selections)
         finally:
             await release()
 
@@ -74,7 +75,7 @@ def create_worker(queue_name, redis_url, tasks, processors, concurrency=1, compa
         processor = processors.get(task['type'])
         if processor is None:
             raise ValueError(f"尚未接入任务类型：{task['type']}")
-        if task['type'] == 'company_documents':
+        if task['type'] in {'company_documents', UPSTREAM_TASK}:
             company_id = (task.get('scope', {}).get('company') or {}).get('id')
             if not company_id:
                 raise ValueError('公司资料任务缺少公司范围')

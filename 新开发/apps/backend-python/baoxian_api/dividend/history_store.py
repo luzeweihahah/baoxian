@@ -64,12 +64,13 @@ class MySQLDividendHistory(MySQLCompanyService):
         for record in records:
             rows = json.loads(record['rows_json'])
             association = json.loads(record['association'])
+            source = json.loads(record['source'])
             if product_id is not None:
                 association = [item for item in association if product_id in item['productIds']]
                 locators = {item['locator'] for item in association}
                 rows = [row for row in rows if row['locator'].partition('/yearAccountList/')[0] in locators]
             result.append({'id': record['id'], 'companyId': company_id, 'productName': record['query_name'] or None,
                            'version': record['version'], 'current': bool(record['is_current']),
-                           'source': json.loads(record['source']), 'rows': rows, 'association': association,
-                           'capturedAt': record['captured_at'].isoformat(timespec='microseconds') + 'Z'})
+                           'source': source, 'rows': rows, 'association': association,
+                           'capturedAt': source.get('fetchedAt') or record['captured_at'].isoformat(timespec='microseconds') + 'Z'})
         return result

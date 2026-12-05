@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -400,7 +401,8 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                         'OR EXISTS(SELECT 1 FROM document_snapshot WHERE task_id=%s) AS has_success',
                         (task_id, task_id),
                     )
-                    status = 'partial_failed' if cursor.fetchone()['has_success'] else 'failed'
+                    status = ('partial_failed' if cursor.fetchone()['has_success']
+                              or any(error.startswith('归属待核') for error in failed_errors.values()) else 'failed')
                 cursor.execute(
                     "UPDATE crawl_task SET status=%s,read_count=%s,unique_count=%s,finished_at=UTC_TIMESTAMP(),"
                     "updated_at=UTC_TIMESTAMP(),scope=JSON_SET(scope,'$.catalogCoverage',CAST(%s AS JSON)) WHERE id=%s",
@@ -457,8 +459,9 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                     )
                     if not cancelled:
                         cursor.execute(
-                            "UPDATE crawl_task SET status='failed',finished_at=UTC_TIMESTAMP(),"
-                            'updated_at=UTC_TIMESTAMP() WHERE id=%s', (task_id,),
+                            "UPDATE crawl_task SET status=IF(%s AND EXISTS(SELECT 1 FROM crawl_task_unit "
+                            "WHERE task_id=%s AND state='completed'),'partial_failed','failed'),finished_at=UTC_TIMESTAMP(),"
+                            'updated_at=UTC_TIMESTAMP() WHERE id=%s', (scoped, task_id, task_id),
                         )
                 connection.commit()
                 return cancelled
@@ -516,6 +519,11 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             except Exception:
                 directory_failed = True
                 raise
+            await asyncio.to_thread(
+                self._execute,
+                "UPDATE crawl_task SET scope=JSON_SET(scope,'$.catalogCoverage',CAST(%s AS JSON)) WHERE id=%s",
+                (json.dumps(result.get('catalogCoverage', []), ensure_ascii=False), task_id),
+            )
             owned_ids = await self._owned_product_ids(company['id'], owned_ids)
             stale_ids.update(task_product_ids - owned_ids)
             if acquisition:
@@ -562,8 +570,81 @@ class CompanyDocumentProcessor(MySQLCompanyService):
             invalidated_gaps = {}
             row_checks = {}
             active_row = None
+
+            async def check_product(product):
+                await self._check_cancelled(task_id)
+                product_id = product['id']
+                if product_id in stale_ids:
+                    previous = previous_statuses.get(product_id)
+                    if previous is not None:
+                        await self.ingestion.restore_product_integration(product_id, task_id, previous)
+                    return
+                for kind in material_types:
+                    if kind in invalidated_gaps.get(product_id, {}).get('types', ()):
+                        continue
+                    if (product_id, kind) in attachment_errors:
+                        await self.ingestion.mark_search_failed(product_id, kind, task_id, attachment_errors[product_id, kind],
+                                                                company_id=company['id'])
+                        continue
+                    if (product_id, kind) in checked_materials:
+                        continue
+                    if product_id in search_errors:
+                        await self.ingestion.mark_search_failed(product_id, kind, task_id, search_errors[product_id],
+                                                                company_id=company['id'])
+                    elif product_id in pending_reasons:
+                        await self.ingestion.mark_attribution_pending(product_id, kind, task_id, pending_reasons[product_id],
+                                                                      company_id=company['id'])
+                    elif product_id in searched_ids and product_id not in unsearched_ids:
+                        proof = gap_proofs.get((product_id, kind))
+                        if proof:
+                            await self.ingestion.mark_not_found(
+                                product_id, kind, task_id, catalog_proof=catalog_gap_marker(proof), company_id=company['id'],
+                            )
+                        else:
+                            await self.ingestion.mark_not_found(product_id, kind, task_id, company_id=company['id'])
+
+            scoped_errors = dict(search_errors)
+            if acquisition:
+                for (product_id, _), error in attachment_errors.items():
+                    scoped_errors.setdefault(product_id, error)
+                for failure in historical_failures:
+                    for product_id in owned_ids.intersection(failure['productIds']):
+                        scoped_errors.setdefault(product_id, f"{failure['url']}: {failure['message']}")
+                for product_id in unsearched_ids:
+                    scoped_errors.setdefault(product_id, '本轮未搜索该产品销售状态')
+
+            remaining = Counter(product_id for candidate in candidates for product_id in candidate['productIds'])
+            by_id = {product['id']: product for product in products}
+            finished_products = set()
+
+            async def finish_product(product_id):
+                await check_product(by_id[product_id])
+                error = scoped_errors.get(product_id) or failed_errors.get(product_id)
+                if product_id in pending_ids or product_id in invalidated_gaps:
+                    error = '归属待核: ' + (pending_reasons.get(product_id) or error or '官网资料归属待确认')
+                if product_id in stale_ids:
+                    error = '产品当前不属于任务保司'
+                if error:
+                    failed_errors[product_id] = error
+                await asyncio.to_thread(
+                    self._execute,
+                    'UPDATE crawl_task_unit u JOIN crawl_task t ON t.id=u.task_id '
+                    "SET u.state=%s,u.last_error=%s,u.updated_at=UTC_TIMESTAMP() "
+                    "WHERE t.id=%s AND t.status<>'cancelled' AND u.unit_key=%s",
+                    ('failed' if error else 'completed', error, task_id, f"company:{company['id']}:product:{product_id}"),
+                )
+                finished_products.add(product_id)
+
+            if acquisition:
+                for product_id in by_id:
+                    if not remaining[product_id]:
+                        await finish_product(product_id)
+
             for candidate in candidates:
                 if stale_ids.intersection(candidate['productIds']):
+                    for product_id in candidate['productIds']:
+                        if product_id in by_id:
+                            scoped_errors.setdefault(product_id, '候选资料涉及已变更归属的产品')
                     continue
                 row = (candidate.get('matchEvidence') or {}).get('rowKey')
                 if row != active_row:
@@ -591,6 +672,11 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                 elif candidate.get('versionStatus') != 'historical':
                     # A successful download still counts for this task if a newer version is already current.
                     downloaded_ids.update(ingested['linkedProductIds'])
+                if acquisition:
+                    for product_id in candidate['productIds']:
+                        remaining[product_id] -= 1
+                        if product_id in by_id and not remaining[product_id] and product_id not in finished_products:
+                            await finish_product(product_id)
             stale_ids.update(task_product_ids - await self._owned_product_ids(company['id'], owned_ids))
             await asyncio.to_thread(self._execute, "UPDATE crawl_task SET scope=JSON_SET(scope, '$.searchedPages', CAST(%s AS JSON), '$.searchedSalesStatuses', CAST(%s AS JSON), '$.searchedProductIds', CAST(%s AS JSON), '$.notFoundProductIds', CAST(%s AS JSON), '$.unsearchedProducts', CAST(%s AS JSON), '$.outOfScopeProductIds', CAST(%s AS JSON), '$.attachmentFailures', CAST(%s AS JSON), '$.unconfirmedOfficialIdentities', CAST(%s AS JSON), '$.historicalAttachmentFailures', CAST(%s AS JSON), '$.historicalUnconfirmed', CAST(%s AS JSON), '$.catalogPageFailures', CAST(%s AS JSON)),updated_at=UTC_TIMESTAMP() WHERE id=%s", (
                 json.dumps(result['searchedPages'], ensure_ascii=False),
@@ -609,36 +695,12 @@ class CompanyDocumentProcessor(MySQLCompanyService):
                 task_id,
             ))
             for product in products:
-                await self._check_cancelled(task_id)
                 product_id = product['id']
-                if product_id in stale_ids:
-                    previous = previous_statuses.get(product_id)
-                    if previous is not None:
-                        await self.ingestion.restore_product_integration(product_id, task_id, previous)
-                    continue
-                for kind in material_types:
-                    if kind in invalidated_gaps.get(product_id, {}).get('types', ()):
-                        continue
-                    if (product_id, kind) in attachment_errors:
-                        await self.ingestion.mark_search_failed(product_id, kind, task_id, attachment_errors[product_id, kind],
-                                                                company_id=company['id'])
-                        continue
-                    if (product_id, kind) in checked_materials:
-                        continue
-                    if product_id in search_errors:
-                        await self.ingestion.mark_search_failed(product_id, kind, task_id, search_errors[product_id],
-                                                                company_id=company['id'])
-                    elif product_id in pending_reasons:
-                        await self.ingestion.mark_attribution_pending(product_id, kind, task_id, pending_reasons[product_id],
-                                                                      company_id=company['id'])
-                    elif product_id in searched_ids and product_id not in unsearched_ids:
-                        proof = gap_proofs.get((product_id, kind))
-                        if proof:
-                            await self.ingestion.mark_not_found(
-                                product_id, kind, task_id, catalog_proof=catalog_gap_marker(proof), company_id=company['id'],
-                            )
-                        else:
-                            await self.ingestion.mark_not_found(product_id, kind, task_id, company_id=company['id'])
+                if acquisition:
+                    if product_id not in finished_products:
+                        await finish_product(product_id)
+                else:
+                    await check_product(product)
             await self._check_cancelled(task_id)
             failed_ids.update(search_errors)
             failed_errors.update(search_errors)

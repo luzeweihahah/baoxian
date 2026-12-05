@@ -95,17 +95,19 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 
 | 参数 | 查询范围 |
 | --- | --- |
-| `categories` | 可重复指定 `product_catalog`、`clause`、`prospectus`、`rate_table`、`cash_value_table`、`dividend`、`solvency`，省略默认读取全部适用资料 |
+| `categories` | 可重复指定 `product_catalog`、`clause`、`prospectus`、`rate_table`、`cash_value_table`、`dividend`、`solvency`、`securities_quarterly_report`、`legal_entity`、`shareholding`、`institution`、`institution_event`。省略时读取全部适用资料 |
 | `product_id` | 法人名下的产品 ID，返回该产品版本。与 `series_name` 二选一。产品目录包含版本及留存的各类附件 |
 | `series_name`、`report_year`、`dividend_snapshot_id` | 精确官网红利系列、报告年度或指定快照。省略快照时读取当前版本。有上述任一条件时覆盖范围限定为红利 |
-| `report_period` | `YYYY-Qn` 格式的偿付报告期，返回该期留存修订版本及现行标记。可与补采任务 ID 一起提供 |
-| `receipt_id` | 读取同一法人下的官网补采任务，包含经现有 HTTP 或 MCP 提交取得的任务 ID。租户请求仅可读取该租户与主体所属回执。指定产品时该产品须在原任务范围内。返回任务状态、范围、来源、执行单元和失败记录 |
+| `report_period` | `YYYY-Qn` 格式的偿付或证券财务报告期，返回该期留存修订版本及现行标记。可与补采任务 ID 一起提供 |
+| `receipt_id` | 读取同一法人下的任务回执，返回状态、范围、来源、执行单元和失败记录。租户读取自己经 HTTP 或 MCP 提交的补采回执，指定产品须在原任务范围内。管理入口可读取统一上游任务回执 |
 
 响应包含 `company`、`coverage`、`product_archive`、`receipt` 和 `citations`。覆盖按来源保留计数单位、发现数、可证分母和条目状态。未获取、待核归属、有证据的未披露以及覆盖未知保持各自状态。红利保留快照、报告年度和原始单元定位，偿付报告保留报告期、版本、指标口径及原页证据。Agent 的引用随回合保存，可在会话详情读回。
 
 跟随 `original_url` 可经同一凭证读取已留存的文档、红利快照 JSON 或偿付报告 PDF。读取按法人及具体文档 ID、快照 ID 或 SHA-256 定位，并校验原件完整性。条款及说明书的章节与页码正文继续用 `read_product_document` 查阅。资料查询和原件回读只访问本地留存数据。
 
 如需纳入离线官网目录或偿付报告，将 API 与 Hermes Gateway 的 `BAOXIAN_CATALOG_RECEIPT_DIRS` 或 `BAOXIAN_SOLVENCY_RECEIPT_DIRS` 指向留存目录。目录清单读取已校验的 `manifest.json`，偿付读取采集回执目录下的 `a/` 与原件 `s/`。多个目录用系统路径分隔符分开，Windows 使用分号，Linux 和 macOS 使用冒号。服务按法人全名匹配目录清单，按本地法人 ID 匹配偿付回执。缺少留存证据时返回覆盖未知。
+
+官网产品资料 Worker 记录的目录覆盖可在同一入口读回。定向目录的分母未知，来源证据包含任务 ID、页面计数及已知失败。统一任务保存的事实在 `upstream_versions` 中返回法人、来源范围、披露期、原始获取时间、单位、归属、事实和来源 URL。按同一业务记录串联 `previous_id`，`current` 标明当前版本。来源失败出现在 `coverage.scopes` 与任务回执，上一次有效事实继续可查。原件通过 `upstream-originals/{version_id}` 按法人取回并核验 SHA-256。 [入队、数据库迁移与留存导入](../1.信息接入与资料获取/统一保司资料任务.md)
 
 租户可通过 `GET /api/insurance/companies` 发现法人 ID，或按 `name` 查询名称、别名和曾用名，按字符串 `code` 确认外部编码候选。业务 MCP 和 Hermes 会话使用 `find_insurance_companies`，MCP 将筛选字段包装在 `query` 内。请求使用 `insurance:calculate` 授权。 [保司查找及证据时点](../1.信息接入与资料获取/保司主档与机构沿革.md#租户只读查询)
 

@@ -6,22 +6,22 @@ from contextlib import asynccontextmanager
 import json
 import os
 import sys
-from urllib.parse import urlsplit
 
 import httpx
 import redis.asyncio as redis
 
 from ..company_gateway import CompanyHttpGateway
-from ..company_registry import CompanyRegistry, domain_matches, official_host
+from ..company_upstream import CompanyUpstream
 from ..queue import BullMQTaskQueue
 from ..rate_limit import RedisCompanyLock, RedisDomainRateLimiter
 from ..settings import DEFAULTS
 from ..storage import MinioStorage
+from ..tasks import MySQLTaskService, UPSTREAM_TASK, upstream_fingerprint
 from ..worker import DIVIDEND_JOB, create_dividend_worker
 from ..worker_runtime import register_shutdown_signals
-from .aia import COMPANY, fetch_public_aia
-from .chinalife import ChinaLifeDividendHistoryProcessor
-from .history import AiaDividendHistoryProcessor, AiaDividendIdentity, read_dividend_original
+from .acquisition import DividendAcquisition
+from .aia import fetch_public_aia
+from .history import read_dividend_original
 from .history_store import MySQLDividendHistory
 
 
@@ -45,14 +45,16 @@ def _storage(env):
                         _required(env, 'MINIO_SECRET_KEY'), _required(env, 'MINIO_BUCKET'))
 
 
-async def enqueue_dividend_history(queue, company_id, product_names=None, *, selections=None):
+async def enqueue_dividend_history(queue, company_id, product_names=None, *, selections=None, request_id=None):
     if product_names is not None and selections is not None:
         raise ValueError('select product names or code/year pairs')
     payload = {'companyId': company_id, 'productNames': product_names}
     if selections is not None:
         payload['productSelections'] = [{'productCode': code, 'reportYear': year} for code, year in selections]
-    return await queue.queue.add(DIVIDEND_JOB, payload,
-                                 {'removeOnComplete': 100, 'removeOnFail': 100})
+    options = {'removeOnComplete': 100, 'removeOnFail': 100}
+    if request_id is not None:
+        options['jobId'] = 'dividend-' + upstream_fingerprint([payload, request_id])
+    return await queue.queue.add(DIVIDEND_JOB, payload, options)
 
 
 @asynccontextmanager
@@ -64,28 +66,8 @@ async def dividend_worker(env, *, storage=None, client=None, fetch=fetch_public_
     async with redis.from_url(redis_url) as redis_client, httpx.AsyncClient() as default_client:
         limiter = RedisDomainRateLimiter(redis_client)
         gateway = CompanyHttpGateway(client if client is not None else default_client, lambda: DEFAULTS, limiter.wait)
-        identity = AiaDividendIdentity(CompanyRegistry(gateway), store)
-
-        async def read_identity(company_id):
-            companies = await asyncio.to_thread(store.list)
-            company = next((item for item in companies if item['id'] == company_id), None)
-            if company is None or company['name'] != COMPANY or not domain_matches(official_host(company) or '', 'aia.com.cn'):
-                raise ValueError('dividend_company_not_aia')
-            return await identity(company)
-
-        async def limited_fetch(url, payload):
-            await limiter.wait(urlsplit(url).netloc, DEFAULTS['domainIntervalMs'])
-            return await fetch(url, payload)
-
-        async def wait_for_domain(host):
-            await limiter.wait(host, DEFAULTS['domainIntervalMs'])
-
-        # Verify the legal entity before making even the catalog request.
-        processor = AiaDividendHistoryProcessor(store.publish, storage, read_identity,
-                                                fetch=limited_fetch, read_terms=identity.read_terms)
-        china_life = ChinaLifeDividendHistoryProcessor(store, storage, gateway.client, wait_for_domain=wait_for_domain)
-        worker = create_dividend_worker(queue_name, redis_url, processor, RedisCompanyLock(redis_client),
-                                        china_life=china_life)
+        acquisition = DividendAcquisition(store, storage, gateway, limiter, fetch=fetch)
+        worker = create_dividend_worker(queue_name, redis_url, acquisition, RedisCompanyLock(redis_client))
         try:
             yield worker
         finally:
@@ -99,13 +81,33 @@ async def _run(args, env):
         async with dividend_worker(env):
             await stopped.wait()
         return
+    if args.command in {'enqueue', 'job'} and env.get('CRAWL_DATABASE_URL') and not args.legacy_queue:
+        queue = BullMQTaskQueue(_required(env, 'REDIS_URL'), env.get('CRAWL_QUEUE_NAME', '').strip() or 'crawl')
+        try:
+            product_url = _required(env, 'DATABASE_URL')
+            tasks = MySQLTaskService(env['CRAWL_DATABASE_URL'], queue=queue, product_database_url=product_url)
+            if args.command == 'enqueue':
+                selections = [(code, int(year)) for code, year in args.selection] if args.selection else None
+                task = await CompanyUpstream(product_url, tasks, None).submit_dividend(
+                    args.company_id, names=args.name, selections=selections, request_id=args.request_id or 'initial',
+                )
+                return {'taskId': task['id'], 'jobId': f"crawl-{task['id']}", 'state': task['status']}
+            task = await asyncio.to_thread(tasks.get, int(args.job_id.removeprefix('crawl-')))
+            if task['type'] != UPSTREAM_TASK or not any(
+                item.get('dividend_request') is not None for item in task['scope']['upstreamSources'].values()
+            ):
+                raise ValueError('dividend_job_not_found')
+            return task
+        finally:
+            await queue.close()
     if args.command in {'enqueue', 'job'}:
         name, redis_url = _queue_config(env)
         queue = BullMQTaskQueue(redis_url, name)
         try:
             if args.command == 'enqueue':
                 selections = [(code, int(year)) for code, year in args.selection] if args.selection else None
-                job = await enqueue_dividend_history(queue, args.company_id, args.name, selections=selections)
+                job = await enqueue_dividend_history(queue, args.company_id, args.name, selections=selections,
+                                                     request_id=args.request_id)
                 return {'jobId': job.id}
             job = await queue.queue.getJob(args.job_id)
             if job is None:
@@ -131,11 +133,15 @@ def main():
     commands.add_parser('work')
     enqueue = commands.add_parser('enqueue')
     enqueue.add_argument('company_id', type=int)
+    enqueue.add_argument('--request-id', help='New ID to request a fresh observation on the main Worker.')
+    enqueue.add_argument('--legacy-queue', action='store_true')
     selection = enqueue.add_mutually_exclusive_group()
     selection.add_argument('--name', action='append', help='Exact AIA option. Repeat to select multiple options.')
     selection.add_argument('--selection', nargs=2, metavar=('PRODUCT_CODE', 'YEAR'), action='append',
                            help='China Life code and report year. Repeat for multiple pairs.')
-    commands.add_parser('job').add_argument('job_id')
+    job = commands.add_parser('job')
+    job.add_argument('job_id')
+    job.add_argument('--legacy-queue', action='store_true')
     read = commands.add_parser('read')
     read.add_argument('company_id', type=int)
     query = read.add_mutually_exclusive_group()

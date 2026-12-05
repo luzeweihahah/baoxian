@@ -768,7 +768,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         @app.get("/api/crawl-tasks")
         def list_tasks(
             status: Literal['queued', 'running', 'completed', 'partial_failed', 'failed', 'cancelled'] | None = None,
-            type: Literal['association_index', 'company_documents', 'company_site_discovery'] | None = None,
+            type: Literal['association_index', 'company_documents', 'company_site_discovery', 'company_upstream'] | None = None,
             companyId: int | None = Query(default=None, gt=0), productId: int | None = Query(default=None, gt=0),
             limit: int | None = Query(default=None, ge=1, le=100), offset: int = Query(default=0, ge=0),
         ):

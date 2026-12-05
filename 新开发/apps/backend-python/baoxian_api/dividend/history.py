@@ -1,6 +1,7 @@
 """Collect AIA disclosure snapshots with their same-response source evidence."""
 
 import asyncio
+from datetime import datetime, timezone
 from hashlib import sha256
 
 from ..company_adapter import normalize_text
@@ -85,16 +86,18 @@ class AiaDividendHistoryProcessor:
 
     async def _capture(self, method, *args):
         original = None
+        fetched_at = None
 
         async def fetch(url, payload):
-            nonlocal original
+            nonlocal original, fetched_at
             original = await self.fetch(url, payload)
+            fetched_at = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
             return original
 
         result, failure = await getattr(AiaDividendReader(fetch), method)(*args)
         source = failure if failure is not None else result['source']
         if 'sha256' in source:
-            source = await _save_source(self.storage, source, original)
+            source = await _save_source(self.storage, dict(source, fetchedAt=fetched_at), original)
         return result, failure is not None, source
 
     async def process(self, company_id, product_names=None):
