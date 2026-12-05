@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from baoxian_api.chinalife_adapter import ChinaLifeAdapter
 from baoxian_api.official_catalog import CatalogQuery, CatalogReader
+from baoxian_api.official_identity import resolve_catalog
 from baoxian_api.product_catalog import ProductCatalog
 
 
@@ -34,6 +35,42 @@ class FixtureGateway:
 
 
 class ChinaLifeCatalogTest(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_history_only_blocks_the_proven_identity_scope(self):
+        name = '当前保险'
+        for parent_name, parent_clause, product_filing, expected in (
+            ('其他保险', 'B', 'A', 'exact_filing_match'),
+            (name, 'B', 'A', 'incomplete_catalog'),
+            ('其他保险', 'A', 'A', 'incomplete_catalog'),
+            ('其他保险', None, 'A', 'incomplete_catalog'),
+            ('其他保险', 'B', None, 'incomplete_catalog'),
+        ):
+            with self.subTest(parent=parent_name, parent_clause=parent_clause, product_filing=product_filing):
+                gateway = FixtureGateway()
+                target = {'productname': name, 'id': 'target', 'clause': '/upload/A.pdf'}
+                parent = {'productname': parent_name, 'id': 'outside-history', 'historyflag': 'Y'}
+                if parent_clause:
+                    parent['clause'] = f'/upload/{parent_clause}.pdf'
+                gateway.responses.update(sale={'count': 2, 'list': [target, parent]},
+                                         stopped={'count': 0, 'list': []}, history={'unavailable': True})
+                product = {'id': 1, 'name': name}
+                if product_filing:
+                    product['filingEvidence'] = [{'filing': {'status': 'verified', 'normalized': product_filing}}]
+
+                async def read_filing(url):
+                    code = url.rsplit('/', 1)[-1].removesuffix('.pdf')
+                    return {'status': 'homepage_only', 'normalized': code, 'homepage': {'sha256': code * 64}}
+
+                catalog = await CatalogReader(ChinaLifeAdapter(gateway)).walk()
+                report = await resolve_catalog(catalog, [product], read_filing)
+                self.assertFalse(report['coverageComplete'])
+                self.assertEqual(report['notFoundProductIds'], [])
+                failure, = report['pageFailures']
+                self.assertEqual(failure['parentRef']['row_key'], 'outside-history')
+                self.assertEqual(failure['productIds'], [] if expected == 'exact_filing_match' else [1])
+                candidate = next(row for row in report['candidates'] if row['downloadUrl'].endswith('/A.pdf'))
+                self.assertEqual(candidate['matchEvidence']['reason'], expected)
+                self.assertEqual(candidate['matchStatus'], 'matched' if expected == 'exact_filing_match' else 'ambiguous')
+
     async def test_reads_site_rows_and_linked_catalogs(self):
         gateway = FixtureGateway()
         result = await CatalogReader(ChinaLifeAdapter(gateway)).walk(page_size=1)
