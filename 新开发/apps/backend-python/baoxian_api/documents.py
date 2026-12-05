@@ -31,6 +31,10 @@ DOCUMENT_FIELDS = 'id,type,mime_type,sha256,storage_key'
 logger = logging.getLogger(__name__)
 
 
+def _is_pdf(mime_type):
+    return (mime_type or '').partition(';')[0].strip().lower() == 'application/pdf'
+
+
 def _layout_key(row):
     return f'layouts/{LAYOUT_STORAGE_VERSION}/{row["id"]}/{row["type"]}/{row["sha256"]}.json'
 
@@ -135,13 +139,13 @@ class DocumentService:
 
     async def get_numeric_layout(self, document_id):
         row = await self._layout_document(document_id)
-        if row['type'] not in NUMERIC_LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
+        if row['type'] not in NUMERIC_LAYOUT_TYPES or not _is_pdf(row['mime_type']):
             raise UnsupportedNumericDocumentError(document_id)
         return await self._extract_layout(row, _parse_numeric_layout, NUMERIC_LAYOUT_TYPES[row['type']])
 
     async def get_parsed_content(self, document_id, *, prefer_saved=False):
         row = await self._layout_document(document_id)
-        if row['type'] not in TEXT_LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
+        if row['type'] not in TEXT_LAYOUT_TYPES or not _is_pdf(row['mime_type']):
             raise UnsupportedTextDocumentError(document_id)
         if prefer_saved:
             from .numeric_pdf.common import stable_hash
@@ -169,7 +173,8 @@ class DocumentService:
         fields = ','.join('d.' + field for field in DOCUMENT_FIELDS.split(','))
         marks = ','.join(['%s'] * len(LAYOUT_TYPES))
         sql = (f'SELECT {fields} FROM product p LEFT JOIN document d ON d.product_id=p.id '
-               f"AND d.link_status='current' AND d.mime_type='application/pdf' AND d.type IN ({marks}) "
+               f"AND d.link_status='current' AND d.type IN ({marks}) "
+               "AND LOWER(TRIM(SUBSTRING_INDEX(d.mime_type, ';', 1)))='application/pdf' "
                'WHERE p.id=%s ORDER BY d.id')
         rows = await asyncio.to_thread(self._query, self.product, sql, (*LAYOUT_TYPES, product_id))
         if not rows:
@@ -234,7 +239,7 @@ class DocumentService:
 
     async def _parse_and_save(self, row, force, summarize=False):
         kind = row['type']
-        if kind not in LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
+        if kind not in LAYOUT_TYPES or not _is_pdf(row['mime_type']):
             raise UnsupportedLayoutDocumentError(row['id'])
         key = _layout_key(row)
         async with self._layout_lock(key):
