@@ -633,6 +633,8 @@ class ConversationTools:
                '按官网披露的产品全名查历史红利时，传 query.official_product_name。官网系列名传 series_name，本地版本传 product_id。'
                '按官网产品名读取时核对 official_product_match 和快照，报告候选、来源及本地待核归属。'
                '名称未匹配、同名待消歧和所选范围暂无留存结果分别说明。'
+               '披露机构按工具返回的 company.name 和原件写明，产品归属按官网候选及本地核验状态分别陈述。'
+               '按实际查到的年度和累计区间回答。缺值或不适用不能用于推断开售年份、首个派发年度或整个累计区间实际计入的年度。'
                '同时查年度和累计红利时，省略 report_year 或使用 view=dossier 单列累计披露窗口。'
                '查主档、股东、机构沿革、季报或年度红利统计时，传 query.view=dossier。按机构键查询时传 institution_key。'
                '用 as_of 指定主档时点、start_period 和 end_period 指定季度区间、start_year 和 end_year 指定红利年度。'
