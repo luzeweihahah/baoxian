@@ -5,8 +5,9 @@ from hashlib import sha256
 from pathlib import Path
 
 from .company_disclosure_analytics import CompanyDisclosureAnalytics
-from .company_profile import FACT_KINDS
+from .company_profile import FACT_KINDS, CompanyProfileUnavailable
 from .company_securities_filing import read_securities_filing
+from .dividend.queries import DividendHistoryUnavailable
 from .documents import DocumentNotFoundError, DocumentOriginalIntegrityError
 
 
@@ -60,7 +61,10 @@ class CompanyDossier:
             return {'asOf': as_of, 'facts': [], 'priorObservations': [], 'priorEvents': [],
                     'undatedFacts': [], 'supersededFacts': [],
                     'coverage': {kind: {'status': 'unknown', 'retainedCount': 0} for kind in FACT_KINDS}}
-        profile = self.profile.read(company_id, as_of=as_of)
+        try:
+            profile = self.profile.read(company_id, as_of=as_of)
+        except CompanyProfileUnavailable as error:
+            return dict(status='unavailable', code=error.code, message=error.message, asOf=as_of)
         profile.pop('company')
         for group in ('facts', 'priorObservations', 'priorEvents', 'undatedFacts', 'supersededFacts'):
             for fact in profile[group]:
@@ -120,19 +124,24 @@ class CompanyDossier:
         profile = self._read_profile(company_id, query.as_of, base, cite)
         quarters = self._read_quarters(company, query, base, cite)
         analytics = CompanyDisclosureAnalytics(self.companies, self.dividend_history)
-        dividends = analytics.read_dividends(company_id, query.start_year or query.report_year,
-                                             query.end_year or query.report_year)
-        for source in (*dividends['catalogs'], *dividends['year_catalogs'], *dividends['sources']):
-            source['original_url'] = f"{base}/dividend-originals/{source['snapshot_id']}"
-            evidence = source['source']
-            cite('dividend_statistics', snapshot_id=source['snapshot_id'], version=source['version'],
-                 sha256=evidence.get('sha256'), source_url=evidence.get('url'), fetched_at=source['captured_at'],
-                 current=source['current'],
-                 original_url=source['original_url'])
+        try:
+            dividends = analytics.read_dividends(company_id, query.start_year or query.report_year,
+                                                 query.end_year or query.report_year)
+        except DividendHistoryUnavailable as error:
+            dividends = dict(status='unavailable', code=error.code, message=error.message)
+            dividend_coverage = 'unavailable'
+        else:
+            dividend_coverage = 'retained_annual_observations' if dividends['groups'] else 'coverage_unknown'
+            for source in (*dividends['catalogs'], *dividends['year_catalogs'], *dividends['sources']):
+                source['original_url'] = f"{base}/dividend-originals/{source['snapshot_id']}"
+                evidence = source['source']
+                cite('dividend_statistics', snapshot_id=source['snapshot_id'], version=source['version'],
+                     sha256=evidence.get('sha256'), source_url=evidence.get('url'), fetched_at=source['captured_at'],
+                     current=source['current'], original_url=source['original_url'])
         coverage = {
             'quarters': ('retained_evidence' if any(row['reports'] or row['discoveries'] or row['securities_filings']
                                                     for row in quarters) else 'coverage_unknown'),
-            'dividend_statistics': ('retained_annual_observations' if dividends['groups'] else 'coverage_unknown'),
+            'dividend_statistics': dividend_coverage,
         }
         return dict(profile=profile, quarters=quarters, dividend_statistics=dividends, dossier_coverage=coverage), citations
 

@@ -6,6 +6,9 @@ from hashlib import sha256
 import json
 from urllib.parse import urlsplit
 
+from pymysql.constants.ER import NO_SUCH_TABLE
+from pymysql.err import ProgrammingError
+
 from .companies import CompanyNotFoundError, MySQLCompanyService
 
 
@@ -144,6 +147,11 @@ def _temporal_status(fact, as_of):
     return None
 
 
+class CompanyProfileUnavailable(Exception):
+    code = 'company_profile_unavailable'
+    message = '保司主档表未就绪，请检查产品库的 006 迁移。'
+
+
 class CompanyProfile(MySQLCompanyService):
     def __init__(self, database_url, storage=None):
         super().__init__(database_url)
@@ -156,6 +164,17 @@ class CompanyProfile(MySQLCompanyService):
         if row is None:
             raise CompanyNotFoundError(company_id)
         return self._company(row)
+
+    @staticmethod
+    def _read_facts(cursor, query, parameters):
+        # Only these queries target the optional profile table.
+        try:
+            cursor.execute(query, parameters)
+        except ProgrammingError as error:
+            if error.args[0] != NO_SUCH_TABLE:
+                raise
+            raise CompanyProfileUnavailable(CompanyProfileUnavailable.message) from error
+        return cursor.fetchall()
 
     async def publish(self, company_id, company_name, source, body, facts):
         """Publish a reviewed projection of one original in an atomic MySQL batch."""
@@ -208,11 +227,11 @@ class CompanyProfile(MySQLCompanyService):
         _text(code, 128)
         as_of = _day(as_of.isoformat()) if as_of is not None else None
         with self._connect() as connection, connection.cursor() as cursor:
-            cursor.execute('''SELECT f.company_id, f.fact FROM company_profile_fact f
+            rows = self._read_facts(cursor, '''SELECT f.company_id, f.fact FROM company_profile_fact f
                 WHERE f.identifier_namespace=%s AND f.identifier_code=%s
                 AND NOT EXISTS (SELECT 1 FROM company_profile_fact r
                     WHERE r.company_id=f.company_id AND r.revises_fact_id=f.id)''', (namespace, code))
-            return sorted({row['company_id'] for row in cursor.fetchall()
+            return sorted({row['company_id'] for row in rows
                            if as_of is None or _temporal_status(json.loads(row['fact']), as_of)
                            in ('effective', 'observed')})
 
@@ -222,14 +241,13 @@ class CompanyProfile(MySQLCompanyService):
         coverage = {kind: {'status': 'unknown', 'retainedCount': 0} for kind in kinds}
         with self._connect() as connection, connection.cursor() as cursor:
             company = self._get_company(cursor, company_id)
-            cursor.execute('''SELECT id, revises_fact_id, fact, source FROM company_profile_fact
+            rows = self._read_facts(cursor, '''SELECT id, revises_fact_id, fact, source FROM company_profile_fact
                 WHERE company_id=%s ORDER BY id''', (company_id,))
             facts = []
             prior = []
             prior_events = []
             unresolved = []
             superseded = []
-            rows = cursor.fetchall()
             replaced_ids = {row['revises_fact_id'] for row in rows}
             for row in rows:
                 fact = {**json.loads(row['fact']), 'id': row['id'], 'source': json.loads(row['source'])}
@@ -265,11 +283,10 @@ class CompanyProfile(MySQLCompanyService):
 
     async def read_original(self, company_id, fact_id):
         with self._connect() as connection, connection.cursor() as cursor:
-            cursor.execute('SELECT source FROM company_profile_fact WHERE company_id=%s AND id=%s',
-                           (company_id, fact_id))
-            record = cursor.fetchone()
-        if record is None:
+            rows = self._read_facts(cursor, 'SELECT source FROM company_profile_fact WHERE company_id=%s AND id=%s',
+                                    (company_id, fact_id))
+        if not rows:
             raise LookupError('No company profile original for the selected company and fact')
-        source = json.loads(record['source'])
+        source = json.loads(rows[0]['source'])
         result = await self._read_object(source)
         return {'body': result['body'], 'source': source, 'contentType': source['contentType']}

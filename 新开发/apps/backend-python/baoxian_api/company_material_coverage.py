@@ -8,7 +8,7 @@ from .company_disclosures import PERIOD_ID
 from .dividend.aia import CATALOG_URL, RATES_URL
 from .dividend.chinalife import CATALOG_KEY as CHINALIFE_CATALOG, RATES_KEY as CHINALIFE_RATES
 from .dividend.chinalife import YEARS_KEY as CHINALIFE_YEARS
-from .dividend.queries import _matched_member, _read, _source, validate_report_year
+from .dividend.queries import DividendHistoryUnavailable, _matched_member, _read, _source, validate_report_year
 from .official_identity import _association_code
 from .products import MATERIAL_LABELS, ProductNotFoundError
 
@@ -320,7 +320,7 @@ class CompanyMaterialCoverage:
     """Read existing company, product and dividend stores plus optional local catalog reports.
 
     Catalog reports are keyed by company ID and come from catalog_acceptance.read_catalog_report.
-    Unknown denominators remain null. Source storage errors propagate to the caller.
+    Unknown denominators remain null. An unavailable dividend store is recorded in its scope.
     """
 
     def __init__(self, companies, products, dividend_history, *, catalog_reports=None, solvency_reports=None):
@@ -373,8 +373,13 @@ class CompanyMaterialCoverage:
                 if kind in selected_categories:
                     scopes.extend(_material_scopes(details, kind))
         if 'dividend' in selected_categories:
-            scopes.extend(_dividend_scopes(self.dividend_history, company_id, identities, product_id,
-                                           series_name, report_year, dividend_snapshot_id))
+            try:
+                scopes.extend(_dividend_scopes(self.dividend_history, company_id, identities, product_id,
+                                               series_name, report_year, dividend_snapshot_id))
+            except DividendHistoryUnavailable as error:
+                scopes.append(_scope('official_dividend_rates', 'dividend', 'disclosure_cell',
+                                     report_year=report_year, status='unavailable',
+                                     code=error.code, message=error.message))
         if 'solvency' in selected_categories:
             scopes.extend(_solvency_scopes(company_id, self.solvency_reports.get(company_id, ()), report_period))
         return dict(company_id=company_id, company_name=company['name'], product_id=product_id,

@@ -143,6 +143,30 @@ CREATE TABLE IF NOT EXISTS numeric_table_artifact (
   CONSTRAINT numeric_table_artifact_document_fk FOREIGN KEY (document_id) REFERENCES document (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Final dividend schema after 004 and 005.
+CREATE TABLE IF NOT EXISTS dividend_disclosure (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    company_id BIGINT UNSIGNED NOT NULL,
+    query_name VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL,
+    current_snapshot_id BIGINT UNSIGNED DEFAULT NULL,
+    UNIQUE KEY dividend_company_query (company_id, query_name),
+    CONSTRAINT dividend_disclosure_company_fk FOREIGN KEY (company_id) REFERENCES company (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS dividend_snapshot (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    disclosure_id BIGINT UNSIGNED NOT NULL,
+    version INT UNSIGNED NOT NULL,
+    source_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
+    source JSON NOT NULL,
+    rows_json JSON NOT NULL,
+    association JSON NOT NULL,
+    captured_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY dividend_snapshot_version (disclosure_id, version),
+    KEY dividend_snapshot_source (disclosure_id, source_sha256),
+    CONSTRAINT dividend_snapshot_disclosure_fk FOREIGN KEY (disclosure_id) REFERENCES dividend_disclosure (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 CREATE TABLE IF NOT EXISTS company_profile_fact (
   id bigint unsigned NOT NULL AUTO_INCREMENT,
   company_id bigint unsigned NOT NULL,

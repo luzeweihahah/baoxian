@@ -19,7 +19,8 @@ DATA_KIND = 'public_historical_disclosure'
 
 
 class DividendHistoryUnavailable(Exception):
-    pass
+    code = 'dividend_history_unavailable'
+    message = '历史红利快照服务未就绪。'
 
 
 def validate_report_year(year):

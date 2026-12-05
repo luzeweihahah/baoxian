@@ -22,6 +22,7 @@ import uvicorn
 from baoxian_api.app import create_app
 from baoxian_api.client_credentials import ClientCredentials
 from baoxian_api.company_materials import CompanyMaterials
+from baoxian_api.company_profile import CompanyProfileUnavailable
 from baoxian_api.illustration import read_external
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
 from baoxian_api.quote_cases import QuoteCases
@@ -283,6 +284,31 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             })
             self.assertIn('quarters', without_filters)
             self.assertTrue(without_filters['dividend_statistics']['groups'])
+
+    async def test_company_dossier_partial_status_survives_business_mcp(self):
+        products, documents, tasks, _ = query_services()
+
+        def unavailable_profile(*args, **kwargs):
+            raise CompanyProfileUnavailable()
+
+        service = CompanyMaterials(companies(), products, documents, tasks, None,
+                                   profile=SimpleNamespace(read=unavailable_profile))
+        self.url = self.start_http(self.conversations, company_materials=service)
+        async with self.http_client(self.token) as http, self.connect(assistant=False) as client:
+            for query in ({}, {'view': 'dossier'}):
+                response = await http.get(MATERIALS_PATH, params=query)
+                self.assertEqual(response.status_code, 200, response.text)
+                result = await self.call(client, 'get_insurance_company_materials', {
+                    'company_id': COMPANY_ID, 'query': query,
+                })
+                self.assertEqual(result, response.json())
+                self.assertTrue(result['product_archive']['series'])
+                if query:
+                    self.assertEqual(result['profile']['code'], 'company_profile_unavailable')
+                    self.assertEqual(result['dividend_statistics']['code'], 'dividend_history_unavailable')
+                else:
+                    scope, = [scope for scope in result['coverage']['scopes'] if scope['category'] == 'dividend']
+                    self.assertEqual(scope['code'], 'dividend_history_unavailable')
 
     async def test_company_product_distribution_via_http_and_stdio(self):
         stamp = '2026-11-28T14:00:00.000Z'

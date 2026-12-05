@@ -23,6 +23,7 @@ from .documents import (
 )
 from .companies import CompanyNotFoundError, DuplicateCompanyError
 from .company_material_routes import mount_company_materials
+from .company_profile import CompanyProfileUnavailable
 from .company_materials import CompanyMaterials
 from .conversation_materials import ProductDocumentRead
 from .products import ProductNotFoundError
@@ -282,8 +283,11 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     @app.exception_handler(DividendHistoryUnavailable)
     async def dividend_history_unavailable(request: Request, error: DividendHistoryUnavailable):
-        return JSONResponse(status_code=503, content={'code': 'dividend_history_unavailable',
-                                                      'message': '历史红利快照服务未就绪。'})
+        return JSONResponse(status_code=503, content={'code': error.code, 'message': error.message})
+
+    @app.exception_handler(CompanyProfileUnavailable)
+    async def company_profile_unavailable(request: Request, error: CompanyProfileUnavailable):
+        return JSONResponse(status_code=503, content={'code': error.code, 'message': error.message})
 
     @app.exception_handler(ReviewItemNotFoundError)
     async def review_not_found(request: Request, error: ReviewItemNotFoundError):
