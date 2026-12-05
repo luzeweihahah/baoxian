@@ -72,10 +72,10 @@ class DividendProducts:
                     companyName=COMPANY, filingNumber=FILING_A)
 
     def list_catalog_products(self, company_id, *, product_id=None):
-        if self.get(product_id)['companyId'] != company_id:
-            return []
-        return [product(product_id, PRODUCT, company=company_id,
-                        filing=FILING_A if product_id != 2 else FILING_A + '1')]
+        ids = (product_id,) if product_id is not None else range(1, 7)
+        return [product(pid, PRODUCT if pid in (1, 2) else f'{PRODUCT} {pid}', company=company_id,
+                        filing=FILING_A if pid == 1 else FILING_A + str(pid))
+                for pid in ids if self.get(pid)['companyId'] == company_id]
 
 
 def companies():

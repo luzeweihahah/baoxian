@@ -99,6 +99,6 @@ class CompanyDisclosureAnalytics:
         return {'company_id': company_id, 'company_name': company['name'], 'quarters': quarters}
 
 
-    def read_dividends(self, company_id, start_year, end_year):
+    def read_dividends(self, company_id, start_year, end_year, **filters):
         self._company(company_id)
-        return annual_dividend_analytics(self.dividend_history, company_id, start_year, end_year)
+        return annual_dividend_analytics(self.dividend_history, company_id, start_year, end_year, **filters)

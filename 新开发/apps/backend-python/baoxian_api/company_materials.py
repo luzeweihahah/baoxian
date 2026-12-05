@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 from datetime import date
+from functools import cache
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Literal
@@ -20,10 +21,11 @@ from .company_material_coverage import CompanyMaterialCoverage
 from .company_product_archive import CompanyProductArchive
 from .company_profile import CompanyProfile
 from .dividend.history import read_dividend_original
-from .dividend.queries import _read, validate_report_year
+from .dividend.queries import _read, dividend_snapshots, validate_report_year
 from .documents import DocumentNotFoundError, DocumentOriginalIntegrityError
 from .identity import ManagementPrincipal
-from .products import MATERIAL_LABELS
+from .official_identity import company_product_identities
+from .products import MATERIAL_LABELS, ProductNotFoundError
 from .tasks import TaskNotFoundError
 
 
@@ -279,7 +281,7 @@ class CompanyMaterials:
     async def find_companies(self, query):
         return await asyncio.to_thread(find_companies, self.companies, self.dossier.profile, query)
 
-    def _read_coverage(self, company_id, query):
+    def _read_coverage(self, company_id, query, load_snapshots):
         categories = query.categories
         has_dividend_filter = any(value is not None for value in (
             query.series_name, query.report_year, query.dividend_snapshot_id))
@@ -305,7 +307,19 @@ class CompanyMaterials:
                                            solvency_reports={company_id: reports})
         return coverage.read(company_id, categories=categories, product_id=query.product_id,
                              series_name=query.series_name, report_year=query.report_year,
-                             report_period=query.report_period, dividend_snapshot_id=query.dividend_snapshot_id)
+                             report_period=query.report_period, dividend_snapshot_id=query.dividend_snapshot_id,
+                             start_year=query.start_year, end_year=query.end_year, load_snapshots=load_snapshots)
+
+    def _read_dossier(self, company, query, base, load_snapshots):
+        product, identities = None, None
+        if query.product_id is not None:
+            records = self.products.list_catalog_products(company['id'])
+            product = next((item for item in records if item['id'] == query.product_id), None)
+            if product is None:
+                raise ProductNotFoundError(query.product_id)
+            identities = company_product_identities(records)
+        return self.dossier.read(company, query, base, load_snapshots=load_snapshots,
+                                 product=product, identities=identities)
 
     async def read(self, company_id, query, *, principal=ManagementPrincipal()):
         saved = None
@@ -314,7 +328,12 @@ class CompanyMaterials:
                 raise TaskNotFoundError(query.receipt_id)
             saved = await self.acquisition.read(query.receipt_id, company_id=company_id, product_id=query.product_id,
                                                 principal=principal)
-        coverage = await asyncio.to_thread(self._read_coverage, company_id, query)
+        @cache
+        def load_snapshots():
+            return dividend_snapshots(self.dividend_history, company_id, query.dividend_snapshot_id,
+                                      series_name=query.series_name)
+
+        coverage = await asyncio.to_thread(self._read_coverage, company_id, query, load_snapshots)
         base = MATERIALS_PATH.format(company_id=company_id)
         citations = _coverage_citations(coverage, base)
         company = dict(id=company_id, name=coverage['company_name'])
@@ -337,7 +356,7 @@ class CompanyMaterials:
                                   receipt_url=f"{base}?receipt_id={receipt['task_id']}"))
         dossier = {}
         if query.view == 'dossier':
-            dossier, sources = await asyncio.to_thread(self.dossier.read, company, query, base)
+            dossier, sources = await asyncio.to_thread(self._read_dossier, company, query, base, load_snapshots)
             citations.extend(sources)
         return CompanyMaterialsResult(company=company, coverage=coverage, product_archive=archive, receipt=receipt,
                                       citations=citations, **dossier).model_dump(mode='json', exclude_unset=True)

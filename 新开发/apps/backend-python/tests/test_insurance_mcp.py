@@ -36,6 +36,7 @@ from test_dividend_queries import (
 from test_cash_value_model import sample
 from test_illustration import RULE
 from test_insurance_conversation import ControlledRunner, RATE, lookup, read
+from test_up14_identity_dividends import chinalife_snapshots
 
 try:
     from mcp import ClientSession, StdioServerParameters
@@ -282,6 +283,41 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
             company, = result['candidates']
             self.assertEqual(company['company_id'], COMPANY_ID)
             self.assertEqual(company['matches'][0]['temporal_status'], 'prior_observation')
+
+    async def test_chinalife_dividends_match_http_over_business_mcp(self):
+        products, documents, tasks, history = query_services()
+        history.snapshots.extend(chinalife_snapshots(company_id=72, product_id=5))
+        original_list = products.list_catalog_products
+        products.list_catalog_products = lambda cid, **kwargs: (
+            [dict(item, name='国寿选项') for item in original_list(cid, product_id=5)]
+            if cid == 72 else original_list(cid, **kwargs)
+        )
+        self.products = products
+        service = CompanyMaterials(companies(), products, documents, tasks, history)
+        self.url = self.start_http(None, company_service=companies(), dividend_history=history,
+                                   company_materials=service)
+        query = {'view': 'dossier', 'product_id': 5, 'dividend_snapshot_id': 22}
+        cases = (
+            ('get_insurance_company_dividend_summary', '/api/insurance/companies/72/dividends/summary',
+             {'company_id': 72, 'report_year': 2025}, {'report_year': 2025}),
+            ('get_insurance_product_dividend_history', PRODUCT_PATH.format(5),
+             {'product_id': 5, 'snapshot_id': 22}, {'snapshot_id': 22}),
+            ('get_insurance_company_materials', '/api/insurance/companies/72/materials',
+             {'company_id': 72, 'query': query}, query),
+        )
+        async with self.http_client(self.token) as http, self.connect(assistant=False) as client:
+            for name, path, arguments, params in cases:
+                result = await self.call(client, name, arguments)
+                response = await http.get(path, params=params)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(result, response.json())
+                if name == 'get_insurance_company_dividend_summary':
+                    group, = [group for group in result['groups'] if group['kind'] == 'dividend']
+                    self.assertEqual(group['mean_percent'], '118')
+                elif name == 'get_insurance_product_dividend_history':
+                    self.assertEqual(result['disclosures'][0]['snapshot_id'], 22)
+                else:
+                    self.assertEqual(result['dividend_statistics']['cumulative_disclosures'][0]['period_start_year'], 2013)
 
     async def test_company_dossier_scope_matches_http_over_business_mcp(self):
         products, documents, tasks, history = query_services()

@@ -71,6 +71,9 @@ class CompanyProductArchiveTests(unittest.IsolatedAsyncioTestCase):
     async def test_same_name_keeps_filing_versions_sales_status_and_missing_evidence_separate(self):
         current, current_url = self.add_product('current', 'on_sale', '示例人寿〔2026〕年金保险1号')
         retired, retired_url = self.add_product('retired', 'off_sale', '示例人寿〔2023〕年金保险2号')
+        confirmed = await self.archive().read(self.company_id)
+        self.assertEqual([item['identity_status'] for item in confirmed['series'][0]['versions']],
+                         ['confirmed', 'confirmed'])
         unresolved, unresolved_url = self.add_product('unknown', 'unknown')
 
         result = await self.archive().read(self.company_id)
@@ -81,13 +84,13 @@ class CompanyProductArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             {key: (item['filing_number'], item['sales_status'], item['identity_status'])
              for key, item in versions.items()},
-            {current: ('示例人寿[2026]年金保险1号', 'on_sale', 'confirmed'),
-             retired: ('示例人寿[2023]年金保险2号', 'off_sale', 'confirmed'),
+            {current: ('示例人寿[2026]年金保险1号', 'on_sale', 'pending_identity'),
+             retired: ('示例人寿[2023]年金保险2号', 'off_sale', 'pending_identity'),
              unresolved: (None, 'unknown', 'pending_identity')},
         )
         self.assertEqual([versions[key]['association_records'][0]['sourceUrl']
                           for key in (current, retired, unresolved)], [current_url, retired_url, unresolved_url])
-        self.assertEqual(versions[unresolved]['identity_reason'], 'association_filing_missing')
+        self.assertEqual({version['identity_reason'] for version in versions.values()}, {'same_name_unresolved'})
         self.assertEqual({item['type']: item['status'] for item in versions[current]['attachments']}, {
             'clause': 'not_acquired', 'rate_table': 'not_acquired', 'cash_value_table': 'not_acquired',
             'prospectus': 'not_acquired',

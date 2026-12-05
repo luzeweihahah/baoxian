@@ -1,11 +1,11 @@
 """Organize retained product identities and product materials for one legal entity."""
 
 import asyncio
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 from .companies import CompanyNotFoundError
 from .company_adapter import normalize_text
-from .official_identity import _association_code
+from .official_identity import company_product_identities
 from .products import MATERIAL_LABELS, ProductNotFoundError, _material_detail
 
 
@@ -74,14 +74,11 @@ class CompanyProductArchive:
         if product_id is not None and not selected:
             raise ProductNotFoundError(product_id)
 
-        filings = {item['id']: _association_code(item) for item in identities}
-        filings_by_name = Counter((normalize_text(item['name']), filings[item['id']][0]) for item in identities)
+        filings = company_product_identities(identities)
         series = {}
         for item in selected:
             key = normalize_text(item['name'])
-            code, reason = filings[item['id']]
-            if code and filings_by_name[key, code] > 1:
-                reason = 'duplicate_filing_version'
+            code, reason, _ = filings[item['id']]
             grouping = series.setdefault(key, {
                 'key': key, 'name': item['name'], 'grouping': 'normalized_product_name', 'versions': [],
             })

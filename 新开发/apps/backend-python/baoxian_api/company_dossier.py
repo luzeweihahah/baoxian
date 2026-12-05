@@ -114,7 +114,7 @@ class CompanyDossier:
                                             else 'available' if quarter['securities_filings'] else 'coverage_unknown')
         return quarters
 
-    def read(self, company, query, base):
+    def read(self, company, query, base, *, load_snapshots=None, product=None, identities=None):
         company_id = company['id']
         citations = []
 
@@ -126,18 +126,23 @@ class CompanyDossier:
         analytics = CompanyDisclosureAnalytics(self.companies, self.dividend_history)
         try:
             dividends = analytics.read_dividends(company_id, query.start_year or query.report_year,
-                                                 query.end_year or query.report_year)
+                                                 query.end_year or query.report_year,
+                                                 snapshot_id=query.dividend_snapshot_id, series_name=query.series_name,
+                                                 product=product, identities=identities, load_snapshots=load_snapshots)
         except DividendHistoryUnavailable as error:
             dividends = dict(status='unavailable', code=error.code, message=error.message)
             dividend_coverage = 'unavailable'
         else:
-            dividend_coverage = 'retained_annual_observations' if dividends['groups'] else 'coverage_unknown'
+            dividend_coverage = ('retained_annual_observations' if dividends['groups'] else
+                                 'retained_cumulative_observations' if dividends['cumulative_disclosures'] else
+                                 'coverage_unknown')
             for source in (*dividends['catalogs'], *dividends['year_catalogs'], *dividends['sources']):
                 source['original_url'] = f"{base}/dividend-originals/{source['snapshot_id']}"
                 evidence = source['source']
                 cite('dividend_statistics', snapshot_id=source['snapshot_id'], version=source['version'],
                      sha256=evidence.get('sha256'), source_url=evidence.get('url'), fetched_at=source['captured_at'],
-                     current=source['current'], original_url=source['original_url'])
+                     current=source['current'],
+                     original_url=source['original_url'])
         coverage = {
             'quarters': ('retained_evidence' if any(row['reports'] or row['discoveries'] or row['securities_filings']
                                                     for row in quarters) else 'coverage_unknown'),

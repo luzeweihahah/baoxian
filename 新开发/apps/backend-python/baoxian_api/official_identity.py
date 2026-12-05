@@ -51,6 +51,34 @@ def _association_code(product):
     return None, 'association_filing_missing'
 
 
+def company_product_identities(products):
+    """Resolve one legal entity's product identities before applying a product filter."""
+    by_name, by_code = defaultdict(list), defaultdict(set)
+    filings = {}
+    for product in products:
+        product_id = product['id']
+        by_name[normalize_text(product['name'])].append(product_id)
+        filings[product_id] = _association_code(product)
+        for record in product.get('filingEvidence', []):
+            filing = record.get('filing') or {}
+            if filing.get('normalized'):
+                by_code[filing['normalized']].add(product_id)
+
+    results = {}
+    for ids in by_name.values():
+        codes = {filings[product_id][0] for product_id in ids}
+        unresolved = len(ids) > 1 and (None in codes or len(codes) != len(ids))
+        for product_id in ids:
+            code, reason = filings[product_id]
+            if reason not in ('association_company_conflict', 'association_filing_conflict'):
+                if unresolved:
+                    reason = 'same_name_unresolved'
+                elif code and len(by_code[code]) > 1:
+                    reason = 'duplicate_filing_version'
+            results[product_id] = code, reason, ids
+    return results
+
+
 async def resolve_official_rows(products, rows, failures, read_filing, *, decisions=None):
     products_by_name, rows_by_name = defaultdict(list), defaultdict(list)
     for product in products:

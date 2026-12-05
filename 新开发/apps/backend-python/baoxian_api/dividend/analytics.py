@@ -1,24 +1,15 @@
-"""Annual realization-rate statistics over retained official query options."""
+"""Annual statistics and cumulative disclosures over retained official query options."""
 
 from collections import Counter, defaultdict
 from decimal import Decimal, localcontext
 
-from .chinalife import CATALOG_KEY, RATES_KEY, YEARS_KEY
-from .queries import _blocks, _percent, _read, _sample, _source, validate_report_year
+from .chinalife import CATALOG_KEY, YEARS_KEY
+from .queries import _percent, _sample, _source, dividend_blocks, dividend_snapshots, snapshot_kind, validate_report_year
 
 
 THRESHOLD = Decimal('100')
 QUANTILES = {'p25': Decimal('.25'), 'p50': Decimal('.5'), 'p75': Decimal('.75')}
 DIMENSIONS = ('scope', 'kind', 'basis', 'policy_effective_year', 'account', 'bonus_source')
-
-
-def _annual_blocks(snapshots, company_id):
-    yield from _blocks(snapshots, company_id, None)
-    for snapshot in snapshots:
-        if snapshot['source'].get('key') != RATES_KEY:
-            continue
-        association, = snapshot['association']
-        yield _source(snapshot), association, snapshot['rows']
 
 
 def _option_sample(option, evidence):
@@ -63,25 +54,37 @@ def _year_statistics(year, options):
         }
 
 
-def annual_dividend_analytics(store, company_id, start_year, end_year):
+def annual_dividend_analytics(store, company_id, start_year, end_year, *, snapshot_id=None,
+                              series_name=None, product=None, identities=None, load_snapshots=None):
     bounded = start_year is not None or end_year is not None
     if bounded:
         if (type(start_year) is not int or type(end_year) is not int
                 or not 1000 <= start_year <= end_year <= 9999):
             raise ValueError('expected ordered four-digit dividend report years')
         years = [validate_report_year(year) for year in range(start_year, end_year + 1)]
-    snapshots = [item for item in _read(store, company_id) if item['companyId'] == company_id and item['current']]
-    catalogs = [{**_source(item), 'option_count': len(item['rows'])} for item in snapshots
-                if item['source'].get('key') in ('aia-catalog', CATALOG_KEY)]
-    year_catalogs = [{**_source(item), 'available_report_years': item['rows']} for item in snapshots
-                     if item['source'].get('key') == YEARS_KEY]
+    snapshots = (load_snapshots() if load_snapshots is not None else
+                 dividend_snapshots(store, company_id, snapshot_id, series_name=series_name))
+    metadata = snapshots if series_name is None and product is None else ()
+    catalogs = [{**_source(item), 'option_count': len(item['rows'])} for item in metadata
+                if snapshot_kind(item) in ('aia-catalog', CATALOG_KEY)]
+    year_catalogs = [{**_source(item), 'available_report_years': item['rows']} for item in metadata
+                     if snapshot_kind(item) == YEARS_KEY]
     sources = {}
+    cumulative = []
     groups = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
-    for source, association, rows in _annual_blocks(snapshots, company_id):
+    for source, association, rows, matched in dividend_blocks(
+            snapshots, company_id, series_name=series_name, product=product, identities=identities):
+        if product is not None and matched is None:
+            continue
         option = association['productName'], association.get('officialProductCode')
         for row in rows:
+            if row['period_kind'] != 'annual':
+                sources[source['snapshot_id']] = source
+                cumulative.append({**row, 'snapshot_id': source['snapshot_id'], 'association': association,
+                                   'matched_product': matched})
+                continue
             year = row['report_year']
-            if row['period_kind'] != 'annual' or (bounded and not start_year <= year <= end_year):
+            if bounded and not start_year <= year <= end_year:
                 continue
             sources[source['snapshot_id']] = source
             for kind, rate in row['rates'].items():
@@ -90,7 +93,7 @@ def annual_dividend_analytics(store, company_id, start_year, end_year):
                 groups[group][year][option].append({
                     'snapshot_id': source['snapshot_id'], 'locator': row['locator'], 'rate': rate,
                     'source_field_present': row['source_field_present'], 'denominator': row.get('denominator'),
-                    'association': association,
+                    'association': association, 'matched_product': matched,
                 })
 
     if not bounded:
@@ -108,7 +111,8 @@ def annual_dividend_analytics(store, company_id, start_year, end_year):
             for name, code in options:
                 products[name, code, classification[0]].append({'group_index': index, 'report_year': year})
     return {
-        'company_id': company_id, 'coverage': 'stored_current_snapshots_only',
+        'company_id': company_id,
+        'coverage': 'selected_snapshot_only' if snapshot_id is not None else 'stored_current_snapshots_only',
         'sample_rule': {'unit': 'official_query_option_per_classification',
                         'threshold_percent': _percent(THRESHOLD), 'operator': '>=',
                         'weighting': 'equal', 'quantile_method': 'linear_interpolation',
@@ -118,5 +122,5 @@ def annual_dividend_analytics(store, company_id, start_year, end_year):
         'catalogs': catalogs, 'year_catalogs': year_catalogs, 'sources': list(sources.values()),
         'products': [{'name': name, 'product_code': code, 'scope': scope, 'observations': observations}
                      for (name, code, scope), observations in products.items()],
-        'groups': result,
+        'groups': result, 'cumulative_disclosures': cumulative,
     }

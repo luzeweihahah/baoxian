@@ -9,8 +9,9 @@ from pymysql.err import ProgrammingError
 
 from ..companies import CompanyNotFoundError
 from ..company_adapter import normalize_text
-from ..official_identity import _association_code
-from .aia import RATES_URL
+from ..official_identity import company_product_identities
+from .aia import CATALOG_URL, RATES_URL
+from .chinalife import CATALOG_KEY, RATES_KEY, YEARS_KEY
 
 
 DataKind = Literal['public_historical_disclosure']
@@ -71,10 +72,12 @@ class SampleEvidence(BaseModel):
     snapshot_id: int
     locator: str
     rate: dict
+    association: dict
 
 
 class DividendSample(BaseModel):
     query_name: str
+    product_code: str | None = None
     status: str
     percent: str | None
     evidence: list[SampleEvidence]
@@ -113,27 +116,55 @@ def _source(snapshot):
                 source={key: snapshot['source'][key] for key in public_fields if key in snapshot['source']})
 
 
+def snapshot_kind(snapshot):
+    source = snapshot['source']
+    if source.get('key') in ('aia-catalog', 'aia-rates', CATALOG_KEY, YEARS_KEY, RATES_KEY):
+        return source['key']
+    if not source.get('key'):
+        # Retained AIA disclosures may predate the source key.
+        return {RATES_URL: 'aia-rates', CATALOG_URL: 'aia-catalog'}.get(source['url'])
+    return None
+
+
+def dividend_snapshots(store, company_id, snapshot_id=None, *, series_name=None):
+    filters = {key: value for key, value in dict(snapshot_id=snapshot_id, name=series_name).items()
+               if value is not None}
+    return [item for item in _read(store, company_id, **filters)
+            if item['companyId'] == company_id
+            and (item['current'] if snapshot_id is None else item['id'] == snapshot_id)]
+
+
 def _blocks(snapshots, company_id, report_year, *, series_name=None):
     for snapshot in snapshots:
         name = snapshot['productName']
-        if (snapshot['companyId'] != company_id or not name or snapshot['source']['url'] != RATES_URL
-                or (series_name is not None and name != series_name)):
+        kind = snapshot_kind(snapshot)
+        if snapshot['companyId'] != company_id or not name or kind not in ('aia-rates', RATES_KEY):
             continue
-        associations = {item['locator']: item for item in snapshot['association']
-                        if item['companyId'] == company_id and item['productName'] == name
-                        and item['sourceUrl'] == snapshot['source']['url']
-                        and item['scope'] in ('series', 'product')}
-        rows_by_block = defaultdict(list)
-        for row in snapshot['rows']:
-            locator, _, _ = row['locator'].partition('/yearAccountList/')
-            if (locator in associations and row['product_name'] == name
+        for association in snapshot['association']:
+            if (association['companyId'] != company_id or association['sourceUrl'] != snapshot['source']['url']
+                    or association['scope'] not in ('series', 'product')):
+                continue
+            option = association['productName']
+            if series_name is not None and (association['scope'] != 'series' or option != series_name):
+                continue
+            if kind == RATES_KEY:
+                code = association.get('officialProductCode')
+                request = snapshot['source'].get('request', {})
+                if not code or association['scope'] != 'product' or request.get('insurance_code', code) != code:
+                    continue
+                locator = association.get('locator', '/')
+                candidates = [row for row in snapshot['rows'] if row.get('product_code') == code]
+            else:
+                if option != name:
+                    continue
+                locator = association['locator']
+                candidates = [row for row in snapshot['rows']
+                              if row['locator'].partition('/yearAccountList/')[0] == locator]
+            rows = [row for row in candidates if row['product_name'] == option
                     and (report_year is None
-                         or (row['period_kind'] == 'annual' and row['report_year'] == report_year))):
-                rows_by_block[locator].append(row)
-        for locator, rows in rows_by_block.items():
-            association = associations[locator]
-            if series_name is None or association['scope'] == 'series':
-                yield _source(snapshot), association, rows
+                         or (row['period_kind'] == 'annual' and row['report_year'] == report_year))]
+            if rows:
+                yield {**_source(snapshot), 'query_name': option}, {**association, 'locator': locator}, rows
 
 
 def _matched_member(association, product, filing, filing_issue):
@@ -141,7 +172,15 @@ def _matched_member(association, product, filing, filing_issue):
     allowed = ('matched', 'partial') if association['scope'] == 'series' else ('matched',)
     if association['status'] not in allowed or product_id not in association['productIds']:
         return None
-    for member in association['members']:
+    if filing_issue not in (None, 'association_filing_missing'):
+        return None
+    members = association.get('members', [])
+    if (not members and association.get('officialProductCode') and association['scope'] == 'product'
+            and association['productIds'] == [product_id]
+            and normalize_text(association['productName']) == normalize_text(product['name'])):
+        return dict(product_id=product_id, filing_number=filing, reason='recorded_product_binding',
+                    filing_evidence=product.get('filingEvidence', []), catalog_rows=[])
+    for member in members:
         if member['status'] != 'matched' or member['productIds'] != [product_id]:
             continue
         for candidate in member['candidates']:
@@ -157,20 +196,33 @@ def _matched_member(association, product, filing, filing_issue):
     return None
 
 
+def dividend_blocks(snapshots, company_id, report_year=None, *, series_name=None, product=None, identities=None):
+    for source, association, rows in _blocks(snapshots, company_id, report_year, series_name=series_name):
+        matched = None
+        if product is not None:
+            product_id = product['id']
+            candidates = {candidate['productId'] for member in association.get('members', [])
+                          for candidate in member['candidates']}
+            if product_id not in association['productIds'] and product_id not in candidates:
+                continue
+            filing, issue, _ = identities[product_id]
+            matched = _matched_member(association, product, filing, issue)
+        yield source, association, rows, matched
+
+
 def product_dividends(store, products, product_id, report_year, snapshot_id):
     product = products.get(product_id)
     company_id = product.get('companyId')
     disclosures = []
     if company_id is not None:
-        snapshots = _read(store, company_id, product_id=product_id, snapshot_id=snapshot_id)
+        snapshots = dividend_snapshots(store, company_id, snapshot_id)
         if snapshots:
-            identities = products.list_catalog_products(company_id, product_id=product_id)
-            for identity in identities:
-                if identity['id'] != product_id:
-                    continue
-                filing, issue = _association_code(identity)
-                for source, association, rows in _blocks(snapshots, company_id, report_year):
-                    member = _matched_member(association, identity, filing, issue)
+            identities = products.list_catalog_products(company_id)
+            identity = next((item for item in identities if item['id'] == product_id), None)
+            if identity is not None:
+                for source, association, rows, member in dividend_blocks(
+                        snapshots, company_id, report_year, product=identity,
+                        identities=company_product_identities(identities)):
                     if member is not None:
                         disclosures.append(dict(source, scope=association['scope'], locator=association['locator'],
                                                 matched_product=member, rows=rows))
@@ -186,7 +238,7 @@ def _require_company(companies, company_id):
 
 def series_dividends(store, companies, company_id, series_name, report_year, snapshot_id):
     _require_company(companies, company_id)
-    snapshots = _read(store, company_id, name=series_name, snapshot_id=snapshot_id)
+    snapshots = dividend_snapshots(store, company_id, snapshot_id, series_name=series_name)
     disclosures = [dict(source, scope='series', locator=association['locator'], matched_product=None, rows=rows)
                    for source, association, rows in _blocks(snapshots, company_id, report_year, series_name=series_name)]
     return dict(data_kind=DATA_KIND, company_id=company_id, series_name=series_name,
@@ -215,19 +267,20 @@ def company_dividend_summary(store, companies, company_id, report_year):
     _require_company(companies, company_id)
     sources = {}
     groups = defaultdict(lambda: defaultdict(list))
-    snapshots = _read(store, company_id)
+    snapshots = dividend_snapshots(store, company_id)
     for source, association, rows in _blocks(snapshots, company_id, report_year):
         sources[source['snapshot_id']] = source
         for row in rows:
             for kind, rate in row['rates'].items():
-                key = (association['scope'], kind, row['layout'], row['policy_effective_year'],
-                       row['account'], row['bonus_source'])
-                groups[key][source['query_name']].append(
-                    dict(snapshot_id=source['snapshot_id'], locator=row['locator'], rate=rate))
+                key = (association['scope'], kind, row['layout'], row.get('policy_effective_year'),
+                       row.get('account'), row.get('bonus_source'))
+                option = source['query_name'], association.get('officialProductCode')
+                groups[key][option].append(dict(snapshot_id=source['snapshot_id'], locator=row['locator'],
+                                                rate=rate, association=association))
     result = []
     for key, records in groups.items():
         scope, kind, basis, effective_year, account, bonus_source = key
-        samples = [_sample(name, cells) for name, cells in records.items()]
+        samples = [dict(_sample(name, cells), product_code=code) for (name, code), cells in records.items()]
         values = [Decimal(sample['percent']) for sample in samples if sample['status'] == 'published']
         with localcontext() as context:
             context.prec = 28
