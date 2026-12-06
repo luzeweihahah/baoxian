@@ -1,0 +1,32 @@
+[
+  {
+    "case_id": "short-140",
+    "kind": "draft",
+    "original": "140/clause.pdf",
+    "layout": "140/layout.json",
+    "draft": "140/draft.json",
+    "gold": "140/gold.json",
+    "tags": [
+      "short_original"
+    ]
+  },
+  {
+    "case_id": "short-384",
+    "kind": "draft",
+    "original": "384/clause.pdf",
+    "layout": "384/layout.json",
+    "draft": "384/draft.json",
+    "gold": "384/gold.json",
+    "tags": [
+      "short_original"
+    ]
+  },
+  {
+    "case_id": "long-clause",
+    "kind": "manifest",
+    "manifest": "long-clause.pending.json",
+    "tags": [
+      "long_original"
+    ]
+  }
+]
