@@ -38,7 +38,7 @@ from .quote_case_routes import mount_quote_cases
 from .dividend.notices import NoticeReader
 from .dividend.queries import (
     DividendHistory, DividendHistoryUnavailable, DividendSummary, company_dividend_summary,
-    product_dividends, series_dividends, validate_report_year,
+    add_edition_formula_evidence, product_dividends, series_dividends, validate_report_year,
 )
 from .dividend.routes import mount_dividends
 from .illustration import Conditions, RateConditions, illustration, read_external
@@ -230,7 +230,8 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
                conversation_service=None, client_credentials: ClientCredentials | None = None,
                quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None,
-               dividend_notices: NoticeReader | None = None, dividend_history=None, company_materials=None) -> FastAPI:
+               dividend_notices: NoticeReader | None = None, dividend_history=None, company_materials=None,
+               script_service=None) -> FastAPI:
     if not internal_api_token or is_client_token(internal_api_token):
         raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
     management = ManagementPrincipal()
@@ -387,6 +388,10 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     def read_identity(principal: AuthenticatedPrincipal) -> Principal:
         return principal
 
+    if script_service is not None:
+        from .script_routes import mount_script_routes
+        mount_script_routes(business_routes, script_service)
+
     if refresh_scheduler is not None:
         @app.post('/api/index-refresh/check')
         async def check_index_refresh():
@@ -497,13 +502,15 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     if product_service is not None:
         @business_routes.get('/api/insurance/products/{product_id}/dividends/history', response_model=DividendHistory)
-        def get_insurance_product_dividend_history(
+        async def get_insurance_product_dividend_history(
             principal: AuthenticatedPrincipal,
             product_id: Annotated[int, Path(gt=0)],
             report_year: DividendReportYear | None = None,
             snapshot_id: Annotated[int | None, Query(gt=0)] = None,
         ):
-            return product_dividends(dividend_history, product_service, product_id, report_year, snapshot_id)
+            result = await asyncio.to_thread(product_dividends, dividend_history, product_service,
+                                             product_id, report_year, snapshot_id)
+            return await add_edition_formula_evidence(result, illustration_reader)
 
         @business_routes.get('/api/insurance/products')
         def search_insurance_products(

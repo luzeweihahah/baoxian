@@ -137,6 +137,47 @@ class DividendQueryHttpTest(unittest.TestCase):
             self.assertEqual((group['sample_count'], group['mean_percent'], group['exclusions']), (0, None, {status: 1}))
         self.assertEqual(groups['product', 'increased', 'yearly', None]['mean_percent'], '95')
 
+    def test_product_without_own_disclosure_can_read_previous_editions(self):
+        def name(year):
+            return f'友邦样例{year}荣耀版年金保险（分红型）'
+        class Editions(DividendProducts):
+            def get(self, product_id):
+                return dict(super().get(product_id), name=name(2023 + product_id))
+
+        self.store.snapshots = [
+            snapshot(21 + i, name(year), [block([{'accountYear': '2025', 'bonusRate': rate}],
+                                                productName=name(year))])
+            for i, (year, rate) in enumerate([(2024, '105%'), (2025, '110%'), (2027, '120%')])
+        ]
+        for item in self.store.snapshots:
+            item['association'][0]['productIds'] = []
+        self.store.snapshots[1]['association'][0]['productIds'] = [2]
+
+        async def formulas(product_id):
+            return {'formulas': [dict(product_id=product_id, id=10 + product_id, document_id=product_id,
+                                      title='现金红利计算', review_status='supported',
+                                      definition=dict(result_key='cash_dividend', dependencies=[],
+                                                      expression='现金红利' if product_id == 3 else '保额 × 红利率'))]}
+
+        with TestClient(create_app(internal_api_token='test-token', product_service=Editions(),
+                                   dividend_history=self.store, illustration_reader=formulas),
+                        headers={'Authorization': 'Bearer test-token'}) as client:
+            response = client.get(PRODUCT_PATH.format(3), params={'report_year': 2025})
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            self.assertEqual(result['status'], 'no_verified_product_disclosure')
+            self.assertEqual(result['disclosures'], [])
+            self.assertEqual([(r['edition_year'], r['disclosures'][0]['rows'][0]['rates']['cash']['raw'])
+                              for r in result['previous_editions']], [(2025, '110%'), (2024, '105%')])
+            latest, older = result['previous_editions']
+            self.assertEqual(latest['formula_comparison']['changes'], [
+                dict(result_key='cash_dividend', changed_fields=['expression'],
+                     current_formula_id=13, previous_formula_id=12),
+            ])
+            self.assertEqual(older['formula_comparison']['status'], 'insufficient_formula_evidence')
+            pinned = client.get(PRODUCT_PATH.format(3), params={'snapshot_id': 21}).json()
+            self.assertEqual(pinned['previous_editions'], [])
+
     def test_conflicting_duplicate_keeps_raw_evidence_and_has_no_weight(self):
         series = self.store.snapshots[0]
         series['rows'][2]['rates'] = {'cash': {'status': 'published', 'percent': '60', 'raw': '60%'}}

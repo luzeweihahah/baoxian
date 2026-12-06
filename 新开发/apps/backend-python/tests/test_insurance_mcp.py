@@ -451,7 +451,7 @@ class InsuranceMcpTest(unittest.IsolatedAsyncioTestCase):
                 'query_insurance_years', 'insurance_illustration', 'calculate_insurance_benefits',
                 'get_insurance_benefit_requirements',
                 'create_insurance_case', 'list_insurance_cases', 'read_insurance_case', 'update_insurance_case',
-                'save_insurance_result', 'read_insurance_result',
+                'save_insurance_result', 'read_insurance_result', 'search_insurance_scripts',
             })
             self.assertTrue(all(tool.outputSchema and tool.outputSchema['type'] == 'object' for tool in tools.values()))
             self.assertEqual({name for name, tool in tools.items() if not tool.annotations.readOnlyHint}, {

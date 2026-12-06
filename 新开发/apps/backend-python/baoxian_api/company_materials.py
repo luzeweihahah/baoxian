@@ -61,6 +61,8 @@ class CompanyMaterialsQuery(BaseModel):
     end_period: Quarter | None = None
     start_year: Year | None = None
     end_year: Year | None = None
+    detail: Literal['current_solvency', 'solvency_history', 'coverage'] | None = None
+    offset: Annotated[int, Field(ge=0)] = 0
 
     @model_validator(mode='after')
     def validate_scope(self):

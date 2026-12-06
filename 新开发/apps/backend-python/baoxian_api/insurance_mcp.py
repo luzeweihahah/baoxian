@@ -6,18 +6,19 @@ from inspect import signature
 from ipaddress import ip_address
 import json
 import os
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 from uuid import UUID
 
 import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from .client_credentials import is_client_token
 from .company_lookup import COMPANIES_PATH, CompanyLookupQuery, CompanyLookupResult
 from .company_materials import CompanyMaterialsQuery, CompanyMaterialsResult, MATERIALS_PATH
+from .script_routes import SCRIPTS_SEARCH_PATH, ScriptProductCategory, ScriptScenario, ScriptSearchResult
 from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
 from .benefit_requirements import BenefitRequirements
 from .conversation_materials import ProductDocumentRead
@@ -275,6 +276,18 @@ def build_assistant_server(api: httpx.AsyncClient) -> FastMCP:
     return server
 
 
+class CompanyMaterialsToolResult(BaseModel):
+    """Accepts both full CompanyMaterialsResult and compact paginated detail projections."""
+    model_config = ConfigDict(extra='allow')
+    company: dict[str, Any]
+    coverage: dict[str, Any] | None = None
+    product_archive: dict[str, Any] | None = None
+    receipt: dict[str, Any] | None = None
+    citations: list[dict[str, Any]] | None = None
+    page: dict[str, Any] | None = None
+    full_result_url: str | None = None
+
+
 def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> FastMCP:
     server = BusinessMCP()
 
@@ -330,9 +343,12 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
         params = query.model_dump(mode='json', exclude_none=True) if query is not None else None
         return await _forward(api, 'GET', COMPANIES_PATH, params=params, output=CompanyLookupResult)
 
-    @server.business_tool(CompanyMaterialsResult)
+    @server.business_tool(CompanyMaterialsToolResult)
     async def get_insurance_company_materials(
-        company_id: _ProductId, query: CompanyMaterialsQuery | None = None,
+        company_id: _ProductId,
+        query: CompanyMaterialsQuery | None = None,
+        detail: Literal['current_solvency', 'solvency_history', 'coverage'] | None = None,
+        offset: Annotated[int, Field(strict=True, ge=0)] = 0,
     ) -> CallToolResult:
         """按法人读取留存资料、产品版本、披露、原件引用及覆盖缺口。按产品、红利系列/年度/快照或偿付季度筛选。
         红利官网产品全名传 official_product_name，官网系列名传 series_name，本地产品版本传 product_id。
@@ -340,11 +356,36 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
         query.view=dossier 同时读取主档、股东、机构历史、季报和年度红利统计。as_of 限定主档时点，
         institution_key 限定机构沿革，start_period/end_period 限定季度，start_year/end_year 限定红利统计年度，
         product_id 限定产品版本。
+        可选传 detail（current_solvency / solvency_history / coverage）与 offset 返回 8000 字预算内的轻量投影与分页，
+        避免大体积偿付档案被截断。
         传入 receipt_id 可查看同一法人的限定补采回执。原件链接需要保险客户端凭证。
         """
-        params = query.model_dump(mode='json', exclude_none=True) if query is not None else None
+        params = query.model_dump(mode='json', exclude_none=True) if query is not None else {}
+        if detail is not None:
+            params['detail'] = detail
+        if offset:
+            params['offset'] = offset
+        output_model = None if (detail is not None or offset) else CompanyMaterialsResult
         return await _forward(api, 'GET', MATERIALS_PATH.format(company_id=company_id),
-                              params=params, output=CompanyMaterialsResult)
+                              params=params or None, output=output_model)
+
+    @server.business_tool(ScriptSearchResult)
+    async def search_insurance_scripts(
+        query: _Query,
+        scenario: ScriptScenario | None = None,
+        product_category: ScriptProductCategory | None = None,
+        top_k: Annotated[int, Field(strict=True, ge=1, le=5)] = 3,
+    ) -> CallToolResult:
+        """按用户问题关键词与业务场景检索已发布的结构化保险话术、建议回答骨架及合规红线。
+        话术仅作表达结构与沟通口径参考，不得覆盖业务工具实际返回的保费、现价、给付、红利或偿付数值。
+        无匹配或纯数值计算问法返回空列表。
+        """
+        body = {'query': query, 'top_k': top_k}
+        if scenario is not None:
+            body['scenario'] = scenario
+        if product_category is not None:
+            body['product_category'] = product_category
+        return await _forward(api, 'POST', SCRIPTS_SEARCH_PATH, json=body, output=ScriptSearchResult)
 
     @server.business_tool(MaterialDiagnosis)
     async def diagnose_product_materials(product_id: _ProductId) -> CallToolResult:
@@ -355,7 +396,7 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
     async def get_insurance_product_dividend_history(
         product_id: _ProductId, report_year: _ReportYear | None = None, snapshot_id: _ProductId | None = None,
     ) -> CallToolResult:
-        """按产品 ID 读取已核实归属的公开历史红利实现率及原文定位，可限定报告年度或指定快照。"""
+        """读取本版及同系列旧版公开红利。previous_editions 是旧版参考，结合公式证据说明给付差异。"""
         params = {key: value for key, value in dict(report_year=report_year, snapshot_id=snapshot_id).items()
                   if value is not None}
         return await _forward(api, 'GET', f'/api/insurance/products/{product_id}/dividends/history', params=params)
@@ -508,10 +549,19 @@ async def _run(origin: httpx.URL, token: str, *, assistant: bool) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--assistant', action='store_true', help='serve the configured local assistant')
+    parser.add_argument(
+        '--assistant',
+        action='store_true',
+        help='[DEPRECATED] serve the legacy local assistant entry; use the unified business MCP + isolated Hermes instead',
+    )
     args = parser.parse_args()
     try:
         if args.assistant:
+            import sys
+            print(
+                'DeprecationWarning: insurance_mcp --assistant is deprecated and scheduled for removal after isolated pure-MCP Hermes cutover.',
+                file=sys.stderr,
+            )
             setting = 'INSURANCE_ASSISTANT_MCP_BASE_URL'
             origin = _loopback_origin(os.environ.get(setting, ''), setting)
             assistant_client = os.environ.get('INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN')

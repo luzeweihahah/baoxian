@@ -2,13 +2,15 @@
 
 from collections import Counter, defaultdict
 from decimal import Decimal, localcontext
+import re
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pymysql.err import ProgrammingError
 
 from ..companies import CompanyNotFoundError
 from ..company_adapter import normalize_text
+from ..formula_tree import build_formula_tree
 from ..official_identity import company_product_identities
 from .aia import CATALOG_URL, RATES_URL
 from .chinalife import CATALOG_KEY, RATES_KEY, YEARS_KEY
@@ -57,6 +59,14 @@ class DisclosureBlock(Disclosure):
     rows: list[dict]
 
 
+class PreviousEdition(BaseModel):
+    product_name: str
+    edition_year: int
+    product_id: int | None
+    disclosures: list[DisclosureBlock]
+    formula_comparison: dict | None = None
+
+
 class DividendHistory(BaseModel):
     data_kind: DataKind
     status: Literal['available', 'no_verified_product_disclosure', 'no_series_disclosure']
@@ -66,6 +76,7 @@ class DividendHistory(BaseModel):
     report_year: int | None
     snapshot_id: int | None
     disclosures: list[DisclosureBlock]
+    previous_editions: list[PreviousEdition] = Field(default_factory=list)
 
 
 class SampleEvidence(BaseModel):
@@ -210,6 +221,93 @@ def dividend_blocks(snapshots, company_id, report_year=None, *, series_name=None
         yield source, association, rows, matched
 
 
+_EDITION = re.compile(r'(.+?)(20\d{2})([^0-9].*保险[（(]分红型[）)])')
+_DIVIDEND = re.compile(r'红利|分红|dividend|bonus', re.IGNORECASE)
+
+
+def _edition(name):
+    return _EDITION.fullmatch(normalize_text(name))
+
+
+def _previous_editions(store, company_id, product_name, report_year):
+    requested = _edition(product_name)
+    if not requested:
+        return []
+    matches = {}
+    for source, association, rows in _blocks(dividend_snapshots(store, company_id), company_id, report_year):
+        edition = _edition(source['query_name'])
+        if (association['scope'] != 'product' or not edition or edition[2] >= requested[2]
+                or (edition[1], edition[3]) != (requested[1], requested[3])):
+            continue
+        entry = matches.setdefault(source['query_name'], dict(product_name=source['query_name'],
+                                   edition_year=int(edition[2]), disclosures=[], product_ids=set()))
+        if association['status'] == 'matched':
+            entry['product_ids'].update(association['productIds'])
+        entry['disclosures'].append(dict(source, scope='product', locator=association['locator'],
+                                         matched_product=None, rows=rows))
+    for entry in matches.values():
+        ids = entry.pop('product_ids')
+        entry['product_id'] = next(iter(ids)) if len(ids) == 1 else None
+    return sorted(matches.values(), key=lambda entry: (-entry['edition_year'], entry['product_name']))
+
+
+def _dividend_rules(product_id, snapshot):
+    rules = snapshot if isinstance(snapshot, list) else snapshot['formulas']
+    tree = build_formula_tree(product_id, rules)
+    source = {row['id']: row for row in rules}
+    result = []
+    for node in tree['nodes']:
+        definition = node['definition']
+        labels = (node['title'], definition.get('result_key'), source[node['formula_id']].get('topic'),
+                  definition.get('expression'))
+        if not any(_DIVIDEND.search(label or '') for label in labels):
+            continue
+        result.append(dict(formula_id=node['formula_id'], document_id=node['document_id'],
+                           title=node['title'], definition=definition, issues=node['issues'],
+                           citations=source[node['formula_id']].get('evidence', [])))
+    return result
+
+
+def _compare_formula_fields(current, previous):
+    paired = defaultdict(lambda: ([], []))
+    for side, rules in enumerate((current, previous)):
+        for rule in rules:
+            key = rule['definition'].get('result_key')
+            if key and not rule['issues']:
+                paired[key][side].append(rule)
+    compared, changes = [], []
+    for key, (new, old) in sorted(paired.items()):
+        if len(new) != 1 or len(old) != 1:
+            continue
+        compared.append(key)
+        fields = [field for field in ('expression', 'formula_id', 'formula_version', 'variant', 'parameters',
+                                      'conditions', 'branches', 'timing', 'unit', 'dependencies', 'variables',
+                                      'exceptions', 'lookups', 'common_formula_bindings')
+                  if new[0]['definition'].get(field) != old[0]['definition'].get(field)]
+        if fields:
+            changes.append(dict(result_key=key, changed_fields=fields, current_formula_id=new[0]['formula_id'],
+                                previous_formula_id=old[0]['formula_id']))
+    return compared, changes
+
+
+async def add_edition_formula_evidence(result, reader):
+    if reader is None or not result['previous_editions']:
+        return result
+    current_id = result['product_id']
+    current = _dividend_rules(current_id, await reader(current_id))
+    for edition in result['previous_editions']:
+        previous_id = edition['product_id']
+        previous = _dividend_rules(previous_id, await reader(previous_id)) if previous_id else []
+        if current and previous:
+            status = 'review_required' if any(rule['issues'] for rule in current + previous) else 'evidence_available'
+        else:
+            status = 'insufficient_formula_evidence'
+        compared, changes = _compare_formula_fields(current, previous)
+        edition['formula_comparison'] = dict(status=status, current_rules=current, previous_rules=previous,
+                                             compared_result_keys=compared, changes=changes)
+    return result
+
+
 def product_dividends(store, products, product_id, report_year, snapshot_id):
     product = products.get(product_id)
     company_id = product.get('companyId')
@@ -226,8 +324,11 @@ def product_dividends(store, products, product_id, report_year, snapshot_id):
                     if member is not None:
                         disclosures.append(dict(source, scope=association['scope'], locator=association['locator'],
                                                 matched_product=member, rows=rows))
+    references = (_previous_editions(store, company_id, product.get('confirmedName') or product['name'], report_year)
+                  if company_id is not None and snapshot_id is None else [])
     return dict(data_kind=DATA_KIND, company_id=company_id, product_id=product_id,
                 report_year=report_year, snapshot_id=snapshot_id, disclosures=disclosures,
+                previous_editions=references,
                 status='available' if disclosures else 'no_verified_product_disclosure')
 
 

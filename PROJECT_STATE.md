@@ -4,6 +4,14 @@
 > 适用日期：2026-11-27
 > 不要据此实施：否
 
+## 统一服务层双端解耦与保险话术（2026-12-06）
+
+用户批准按统一服务层 + 两端明确分工（WorkBuddy 纯能力调用 vs 系统内部隔离纯 MCP Hermes 承载业务表达与 `SOUL.md`/Playbook）在当前会话下以 TDD 推进 `DS-01` ~ `DS-07`。 [现行规格与探针结论](新开发/docs/0.项目整体/统一服务层双端解耦与保险话术规格.md)
+
+- **探针与底座落地**：完成固定版 Hermes 源码探针（锁定单主体首轮策略、关闭原生 `skills` 写工具、`refresh-prompts` 刷新与 `Idempotency-Key` 原生 run 重接）；落地 `sql/008_insurance_script.sql` 与 Docker 新库基线 `product.sql`、不可变版本 + 单调 `publish_seq` 热更新的 `MySQLScriptService`、轻量 Unicode+bigram BM25 引擎 `script_bm25.py`、24 条客观顾问型种子话术 `scripts-seed.json` 与幂等导入 CLI `script_seed_cli.py`。
+- **双端接口与隔离运行**：挂载租户只读检索 `POST /api/insurance/scripts/search`，统一 stdio MCP 接入 `search_insurance_scripts` 并在 `get_insurance_company_materials` / `company_material_routes.py` 补齐 `detail`/`offset` 8,000 字偿付轻量分页；落地 API 独占状态与回执模块 `isolated_session_state.py`；升级强化版 `config/hermes-insurance/SOUL.md`、六大场景只读 Playbook、`hermes_isolated_profile.py` 与独立纯 MCP 启动器 `scripts/hermes-isolated-mcp-gateway.py`（零后端凭证、受管模板漂移备份与 `--deps` 刷新支持）；`--assistant` 已标注弃用，旧 `baoxian-insurance` 插件保留作回退直至真模型联验后清理。
+- **实库与测试证据**：本机 Docker MySQL 8.4 `baoxian_product` 已应用 `008_insurance_script.sql` 并完成首批 24 条种子话术幂等导入发布（`publishSeq=24`）。新增 5 个测试模块 14/14 通过（含真实隔离 MySQL 升级与新库初始化）、`test_benefits` 14/14 通过、`test_dividend_queries` 与 `test_insurance_gateway_native` 零失败、`test_insurance_mcp` 20/21 实跑通过（`test_configuration_requires_own_token_and_loopback_origin` 在当前 Windows 负载下触发 5s 冷启动超时）、前端 `pnpm test` 36/36 通过且 `pnpm typecheck` 通过。
+
 ## 本地开发整合
 
 当前开发分支为 `zxx060204/新书接入`。MT08 双入口返修已合入 `256ad92`，十家官网产品基本信息审核返修已合入 `f71bdb1`，现价、试算、红利读取及配套文档已合入 `01543e0`。官网适配器离线测试 112 项通过。Worker 集成测试夹具按「产品基本信息」入口更新于 `1c72194`，专用 MySQL、Redis 测试环境 39 项通过。现价、红利及对话后端回归 35 项通过，前端测试 35 项、类型检查和生产构建通过。
@@ -18,9 +26,35 @@ RAG 第一阶段已按用户要求回退。历史实现为 `b777af7` 与 `c07c17
 
 本机现用 Docker 开发栈已清理 51 个单产品及隔离验收 MySQL schema、34 个旧 BullMQ 验收键和 24 个 MinIO 实验桶，涉及 243 个对象。MySQL 保有两套现行业务库及对应的两套标准测试库。清理前后核对 13 款产品、83 条公式和正式桶 181 个对象，46 份文档、35 个不同来源快照、13 套归一产物及输入布局的对象引用均存在。Redis 清理后键空间为空。给付、现价和红利专项复跑 25 项通过。 [本机存储边界](新开发/infrastructure/docker/README.md#本机现用开发栈) · [恢复清单](新开发/.runtime/storage-cleanup-recovery/summary.json)
 
+## 上游数据接入整合
+
+用户要求以新书 MCP 的实测和资料覆盖为基准，按保司整合产品、原件及实际披露的发现、采集、归档和查询。保留现有 Redis 和 Python Worker，友邦及第二家适配保司用于限定范围联验。Orca Run `run_3057b60d0d95` UP-01 已通过 OAuth 只读取证，UP-02 确定友邦和国寿的产品、偿付及红利首批验收范围。UP-03 只读资料覆盖清单已集成 `d6a63aa`，干净候选定向回归 56 通过、1 跳过，隔离双法人读回证据已核对。UP-04 统一采集与回执已集成 `6b05517`，隔离复跑 81 项通过。UP-05 双保司实际披露已集成 `db4fcb7`，隔离复跑 182 项通过。UP-06 一站式资料查询已集成 `f36fb05`，定向复跑 41 通过、1 项固定 Hermes 配置跳过。UP-10 逐季财务偿付和红利统计已集成 `17591ff`，两票组合复跑 19 项通过。UP-12 保司及产品一站式档案已集成 `c8b89fe`，隔离 HTTP、MCP 与业务层复跑 29 项通过。UP-07 已对友邦、国寿留存实样读回 11 条红利和偿付原件引用，真实自然语言与固定 Gateway、浏览器终验待完成。UP-11 产品入库后整理已集成 `c87dd71`，独立 MySQL、Redis 和 MinIO 复跑 88 项通过。异名系列仍待归属证据，真实官网及统一查询留后续联验。后续开发票按集成验收逐步放行。用户追加一站式公司主档、股权及机构历史、逐期财务偿付和红利统计，以及产品目录、身份和原件入库后整理，范围见 UP-08 至 UP-13。UP-08 已完成三家实测，金监总局法人名单作为跨司入口，季度、股权、机构沿革及红利按各自公开原件补齐。UP-09 公司主档与机构沿革已集成 `903565f`，独立 MySQL、Redis、MinIO 复跑 135 项通过，迁移 006 已在隔离库复验。 [主档接口与验证](新开发/docs/1.信息接入与资料获取/保司主档与机构沿革.md) [分票与验收](新开发/docs/1.信息接入与资料获取/上游数据接入整合与分票.md)
+
+UP-14 Antigravity 独立只读审查已完成，候选 `c8b89fe`，Orca Task `task_9bac23e2de5e`，Dispatch `ctx_decd72964d15`。报告复现 9 项缺陷，其中 5 项影响 UP-07 或 UP-13 终验，涉及租户补采回执、数据库初始化、产品身份一致性、国寿红利查询及主档时点规则。审查报告与复现结果留存于 `upstream-agy-review/新开发/.runtime/up14/`，已按用户确认派发 UP-14-R1 至 R4 五项阻断返修，Dispatch 依次为 `ctx_08e651bb0098`、`ctx_448ff4ce7c44`、`ctx_631b07904e56`、`ctx_aa42efc7c5bb`。F-01 已由 Coordinator 接续并集成 `4ebaf7a`，隔离队列与回执复跑 13 项通过，MCP/会话/Gateway 组合 16 通过、7 项固定 Gateway 跳过。F-02 已集成 `bf419cc`，F-05 已集成 `8628c8c`，F-03/F-04 已集成 `c6b993e`，末轮隔离组合回归 43 通过、2 项按库配置跳过。UP-14-G 已结算，UP-07 已恢复并重跑双保司真实官网有界采集，在隔离库读回并校验 12 条红利和偿付原件引用。固定 Hermes Gateway 原生条款引用与租户采集回执两项已通过受控模型验收，条款引用首轮超时后从前置及集成版本分别串行复跑通过。真实自然语言与浏览器验收待完成，UP-13 沿用原依赖。统一自动采集、持久化、增量更新和仅异常待审已登记 UP-15 至 UP-18，UP-15 已集成 `1cc2156`，隔离组合 77 通过、2 跳过。红利进入主 Worker，统一来源版本、目录覆盖与局部失败可读。现用库未执行 007。UP-16 各来源定期增量已集成 `ab8a8ad`，42 项通过、2 跳过，核对三保司 12 件实网原件发布证据，调度默认关闭。UP-17 正常自动发布、仅异常待审及重放已集成 `00dcdc6`，独立 MySQL、Redis、MinIO 与 HTTP/MCP 组合复跑 38 项通过。UP-18 等待 UP-13 结算。 [统一保司资料任务](新开发/docs/1.信息接入与资料获取/统一保司资料任务.md)
+
+2026-12-05 在集成基线 `00dcdc6` 工作区执行 UP-07 / UP-13 / UP-18 终验。隔离回归 47 通过、2 跳过。重新采集友邦和国寿官网样本并核对连续四季，三司档案 HTTP 与业务 MCP 对照一致，60 条可下载原件引用逐条校验 SHA-256。三司 11 件留存公开原件按统一任务自动发布，工银安盛一项偿付证据不完整生成待审，重复提交沿用同一任务和待审。固定 Hermes 接到浏览器友邦问题和 HTTP 国寿问题，DeepSeek 均返回 HTTP 402 余额不足，配置的默认模型也返回同错误。真实回答引用和浏览器成功回合恢复暂未验收，三张验收票保留原状态。现用库、调度与十司批次未操作。
+
+模型恢复后复验确认国寿按快照答对偿付和年度/累计红利，友邦 2024/2025 版增额红利答对并经浏览器刷新恢复。终测复现两处问题：友邦偿付工具结果约 44 KB，Hermes 转存后模型未能读取更正版关键数值；国寿普通按产品名问题误报未采集，同库按快照可查 2025 年度和 2013–2025 年累计红利。UP-07 / UP-13 / UP-18 保留待验。已通知原 BATCH-01 Worker 恢复条款公式，现价表公式继续排除。
+
+终测两项问题已分票。UP-19 修复 Agent 偿付结果转存后关键字段不可见（Task task_14378b77d7c8，Dispatch ctx_0c1eb6fca761）。UP-20 修复官网产品名定位已留存红利快照（Task task_b5b0359d13ca，Dispatch ctx_ef270cb26060）。分别由 Codex 在独立 Orca 工作树推进。UP-21（Task task_f196a724d9be）依赖两票，集成后用普通用户问法复跑固定 Hermes、原件、浏览器恢复和 UP-07 / UP-13 / UP-18 验收。
+
+UP-19 与 UP-20 已分别集成为 1c93739 和 965ddc9，UP-21 追加 49ad6ae 约束披露机构和时点引用。固定 Hermes 实样普通问法通过友邦更正版偿付及两版增额红利、国寿全名年度和累计及错名防串；浏览器刷新恢复通过。三司 HTTP 与业务 MCP 一致，66 条原件哈希通过。联合回归 52 通过、1 跳过，独立 MySQL、Redis、MinIO 回归 33 通过、3 项数据库配置跳过。UP-07、UP-13、UP-18 的本轮有界验收完成。
+
+## 十家官网产品资料本地批次
+
+用户授权十家已接入官网适配器各入库 50 款，目标每家在售 40、停售 10。按现有链路获取、解析、提取条款公式并核对已就绪，现金价值表保存和解析，暂缓其公式提取。独立 Orca Run `run_bbd298dab38a`、任务 `task_c7ed48225041` 已派发 `ctx_2a80c17f4e8c`。本地开发库按本批清单验收，按实际就绪数汇报。
+
+平安带参数 PDF 的布局校验已修复于 104a4ab。147 份留存原件的定向补跑已通知原 BATCH-01 Worker（消息 msg_28657aad6de1），待原批按校验通过的文档 ID 回报实际解析、复用及待核数。
+
+BATCH-01 原综合 Dispatch ctx_2a80c17f4e8c 已按用户要求停止，保留原工作树和回执。原件与解析由 Codex gpt-6.1-terra low 在原工作树接管，现 Dispatch ctx_79e99b2ae8b9（Task task_c2bfe9d1543d），继续国寿归属与人保失败附件。条款公式监督在独立 batch01-formula-supervision 运行，Dispatch ctx_d9efa8c31a81（Task task_90c290a73203），先原页审核 Luna 既有产物和测量 Sol medium 的实际 token 及额度速率，批量模型待试点结论。
+
+2026-12-06 按用户要求暂停 Worker。原批材料代码的表 ID 修复、国寿按历史父行范围归属、损坏 PDF 部分布局修复分别合入 b152ce4、6071520、957fc29，联合回归 44 项通过。国寿 #19 的 199 份原件已归属并读回布局，其中三份部分布局仍需复核。人保 #18 有 26 条来源成功、146 条 HTTP 502，两个超长文件待处理。平安六份重复 ID 布局已读回。23:38 批次报告为 500 入库、403 原件齐全、349 解析齐全、104 有公式、86 原页已核、0 综合就绪。逐款证据及公式私有补测见 [本期归档](新开发/.runtime/worktree-archive/2026-12-06-consolidation/inventory.json)。
+
+本轮已归档 35 个辅助工作树、关键回执及完整 Git bundle，删除 34 个辅助工作树及 35 个本地辅助分支。桌面 main 含用户要求的 RAG 回退及未提交调研，保留。公式补测工作树因 Windows 拒绝删除可重建的 jiter 缓存，暂保留其工作树及分支。清理 20 套已结束的隔离 Docker 项目及 57 个容器，保留现用 baoxian-dev-v2 及数据卷。
+
 ## 友邦历史红利试点
 
-XS-04 候选新增 `baoxian_api.dividend.history_worker` 手动入队、消费及读回入口。专用 BullMQ 队列接收友邦公司 ID 和可选查询项，MinIO 保留同次原始响应，MySQL 保留当前及历史快照、字段定位和待核归属。隔离联验使用专用 Compose 项目、测试 schema 和桶。真实目录 120 个查询项，逐年、矩阵及系列三份详情共核对 48 个率字段。当前本机四款产品均未出现在该目录，实际产品关联待核。受控联验已读回明确关联并验证同内容复用、同 URL 修订和局部失败保留上一有效版本。 [Worker 契约及入口](新开发/docs/0.项目整体/红利信息接口.md#友邦历史披露-worker)
+XS-04 已集成 `bf9670b`，新增 `baoxian_api.dividend.history_worker` 手动入队、消费及读回入口。专用 BullMQ 队列接收友邦公司 ID 和可选查询项，MinIO 保留同次原始响应，MySQL 保留当前及历史快照、字段定位和待核归属。隔离联验覆盖同响应的新归属、原件去重、同 URL 修订和局部失败回读。 [Worker 契约及入口](新开发/docs/0.项目整体/红利信息接口.md#友邦历史披露-worker)
 
 ## 端到端复跑缺口首批修复
 
@@ -29,6 +63,32 @@ XS-04 候选新增 `baoxian_api.dividend.history_worker` 手动入队、消费�
 ## 合同给付情景与入口开发
 
 用户最新确认所有给付入口默认采用正常情景。用户强调严谨或真实核算时，说明采用的正常假设以及待核事项。显式选择严格模式时按已核事实计算。Orca Run `run_658d2c90062d` 中，BF-01 只读责任与事实发现已集成至 `f19f89a`，BF-02 默认正常情景已集成至 `075ac98`。BF-03 Hermes 与网页给付入口候选 `efe295d` 已集成至 `9484086`。BF-05 `task_97446193fa46` 在同一候选通过阶段验收，后端组合 75 项通过、2 项按配置跳过，前端 36 项和类型检查、生产构建通过。固定 Gateway 扩展回归首轮 10 项通过、1 项常规回合超时，单独复跑通过。四轮浏览器回执刷新后相同，友邦 #4 已发布身故的 HTTP/MCP 只读对照通过。方案归档范围节点 `task_32cb3ecbb8a7` 等待确认持久化边界。 [现行规格与分票](新开发/docs/0.项目整体/合同给付情景与入口开发.md)
+
+## 保司披露获取与持久化
+
+用户确认后续以保司为采集单位，按产品或可证实的系列、账户查询历年实际披露，首要目标是红利实现率。公司信息仅保留产品归属所需的标识。彼时法人详情、股权、分支暂缓，现已纳入上游数据接入整合扩展票。参考本机 `新书逆向交付包_v1.1.zip` 的红利样本。协会索引保留结构化记录、备案号及披露线索，协会图片 OCR 用于同名或冲突产品配对、消歧及必要取证。持久化方案和首批产品覆盖待细化。 [方向与交付包核对](新开发/docs/1.信息接入与资料获取/保司披露获取与持久化.md)
+
+只读核对确认协会网站有年度信息、偿付能力和互联网保险披露栏目。协会动态列表覆盖及数据提取许可待核实。红利实现率首选保司官网，监管法人名单核对主体，友邦偿付能力可复用现有官网试点。2026-12-04 现用产品库 13 条索引中 9 条备案号有值、4 条为空，空值均属友邦。 [来源研究与接入候选](新开发/docs/1.信息接入与资料获取/保司披露获取与持久化.md#协会索引备案号与保司披露核对)
+
+友邦专项调研已核验官网分红实现率两种结构。首批拟实现红利目录发现、产品或系列关联、官网可得年度回填及原始证据读回。万能结算率和投连账户价格有可读来源，按产品适用性列为后续候选。 [友邦保司披露获取调研](新开发/docs/1.信息接入与资料获取/友邦保司披露获取调研.md)
+
+用户批准以新书 v1.1 已证实的数据范围为对照，在友邦分票试接。Orca Run `run_a9c0d4e2ea42`，基线 `9feb355`。红利来源 XS-01、产品身份 XS-02、现有能力对照 XS-03 已由三个独立 Codex 工作树启动，Dispatch 分别为 `ctx_cac46677f5f1`、`ctx_a55635da5817`、`ctx_f966902e5559`。Worker 与版本存储、HTTP/MCP 查询、产品数据缺口及端到端验收按依赖等待。 [分票与验收](新开发/docs/1.信息接入与资料获取/保司披露获取与持久化.md#新书基准与友邦试点分票)
+
+XS-01 已集成 `f2de0c0`，XS-02 已集成 `33d3f89`。独立复跑集成候选红利测试共 30 项通过。前者实取两个官网详情，后者覆盖同名、系列和缺失身份的合成样本。XS-04 已在 `33d3f89` 派发 `ctx_96a88ead2d4a`，继续验证真实产品关联、原始响应持久化和队列链路。
+
+XS-03 完成五域能力对照。友邦 #4 留存样本验证 HTTP/MCP 七组结果一致，两份原件哈希与解析通过，专项 51 项通过、1 项按配置跳过。现场服务未连通，本轮为离线回放。XS-06 已集成 `f55287c`，支持按法人、险种及销售状态查询本地产品分布。Worker 实库只读对账为友邦 4 款在售年金，未知分类和待处理身份复核均为 0，新书留存的 478 条使用独立统计范围。
+
+XS-04 隔离联验 53 项通过。真实官网抽样确认 120 个目录查询项，三份详情核对 48 个字段，同次响应可读回。现有四款本机产品未定位官网精确查询项。返修 `f565b4d` 使同一原文的新归属形成独立快照，保留旧归属并共享原件。隔离迁移 005 保留 19 条快照和 12 个当前版本指针。集成复跑 52 项通过、1 项因隔离依赖配置跳过。XS-05 已在 `bf9670b` 派发 `ctx_2cbefedb16e8`。
+
+XS-05 已集成 `07cdecd`，提供产品、系列历年红利及公司年度汇总 HTTP/MCP 查询。XS-07 使用隔离 MySQL、Redis/BullMQ、MinIO 与受控上游完成同批写入和 HTTP/MCP 读回。核对更正版 42%、上版 40%、未核关联、原件定位、系列样本数和权限拒绝。 [查询与迁移契约](新开发/docs/0.项目整体/红利信息接口.md)
+
+XS-07 在 `07cdecd` 完成并结算。专项端到端 1 项通过，相关组合回归 74 项通过、1 项固定 Hermes 按配置跳过，隔离 MySQL 产品 API 14 项通过。专用验收服务已停止，Orca Run 13 个节点全部完成。
+
+用户批准后已在本机 `baoxian_product` 应用 004/005，迁移时复核原有 13 条产品记录一致。核对官方条款确定 #1 为非分红年金，#2–#4 为分红型年金。后三款未核到适用实现率，查询均返回 HTTP 200 和明确空结果。 [四款友邦产品核对](新开发/docs/1.信息接入与资料获取/友邦保司披露获取调研.md#本机四款产品的红利对应核查)
+
+产品历史红利查询现可返回同法人、名称仅版次年份不同的已采集旧版披露。开发库已补入传世金生 2025 荣耀版（产品 15、条款 48、红利快照 3），2026 荣耀版（产品 3）的 HTTP 和业务 MCP 均可读回 2025 和 2024 两版。三版各有 7 项核心条款公式已写入开发库，红利节点为 409、416、423。三版现金红利规则一致，另保留 2024 版满期金分期交费公式的表述差异。 [条款公式对照](新开发/docs/1.信息接入与资料获取/友邦保司披露获取调研.md#传世金生三版条款公式对照)
+
+开发库已接入真实正向样本友邦传世金生2024荣耀版年金保险（分红型），产品 `14`、条款原件 `47`、红利快照 `2`。补齐友邦法人 `1` 原为空的官方站点。专用 BullMQ Job `2` 完成，按官网条款备案 `友邦人寿[2024]年金保险063号` 关联成功。开发库 HTTP 和业务 MCP 核对两个披露年度的四格、历史来源哈希、年度汇总和不适用排除；原有四款仍返回空结果。仅接入这一款停售产品。 [真实样本验收](新开发/docs/1.信息接入与资料获取/友邦保司披露获取调研.md#开发库真实样本验收)
 
 ## 国寿产品资料适配器
 
@@ -116,14 +176,15 @@ MT09 真实模型联验通过。初次连接失败来自测试夹具的回环 DN
 
 - 身份和产品工具为 `get_insurance_identity`、`search_insurance_products`、`get_insurance_product` 和 `get_insurance_product_distribution`。分布按法人及主库产品 ID 读取险种与销售状态，可回查每格明细。 [统计口径](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#本地产品险种与销售状态分布)
 - 公开历史红利工具为 `get_insurance_product_dividend_history`、`get_insurance_series_dividend_history` 和 `get_insurance_company_dividend_summary`。读取已保存的友邦产品及系列披露，按年度和口径返回有效样本分母及证据。 [查询契约](新开发/docs/0.项目整体/红利信息接口.md#公开历史红利业务查询)
-- 资料工具为 `diagnose_product_materials` 和 `read_product_document`。正文读取可复用已经保存且通过校验的解析布局。
+- 资料工具为 `diagnose_product_materials`、`read_product_document`、`find_insurance_companies` 和 `get_insurance_company_materials`。正文读取可复用已经保存且通过校验的解析布局；`get_insurance_company_materials` 支持可选 `detail`（`current_solvency` / `solvency_history` / `coverage`）与 `offset` 返回 8,000 字预算内轻量投影分页。
+- 话术检索工具为 `search_insurance_scripts`，对应 `POST /api/insurance/scripts/search`，按关键词、可选场景与险种只读检索已发布结构化话术、回答骨架与合规红线（无匹配或纯数值计算问法返回空列表）。
 - 试算工具为 `calculate_insurance_premium`、`query_insurance_years` 和 `insurance_illustration`，接受显式产品与条件或指定方案版本。
 - 责任及事实发现工具为 `get_insurance_benefit_requirements`，按产品和可选责任组读取同版绑定、分支事实、适用的正常情景假设、跨组依赖、结算和估值来源。 [接口契约](新开发/docs/0.项目整体/后端Python接口与测试行为映射.md#合同给付责任及事实发现)
 - 给付试算工具为 `calculate_insurance_benefits`，接受产品、责任组、可选情景模式和保单事实，对应 `POST /api/products/{product_id}/illustration/benefits`。默认计算正常情景，可显式选择严格模式。回执包含正式公式、命中分支、金额或缺项、证据、已读事实和实际采用的带版本假设。
 - 方案工具为 `create_insurance_case`、`list_insurance_cases`、`read_insurance_case` 和 `update_insurance_case`。
 - 结果工具为 `save_insurance_result` 和 `read_insurance_result`。服务端按指定修订计算，记录输入、计算数据摘要及来源。方案及结果按租户和主体授权，同一主体可用各自的客户端凭证跨入口读取。
 - 可选采集工具为 `submit_company_document_task` 和 `get_crawl_task`。API、租户 Gateway 和业务 MCP 进程可通过 `INSURANCE_CRAWL_ENABLED=1` 启用。API 与 Gateway 的 `INSURANCE_CRAWL_WRITERS` 为租户到可写客户端 ID 列表的 JSON，如 `{"个人租户":["网页客户端"]}`。Gateway 复核 `INSURANCE_IDENTITY_DB` 中的客户端有效性，并使用与 API 相同的运行库及 Redis 队列配置。提交只接受同一保司的明确产品 ID 和请求 ID，同键重试沿用原任务。任务可由同租户同主体的客户端读取。独立工具对应 `POST /api/insurance/crawl-tasks` 与 `GET /api/insurance/crawl-tasks/{task_id}`。
-- 可选助手以 `--assistant` 启动，提供 `insurance_chat`、`list_insurance_conversations` 和 `read_insurance_conversation`。网页与该入口使用同一个 Hermes 原生 `conversation_id`。`insurance_chat` 可显式选择试算方案并沿用实际修订。
+- 可选助手以 `--assistant` 启动（已标注弃用，待隔离纯 MCP Hermes 联验切换后下线），提供 `insurance_chat`、`list_insurance_conversations` 和 `read_insurance_conversation`。网页与该入口使用同一个 Hermes 原生 `conversation_id`。`insurance_chat` 可显式选择试算方案并沿用实际修订。
 
 使用方式、HTTP 路径及输出见[配置与验证](新开发/docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)。
 

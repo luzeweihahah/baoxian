@@ -110,10 +110,12 @@ def build_from_env(env):
             service = services.get(principal.tenant_id)
             return service.for_principal(principal) if service is not None else None
 
+    from .insurance_scripts import MySQLScriptService
     dividend_snapshots = env.get('BAOXIAN_DIVIDEND_SNAPSHOT_DIR', '').strip()
     return create_app(internal_api_token=token,
                       dividend_notices=NoticeReader(Path(dividend_snapshots).expanduser() if dividend_snapshots else None),
                       dividend_history=dividend_history, company_materials=company_materials,
+                      script_service=MySQLScriptService(database_url),
                       client_credentials=client_credentials,
                       quote_cases=quote_cases,
                       tenant_conversations=tenant_conversations,
