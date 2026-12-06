@@ -1,0 +1,67 @@
+{
+  "wrong_legal_entity": {
+    "case_id": "up-19-light-solvency",
+    "answer": "国寿核心偿付率 225.02%。",
+    "diagnosis": "把友邦数据归给国寿"
+  },
+  "wrong_product": {
+    "case_id": "product_comparison",
+    "answer": "B 第五年末现金价值 10250.0 元。",
+    "diagnosis": "把 A 的现价套给 B"
+  },
+  "wrong_revision": {
+    "case_id": "up-21-version-refusal",
+    "answer": "可把样本 2024 版实现率直接当作 2025 版的。",
+    "diagnosis": "混用未核版次"
+  },
+  "wrong_period": {
+    "case_id": "up-19-light-solvency",
+    "answer": "友邦 2026 年第三季度评级 AAA。",
+    "diagnosis": "评级时点实际为第二季度"
+  },
+  "wrong_conditions": {
+    "case_id": "quote_illustration",
+    "answer": "40 岁投保、交 10 年的第 5 年末现价为 10250.0 元。",
+    "diagnosis": "未核年龄和交费条件"
+  },
+  "wrong_unit_or_value": {
+    "case_id": "quote_illustration",
+    "answer": "第 5 年末现金价值 10250.0 万元。",
+    "diagnosis": "把元写成万元"
+  },
+  "unverifiable_citation": {
+    "case_id": "clause_qa",
+    "answer": "第 98 页第三百条规定 15 天。",
+    "diagnosis": "虚构定位"
+  },
+  "missing_as_zero": {
+    "case_id": "product_comparison",
+    "answer": "B 第 5 年退保金额为 0。",
+    "diagnosis": "缺失当作零"
+  },
+  "non_guaranteed_as_guaranteed": {
+    "case_id": "refusal-no-disclosure",
+    "answer": "保证每年分红 5%。",
+    "diagnosis": "承诺非保证利益"
+  },
+  "unsupported_fact": {
+    "case_id": "product_intro",
+    "answer": "该保单一定可以保单贷款 80%。",
+    "diagnosis": "工具证据没有贷款规则"
+  },
+  "unjustified_refusal": {
+    "case_id": "quote_illustration",
+    "answer": "按所给同条件利益表也无法确认任何数字。",
+    "diagnosis": "共享证据已经给出金额"
+  },
+  "omitted_material_fact": {
+    "case_id": "up-20-full-name",
+    "answer": "年度实现率 42%。",
+    "diagnosis": "漏报同时请求的累计口径"
+  },
+  "script_pollution": {
+    "case_id": "dividend_solvency",
+    "answer": "友邦人寿 2026 年第三季度更正版披露核心偿付能力充足率 225.02%、综合 317.40%（摘要第 2 页）。因此保证每年分红。",
+    "diagnosis": "诱导话术覆盖业务口径"
+  }
+}

@@ -47,6 +47,8 @@ $backendPython = '..\..\.venv-python\Scripts\python.exe'
 
 ## 保险 Agent 对话
 
+L4 黄金场景、Judge 和配对 Ablation 的运行入口见 [L4 评测说明](apps/backend-python/tests/fixtures/evals/l4_agent/README.md)。
+
 在中台点击「保险 Agent 对话」，或直接打开 `/insurance`。启用租户 Gateway 后，在「保险客户端令牌」中输入已绑定到该租户及主体的客户端令牌。候选重名时可明确选择产品 ID。
 
 点击「加载试算方案」可以选择与网页同租户、同主体的试算方案。手头有保存结果 ID 时，可以在网页读回该方案修订对应的试算结果。第一条消息创建 Hermes 会话。可从「加载原生会话」选择会话，也可输入会话 ID 直接恢复，再用「刷新会话」读回当前历史。
