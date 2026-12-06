@@ -1,8 +1,21 @@
 # 项目当前状态
 
 > 状态：现行
-> 适用日期：2026-11-27
+> 适用日期：2026-12-06
 > 不要据此实施：否
+
+## 完整评测体系（2026-12-06，EV-01 ~ EV-07）
+
+经 Codex 独立只读审查（Run `run_9140c04480ba` / Task `task_b5015dd548dc` / Dispatch `ctx_4d78d5068e9c`，全量采纳 3 项 P0、7 项 P1、2 项 P2）后，按 `/dev-workflow` 在 Orca Run `run_c4f97ea09010` 完成 `EV-01` ~ `EV-07` 全部分票开发、独立复验与集成，全部落地至 `zxx060204/新书接入`（核心实现提交 `b68b506`）。 [规格与实施计划](新开发/docs/0.项目整体/完整评测体系规格与实施计划.md)
+
+- **统一评测入口与分层能力（`python -m baoxian_api.evals`）**：
+  - **EV-01 内核与隔离门禁（`62d3beb`）**：资源权限（`frozen` / `readonly_snapshot` / `isolated_write`）与模型来源（`replay` / `loopback` / `provider`）解耦、套件副作用声明、`isolated_write` 启动前预检与 `--resume` 指纹门禁、脱敏归档、同口径 `compare --fail-on-regression` 与 `report`。
+  - **EV-02 L1/L2 存量收编与资料完整率（`372dd8a`）**：窄适配器收编 `association_ocr_eval` 与 `numeric_agent_eval`（保留原分母与 `matched_unresolved` 语义），新增 PDF 损坏 xref/表格身份/父历史范围回归及按唯一产品版次×类别冻结分母的只读资料完整率报表（本机快照实测 10 法人、225 版次、900/900 现行原件）。
+  - **EV-03 L2 条款公式独立反例与分层金标（`26ed0f9` → `fdc1f1c`）**：只读公式与分段 manifest 评分器、25 个内存反例、#140/#384 原件金标（退付表两行、免责但书、中止时点、未成年人限额待核）及长条款模板（缺原件保持待验并阻断 BATCH-01 放量）。
+  - **EV-04 L3 工具契约与话术冻结集（`3418766`）**：6 组 L3 隔离评测（精算/给付 `Decimal`、无 Gateway 受控 SDK WorkBuddy MCP `23+2`、保司 193 KB 偿付 8,000 字轻量分页、话术 BM25 冻结集 Recall@3 24/24 / 误召 0/6 / 纯算 0/8、MySQL 发布/归档并发热更新、跨租户 403/404），顺带修复 MCP 错误码、覆盖分页 schema 与 MySQL 索引回退。
+  - **EV-05 L4 纯 MCP 执行器与恢复矩阵（`831c74c` → `f810ca9`）**：服务端可信回执 `Decimal` 确定性门禁、正文疑点标注、两原生纯 MCP Profile 隔离、SSE 断流/丢 ACK 重放、同键异参 `409` 与重启原生压缩（Worker 在固定 Hermes `04be1bc` 下 38/38 零跳过通过）。
+  - **EV-06 L4 黄金集、防污染对照、Ablation 与 Judge（`b68b506`）**：10 个黄金场景、五组同回执话术防污染对照、13 类 Failure Taxonomy、盲化同版证据 Judge（禁用/异常计 `pending_review`）、三臂及固定 SOUL 配对 Ablation 与预算/时长/402/429 熔断器。
+- **EV-07 最终联验与离线基线**：Coordinator 复跑 `test_eval_core` / `test_eval_l1_l2_numeric` / `test_eval_l2_formula` / `test_eval_l4_runner` / `test_eval_l4_judge_ablation` 共 43 项（42 通过、1 项固定 Hermes 按环境变量跳过，零失败）；CLI 执行 `synthetic_smoke` + `l1_ocr` + `l1_layout_completeness` + `l2_numeric` 两次 `frozen/replay`（9 通过、1 `pending_review`、0 失败），`compare --fail-on-regression` 返回 0（`comparable=true`、`pass_rate delta=0`）；`l4_agent` `frozen/loopback` 跑通 37 条样本。基线产物留存于 `新开发/.runtime/eval-runs/ev07-baseline/`。收费真实模型/收费 Judge 与真实桌面 WorkBuddy 客户端未在本轮消耗外部额度执行，待明确预算后按 `l4_agent --model-mode provider` 独立触发。
 
 ## 统一服务层双端解耦与保险话术（2026-12-06）
 
