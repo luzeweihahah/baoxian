@@ -298,13 +298,18 @@ class EvalRunner:
         _write(run_dir / "report.md", render_markdown_report(meta, rows))
 
 
-def default_registry():
+def default_registry(*, completeness_snapshot=None):
+    from .suites import l1_layout_completeness, l1_ocr, l2_numeric
+
     registry = SuiteRegistry()
     registry.register(
         EvalSuiteSpec("synthetic_smoke", (ResourceMode.FROZEN,), (ModelMode.REPLAY,), tags=("smoke",)),
         (EvalCase("addition", inputs={"values": [1, 2], "expected": 3}),),
         _synthetic_case,
     )
+    l1_ocr.register(registry)
+    l1_layout_completeness.register(registry, snapshot=completeness_snapshot)
+    l2_numeric.register(registry)
     return registry
 
 

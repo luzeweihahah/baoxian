@@ -21,10 +21,12 @@ def load_cases(group):
     return load_json(FIXTURES / f"{group}.json")
 
 
-def bind_inputs(case):
+def bind_inputs(case, *, input_roots=None):
     """Validate and return the original PDF and layout paths for this case."""
     source = case["input"]
-    if case["group"] == "real":
+    if input_roots is not None:
+        pdf_root, layout_root = input_roots
+    elif case["group"] == "real":
         if not all(os.environ.get(name) for name in REAL_INPUT_ENVS):
             raise ValueError(f"Set both {' and '.join(REAL_INPUT_ENVS)} to run the real cases")
         pdf_root, layout_root = (Path(os.environ[name]) for name in REAL_INPUT_ENVS)
@@ -150,7 +152,8 @@ def score_case(case, actual):
     }
 
 
-def score_group(group, actual_by_case, case_id=None):
+def score_group(group, actual_by_case, case_id=None, *, input_roots=None):
+    """An empty input_roots tuple explicitly scores replay records without original input binding."""
     cases = [case for case in load_cases(group) if case_id in (None, case["case_id"])]
     if not cases:
         raise ValueError(f"Unknown {group} case: {case_id}")
@@ -160,7 +163,8 @@ def score_group(group, actual_by_case, case_id=None):
     scores = []
     totals = Counter()
     for case in cases:
-        bind_inputs(case)
+        if input_roots != ():
+            bind_inputs(case, input_roots=input_roots)
         score = score_case(case, actual_by_case[case["case_id"]])
         scores.append(score)
         totals.update(score["counts"])

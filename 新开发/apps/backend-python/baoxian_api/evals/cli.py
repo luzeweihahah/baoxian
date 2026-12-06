@@ -22,6 +22,7 @@ def main(argv=None):
     run.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     run.add_argument("--isolation-config", type=Path, help="JSON file with explicit write targets")
     run.add_argument("--provider-config", type=Path, help="JSON file with explicit model settings")
+    run.add_argument("--completeness-snapshot", type=Path, help="Frozen company material coverage snapshot")
     run.add_argument("--resume", type=Path, help="Resume a saved run directory with the same selection")
     run.add_argument("--max-cases", type=int)
     run.add_argument("--max-tokens", type=int)
@@ -36,11 +37,12 @@ def main(argv=None):
     compare.add_argument("candidate_dir", type=Path)
     compare.add_argument("--fail-on-regression", action="store_true")
     args = parser.parse_args(argv)
-    registry = default_registry()
     try:
         if args.command == "list":
+            registry = default_registry()
             print(json.dumps(json_data(registry.specs()), indent=2))
         elif args.command == "run":
+            registry = default_registry(completeness_snapshot=args.completeness_snapshot)
             runner = EvalRunner(registry, args.output_dir)
             isolation = _config(args.isolation_config)
             print(runner.run(

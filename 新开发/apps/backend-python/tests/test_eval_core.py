@@ -26,7 +26,7 @@ class CliTests(unittest.TestCase):
     def test_list_exposes_the_synthetic_suite_and_its_two_modes(self):
         result = cli("list")
         self.assertEqual(result.returncode, 0, result.stderr)
-        suite, = json.loads(result.stdout)
+        suite = next(suite for suite in json.loads(result.stdout) if suite["suite_id"] == "synthetic_smoke")
         self.assertEqual(suite["suite_id"], "synthetic_smoke")
         self.assertEqual(suite["allowed_resource_modes"], ["frozen"])
         self.assertEqual(suite["allowed_model_modes"], ["replay"])
@@ -237,7 +237,7 @@ class BudgetTests(unittest.TestCase):
 
     def test_cli_zero_case_budget(self):
         with tempfile.TemporaryDirectory() as directory:
-            result = cli("run", "--output-dir", directory, "--max-cases", 0)
+            result = cli("run", "--suite", "synthetic_smoke", "--output-dir", directory, "--max-cases", 0)
             self.assertEqual(result.returncode, 0, result.stderr)
             run = Path(result.stdout.strip())
             self.assertEqual(json.loads((run / "summary.json").read_text(
