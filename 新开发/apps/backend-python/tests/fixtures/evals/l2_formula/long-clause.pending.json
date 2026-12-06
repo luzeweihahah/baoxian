@@ -1,0 +1,153 @@
+{
+  "schema": "l2-clause-manifest-v1",
+  "status": "pending_review",
+  "reason": "缺经原件核对的长条款、冻结布局和责任金标。长条款放量继续阻断。",
+  "identity": {
+    "product_id": null,
+    "document_id": null,
+    "source": null,
+    "document_version_id": null,
+    "source_sha256": null,
+    "layout_sha256": null,
+    "layout_version": "document-content-v1"
+  },
+  "original": null,
+  "layout": null,
+  "planned_pages": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42
+  ],
+  "segments": [
+    {
+      "segment_id": "s1",
+      "planned_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "shared_definitions": [],
+      "continuation_refs": [],
+      "selected_attempt_id": null,
+      "attempts": []
+    },
+    {
+      "segment_id": "s2",
+      "planned_pages": [
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24
+      ],
+      "shared_definitions": [],
+      "continuation_refs": [],
+      "selected_attempt_id": null,
+      "attempts": []
+    },
+    {
+      "segment_id": "s3",
+      "planned_pages": [
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42
+      ],
+      "shared_definitions": [],
+      "continuation_refs": [],
+      "selected_attempt_id": null,
+      "attempts": []
+    }
+  ],
+  "sample_requirements": [
+    {
+      "tier": "20–30 页重疾",
+      "review": [
+        "等待期",
+        "疾病分组",
+        "多次赔付与间隔",
+        "给付限额",
+        "脚注"
+      ]
+    },
+    {
+      "tier": "40+ 页医疗或混合页",
+      "review": [
+        "免赔共享",
+        "医疗赔付比例",
+        "分项和年度限额",
+        "续表表头和来源页",
+        "OCR、上标与原图"
+      ]
+    }
+  ]
+}

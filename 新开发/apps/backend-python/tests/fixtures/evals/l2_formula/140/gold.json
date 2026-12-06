@@ -1,0 +1,166 @@
+{
+  "identity": {
+    "product_id": 140,
+    "document_id": 473,
+    "source": "https://tiaokuan.iachina.cn/#/index (termsno be38bd87-c71e-47bc-bcc6-3e16d963858d)",
+    "document_version_id": "2093c8d9a0b8ac578c6a4a6d302eed263c81e252169eccfaac80d8aebeb2379a",
+    "source_sha256": "da17372cb987ff3f88cc8030d46eb072b90bb35385aefca52203da394af07f70",
+    "layout_sha256": "a7cf24ad8311623e7e8e167a1f86463041c514f0fd6d9994712fa36fe2e8d17e",
+    "layout_version": "document-content-v1"
+  },
+  "tier": "short_original",
+  "items": [
+    {
+      "id": "death_sum_assured",
+      "result_key": "death_sum_assured",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "annual_compound",
+            "factor": "1.0175",
+            "at": "policy_anniversary_if_alive"
+          },
+          "dependencies": [],
+          "common_formula_bindings": [
+            {
+              "id": "event_timing",
+              "version": 1,
+              "variant": "event_window"
+            }
+          ]
+        }
+      },
+      "evidence": [
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "78c9418ab4485709a28a3f6b991b41040ddc0fa4a58581d7e57d98f931e6e62b"
+          },
+          "quote": "本合同身故保险金额在被保险人生存至每满一个保单年度的年生效对应日"
+        },
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "ecb9e617cd45484015c703d9e00326a987594e17d78cba468f2e5dbc81a6e036"
+          },
+          "quote": "满时身故保险金额的1.75%自动增加。"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "身故保险金额按年递增",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "death_benefit",
+      "result_key": "death_benefit",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "branch_maximum"
+          },
+          "dependencies": [
+            {
+              "kind": "formula",
+              "result_key": "death_sum_assured",
+              "name": "身故保险金额"
+            },
+            {
+              "kind": "formula",
+              "result_key": "minor_death_limit",
+              "name": "未成年人身故限额"
+            }
+          ],
+          "branches": [
+            {
+              "id": "before_age_18_anniversary",
+              "operator": "max",
+              "options": 2
+            },
+            {
+              "id": "before_first_anniversary_after_payment_period",
+              "operator": "max",
+              "options": 2
+            },
+            {
+              "id": "from_first_anniversary_after_payment_period",
+              "operator": "max",
+              "options": 3
+            }
+          ]
+        }
+      },
+      "evidence": [
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "b114a16069a661818cb87b30b81d2400e45d456a7c022c8aae16697f6d02970d"
+          },
+          "quote": "对应的现金价值的较大值给付身故保险金。"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "bf4292e104694e2d052de3c89ba11b37bf2fd641b80383d829c9ffb2a32f1d1c"
+          },
+          "quote": "被保险人身故当时下列两者的较大值给付身故保险金"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "51c6ff90e02843d8c2cb53521195092fb76e9e932bbbef098c6fd9b43131253c"
+          },
+          "quote": "被保险人身故当时下列三者的较大值给付身故保险金"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "身故保险金最大值分支",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "minor_death_limit",
+      "result_key": "minor_death_limit",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "limit_total_death_benefits",
+            "source": "insurance_regulator"
+          },
+          "dependencies": [
+            {
+              "kind": "policy_input",
+              "name": "适用监管限额"
+            }
+          ]
+        }
+      },
+      "evidence": [
+        {
+          "page": 7,
+          "reference": {
+            "block_id": "e208d4d9444fa65d0700a22f27e268b1807c615834151e191141c7efa88c9baa"
+          },
+          "quote": "为未成年人投保的人身保险"
+        },
+        {
+          "page": 7,
+          "reference": {
+            "block_id": "7b7bb03e869b37dd3ec2c97b1efde11a936d0487d9a906ee0ee5ec9e57f3f4ab"
+          },
+          "quote": "国务院保险监督管理机构规定的限额"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "未成年人身故保险金限制",
+        "status": "terms_covered"
+      }
+    }
+  ]
+}
