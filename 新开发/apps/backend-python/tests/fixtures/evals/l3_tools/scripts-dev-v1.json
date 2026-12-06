@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "positive_cases": [
+    [
+      "保险公司破产了保单怎么办，怎么查偿付能力",
+      "objection_handling",
+      "OBJ_COMPANY_SAFETY"
+    ],
+    [
+      "先讲保障责任和适合的投保人群",
+      "product_intro",
+      "INTRO_PRODUCT_OVERVIEW"
+    ],
+    [
+      "保证部分和分红部分是同一个数字吗",
+      "dividend_solvency",
+      "DIV_NON_GUARANTEED"
+    ],
+    [
+      "发生保险事故后需要提交哪些理赔材料",
+      "clause_qa",
+      "CLAUSE_BENEFIT_CLAIM"
+    ]
+  ],
+  "negative_cases": [
+    "上海周六会下雨吗",
+    "请做一份旅行攻略",
+    "这个 Python 脚本语法报错"
+  ],
+  "pure_calc_cases": [
+    "请计算第６保单年度的现金价值",
+    "查一下45岁女交10年的保费"
+  ]
+}

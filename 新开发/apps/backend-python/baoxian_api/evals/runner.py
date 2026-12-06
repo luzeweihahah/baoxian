@@ -299,7 +299,7 @@ class EvalRunner:
 
 
 def default_registry(*, completeness_snapshot=None):
-    from .suites import l1_layout_completeness, l1_ocr, l2_numeric
+    from .suites import l1_layout_completeness, l1_ocr, l2_numeric, l3_tools
 
     registry = SuiteRegistry()
     registry.register(
@@ -310,6 +310,7 @@ def default_registry(*, completeness_snapshot=None):
     l1_ocr.register(registry)
     l1_layout_completeness.register(registry, snapshot=completeness_snapshot)
     l2_numeric.register(registry)
+    l3_tools.register(registry)
     return registry
 
 

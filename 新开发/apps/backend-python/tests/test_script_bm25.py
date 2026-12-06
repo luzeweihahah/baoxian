@@ -8,6 +8,8 @@ from baoxian_api.script_bm25 import ScriptBM25Index, TOKENIZER_VERSION, tokenize
 
 SEED_PATH = Path(__file__).resolve().parents[3] / "config" / "hermes-insurance" / "scripts-seed.json"
 
+FROZEN_PATH = Path(__file__).resolve().parent / "fixtures" / "evals" / "l3_tools" / "scripts-frozen-v1.json"
+
 
 class ScriptBM25Tests(unittest.TestCase):
     def test_tokenizer_normalizes_unicode_and_keeps_alnum_and_zh_bigrams(self):
@@ -64,33 +66,10 @@ class ScriptBM25Tests(unittest.TestCase):
         self.assertGreaterEqual(len(seed_items), 20)
         index = ScriptBM25Index(seed_items, min_score=1.5)
 
+        frozen = json.loads(FROZEN_PATH.read_text(encoding="utf-8"))
+
         # Frozen positive eval set (24 queries covering all 6 scenarios)
-        positive_cases = [
-            ("这款产品整体有什么特点适合谁买", None, "INTRO_PRODUCT_OVERVIEW"),
-            ("主险和附加险有什么区别怎么搭配", None, "INTRO_MAIN_AND_RIDER"),
-            ("这个产品现在是在售还是停售了", None, "INTRO_SALE_STATUS"),
-            ("年金险和增额终身寿的核心定位区别", None, "INTRO_SAVINGS_POSITIONING"),
-            ("30岁交10年演示利益应该怎么看懂", "quote_illustration", "ILLUST_HOW_TO_READ"),
-            ("现金价值已交保费和基本保额有什么区别", "quote_illustration", "ILLUST_KEY_TERMS"),
-            ("什么时候能回本现价超过已交保费", "quote_illustration", "ILLUST_BREAKEVEN_NODE"),
-            ("缴费期选3年5年还是10年怎么权衡", "quote_illustration", "ILLUST_PAYMENT_TERM"),
-            ("这家公司分红实现率靠谱吗怎么看历史数据", "dividend_solvency", "DIV_REALIZATION_GUIDE"),
-            ("保险公司偿付能力充足率和风险综合评级怎么看", "dividend_solvency", "DIV_SOLVENCY_GUIDE"),
-            ("增额红利和现金红利有什么区别", "dividend_solvency", "DIV_BONUS_TYPE"),
-            ("分红演示的中档和高档利益能保证拿到吗", "dividend_solvency", "DIV_NON_GUARANTEED"),
-            ("两款保险产品怎么客观对比哪个更划算", "product_comparison", "COMP_FRAMEWORK"),
-            ("对比两款产品时其中一个缺数据怎么办", "product_comparison", "COMP_MISSING_DATA"),
-            ("不同投保条件比如年龄交费期不一样能直接比吗", "product_comparison", "COMP_SAME_CONDITION"),
-            ("分红险和传统固定增额险怎么选对比", "product_comparison", "COMP_DIVIDEND_VS_FIXED"),
-            ("前期退保亏太多钱流动性太差了怎么办", "objection_handling", "OBJ_EARLY_SURRENDER"),
-            ("怕保险公司倒闭钱拿不回来安全吗", "objection_handling", "OBJ_COMPANY_SAFETY"),
-            ("收益率不如银行存款或者理财值得买吗", "objection_handling", "OBJ_VS_DEPOSIT"),
-            ("客户担心分红实现率波动达不到演示怎么办", "objection_handling", "OBJ_DIVIDEND_FLUCTUATION"),
-            ("条款里什么情况不赔免责条款怎么看", "clause_qa", "CLAUSE_EXCLUSION"),
-            ("等待期多久等待期内出险怎么处理", "clause_qa", "CLAUSE_WAITING_PERIOD"),
-            ("身故保险金和满期金怎么领取需要什么材料", "clause_qa", "CLAUSE_BENEFIT_CLAIM"),
-            ("犹豫期退保和正常退保有什么区别", "clause_qa", "CLAUSE_COOLING_OFF"),
-        ]
+        positive_cases = frozen["positive_cases"]
         hits = 0
         t0 = time.perf_counter()
         for query, scenario, expected_code in positive_cases:
@@ -104,24 +83,12 @@ class ScriptBM25Tests(unittest.TestCase):
         self.assertLess(elapsed_ms / len(positive_cases), 15.0)
 
         # Negative / chitchat cases should return empty
-        negative_cases = [
-            "你好请问今天北京天气如何",
-            "帮我写一段Python快速排序代码",
-            "周末去哪里旅游比较好玩",
-            "请把这段英文翻译成中文",
-            "谢谢你再见",
-            "中午吃什么菜比较健康",
-        ]
+        negative_cases = frozen["negative_cases"]
         for query in negative_cases:
             self.assertEqual(index.search(query, top_k=3), [], f"False positive for negative query: {query}")
 
         # Pure numeric calculation queries without expression/objection intent should return empty
-        pure_calc_cases = [
-            "男0岁趸交2000第5年现价是多少",
-            "35岁女10年交每年5万基本保额多少",
-            "查一下第20年末退保金数字",
-            "算下40岁男5年交年交1万保费",
-        ]
+        pure_calc_cases = frozen["pure_calc_cases"]
         for query in pure_calc_cases:
             self.assertEqual(index.search(query, top_k=3), [], f"Pure calc should not trigger script: {query}")
 

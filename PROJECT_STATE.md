@@ -11,6 +11,7 @@
 - **探针与底座落地**：完成固定版 Hermes 源码探针（锁定单主体首轮策略、关闭原生 `skills` 写工具、`refresh-prompts` 刷新与 `Idempotency-Key` 原生 run 重接）；落地 `sql/008_insurance_script.sql` 与 Docker 新库基线 `product.sql`、不可变版本 + 单调 `publish_seq` 热更新的 `MySQLScriptService`、轻量 Unicode+bigram BM25 引擎 `script_bm25.py`、24 条客观顾问型种子话术 `scripts-seed.json` 与幂等导入 CLI `script_seed_cli.py`。
 - **双端接口与隔离运行**：挂载租户只读检索 `POST /api/insurance/scripts/search`，统一 stdio MCP 接入 `search_insurance_scripts` 并在 `get_insurance_company_materials` / `company_material_routes.py` 补齐 `detail`/`offset` 8,000 字偿付轻量分页；落地 API 独占状态与回执模块 `isolated_session_state.py`；升级强化版 `config/hermes-insurance/SOUL.md`、六大场景只读 Playbook、`hermes_isolated_profile.py` 与独立纯 MCP 启动器 `scripts/hermes-isolated-mcp-gateway.py`（零后端凭证、受管模板漂移备份与 `--deps` 刷新支持）；`--assistant` 已标注弃用，旧 `baoxian-insurance` 插件保留作回退直至真模型联验后清理。
 - **实库与测试证据**：本机 Docker MySQL 8.4 `baoxian_product` 已应用 `008_insurance_script.sql` 并完成首批 24 条种子话术幂等导入发布（`publishSeq=24`）。新增 5 个测试模块 14/14 通过（含真实隔离 MySQL 升级与新库初始化）、`test_benefits` 14/14 通过、`test_dividend_queries` 与 `test_insurance_gateway_native` 零失败、`test_insurance_mcp` 20/21 实跑通过（`test_configuration_requires_own_token_and_loopback_origin` 在当前 Windows 负载下触发 5s 冷启动超时）、前端 `pnpm test` 36/36 通过且 `pnpm typecheck` 通过。
+- **EV-04 工具契约**：现有 `search_insurance_scripts` 对非法枚举返回结构化 `validation_error`，与 HTTP 错误码一致。`get_insurance_company_materials` 的输出 schema 接收 `detail=coverage` 的分页数组。MySQL 话术热更新保留已安装的较新索引，避免并发旧读回退 `publishSeq`。 [L3 评测入口与隔离范围](新开发/README.md#l3-工具评测)
 
 ## 本地开发整合
 

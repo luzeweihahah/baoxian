@@ -128,6 +128,20 @@ OCR 使用原评分报告，按全部、开发和留出拆分读回，未留存�
 
 每个法人内按产品 ID 认定库内版次，分别计算条款、说明书、费率和现价。各项状态和依据逐项保留。只有具备适用性依据的 `not_applicable` 项退出分母。现有归档无法表达的状态可通过 `material_assessments` 提供产品 ID、类别、状态及冻结依据，例如已留存原件的解析失败。尚不能绑定到单一产品版次的官网来源可在 `unmatched_official_versions` 中保留原来源与待复核状态。
 
+## L3 工具评测
+
+在后端目录安装 `[mcp]` 依赖后，使用独立状态目录运行 EV-04。评测启动回环 FastAPI 和标准 stdio MCP SDK，关闭 Gateway。脚本从受版本控制的种子、开发集、冻结集与精算和条款夹具读取数据。凭证和方案写入本轮的临时 SQLite，保司资料与采集任务使用受控数据。
+
+```powershell
+$evalState = Join-Path ([System.IO.Path]::GetTempPath()) "baoxian-eval-l3"
+$evalConfig = Join-Path ([System.IO.Path]::GetTempPath()) "baoxian-eval-l3.json"
+@{ database = 'eval_l3'; bucket_prefix = 'eval-l3'; queue = 'eval-l3'; state_dir = $evalState; profile = 'eval-l3' } |
+  ConvertTo-Json | Set-Content -Encoding utf8 $evalConfig
+python -X utf8 -m baoxian_api.evals run --suite l3_tools --resource-mode isolated_write --isolation-config $evalConfig --trace
+```
+
+回执包含精算精度、偿付分页、公式来源、Recall@3 与误召分子和分母，以及两类租户门禁。WorkBuddy 能力端由受控 SDK 验证。热更新覆盖 API 并发读和 MySQL 索引构建完成顺序的受控交错。
+
 ## 产品目录与原件档案
 
 使用现有法人、产品和原件服务构造 `baoxian_api.company_product_archive.CompanyProductArchive(companies, products, documents)`。调用 `await archive.read(company_id, product_id=...)`，省略产品 ID 时列出该法人全部库内产品。目录按规范化全名展示系列组，保留独立产品 ID 和协会备案证据。同名异版分别展示，备案缺失、冲突及重复备案待核。销售状态沿用产品主库，附件沿用协会披露和官网检查结果。

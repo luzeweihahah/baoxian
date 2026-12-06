@@ -12,6 +12,7 @@ from uuid import UUID
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
@@ -229,7 +230,12 @@ class BusinessMCP(FastMCP):
         # FastMCP permits additional top-level arguments by default.
         if name in self.arguments and arguments.keys() - self.arguments[name]:
             return _error('validation_error', '请求包含未声明的参数。')
-        return await super().call_tool(name, arguments)
+        try:
+            return await super().call_tool(name, arguments)
+        except ToolError as error:
+            if not isinstance(error.__cause__, ValidationError):
+                raise
+            return _error('validation_error', '请求参数无效。')
 
 
 def build_assistant_server(api: httpx.AsyncClient) -> FastMCP:
@@ -280,7 +286,7 @@ class CompanyMaterialsToolResult(BaseModel):
     """Accepts both full CompanyMaterialsResult and compact paginated detail projections."""
     model_config = ConfigDict(extra='allow')
     company: dict[str, Any]
-    coverage: dict[str, Any] | None = None
+    coverage: dict[str, Any] | list[dict[str, Any]] | None = None
     product_archive: dict[str, Any] | None = None
     receipt: dict[str, Any] | None = None
     citations: list[dict[str, Any]] | None = None

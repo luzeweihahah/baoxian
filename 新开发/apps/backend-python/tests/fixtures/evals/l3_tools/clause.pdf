@@ -1,0 +1,66 @@
+%PDF-1.3
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 1
+/Kids [ 4 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+>>
+endobj
+4 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Helvetica
+>>
+>>
+>>
+/MediaBox [ 0.0 0.0 300 200 ]
+/Parent 2 0 R
+/Contents 5 0 R
+>>
+endobj
+5 0 obj
+<<
+/Length 359
+>>
+stream
+BT /F1 12 Tf 40 165 Td (1.1 Eligibility) Tj ET
+BT /F1 10 Tf 40 145 Td (Pay on the eighteenth anniversary if the insured is alive.) Tj ET
+BT /F1 12 Tf 40 110 Td (1.2 Education Benefit) Tj ET
+BT /F1 10 Tf 40 90 Td (Guaranteed benefit is 10% of the basic sum assured.) Tj ET
+BT /F1 10 Tf 40 70 Td (Add the dividend benefit and deduct any outstanding debt.) Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000054 00000 n 
+0000000113 00000 n 
+0000000162 00000 n 
+0000000343 00000 n 
+trailer
+<<
+/Size 6
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+753
+%%EOF

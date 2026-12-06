@@ -470,6 +470,9 @@ class MySQLScriptService:
                 rows = [self._from_row(r) for r in cur.fetchall()]
         new_index = ScriptBM25Index(rows, min_score=self._min_score)
         with self._lock:
+            # Another request may finish building a newer snapshot while this one reads MySQL.
+            if self._cache_key is not None and self._cache_key[0] >= seq:
+                return self._index, self._cache_key[0]
             self._index = new_index
             self._cache_key = (seq, TOKENIZER_VERSION)
             return self._index, seq

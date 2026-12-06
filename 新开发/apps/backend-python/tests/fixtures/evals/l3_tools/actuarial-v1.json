@@ -1,0 +1,1708 @@
+{
+  "version": 1,
+  "cash_snapshot": {
+    "formulas": [
+      {
+        "id": 9,
+        "product_id": 8,
+        "document_id": 1,
+        "review_status": "supported",
+        "definition": {
+          "version": 1,
+          "kind": "cash_value_model",
+          "parameter_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "layout_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "rate_source": {
+            "artifact_id": 10,
+            "source_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          },
+          "tables": {
+            "任意配置": {
+              "unit": "每100元年交保险费",
+              "basis": {
+                "denominator": "annual_premium",
+                "amount": 100,
+                "unit": "CNY"
+              },
+              "source": {
+                "document_id": 1,
+                "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "layout_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              },
+              "page": 1,
+              "table_id": "original_page_1",
+              "timing": "year_end",
+              "table_type": "现金价值",
+              "sex": "男",
+              "payment_years": 3,
+              "requires_rate": true,
+              "domain": {
+                "21": [
+                  [
+                    1,
+                    3
+                  ],
+                  [
+                    5,
+                    6
+                  ]
+                ]
+              },
+              "blanks": {
+                "21": [
+                  [
+                    4,
+                    4
+                  ]
+                ]
+              },
+              "calculation": "sliced_polynomial",
+              "parameters": {
+                "charts": [
+                  {
+                    "axis": "policy_year",
+                    "intervals": [
+                      [
+                        1,
+                        6
+                      ]
+                    ],
+                    "slices": {
+                      "1": {
+                        "starts": [
+                          20
+                        ],
+                        "segments": [
+                          [
+                            30,
+                            20,
+                            1,
+                            [
+                              10,
+                              2
+                            ]
+                          ]
+                        ]
+                      },
+                      "3": {
+                        "starts": [
+                          20
+                        ],
+                        "segments": [
+                          [
+                            30,
+                            "20.0",
+                            "1.0",
+                            [
+                              "30.0",
+                              "2.0"
+                            ]
+                          ]
+                        ]
+                      }
+                    },
+                    "interpolation": {
+                      "phases": [
+                        [
+                          1,
+                          3,
+                          1,
+                          3,
+                          false
+                        ]
+                      ],
+                      "nodes": [
+                        1,
+                        3
+                      ],
+                      "points": 2
+                    }
+                  }
+                ]
+              },
+              "original_cells": {
+                "21,3": {
+                  "value": 31,
+                  "row": 2,
+                  "column": 3,
+                  "document_id": 1,
+                  "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "layout_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                }
+              },
+              "printed_zero": [
+                {
+                  "axis": "attained_age",
+                  "intervals": [
+                    [
+                      26,
+                      26
+                    ]
+                  ]
+                }
+              ]
+            }
+          },
+          "tolerance": {
+            "absolute_tolerance": 2.0,
+            "relative_tolerance": 0.005
+          }
+        },
+        "evidence": [
+          {
+            "document_id": 1,
+            "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "layout_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        ],
+        "evidence_pages": [
+          {
+            "status": "read"
+          }
+        ]
+      }
+    ],
+    "rates": [
+      {
+        "artifact_id": 10,
+        "source": {
+          "product_id": 8,
+          "source_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "result": {
+          "document_type": "premium_rate",
+          "observations": [
+            {
+              "status": "value",
+              "conditions": {
+                "age": 21,
+                "sex": "male",
+                "payment_years": 3
+              },
+              "value": "2",
+              "source": {
+                "page": 1
+              },
+              "measure": {
+                "unit": "CNY",
+                "denominator": "sum_assured",
+                "quantity": "annual_premium",
+                "basis": 10
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "benefit_rows": [
+    {
+      "id": 12,
+      "product_id": 4,
+      "document_id": 52,
+      "title": "大学教育金",
+      "review_status": "supported",
+      "definition": {
+        "version": 1,
+        "expression": "legacy"
+      },
+      "evidence": [
+        {
+          "document_id": 52,
+          "page": 1,
+          "reference": {
+            "section": "1.2"
+          },
+          "quote": "Guaranteed benefit is 10% of the basic sum assured.",
+          "source_sha256": "aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae",
+          "layout_key": "layouts/v1/52/clause/aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae.json",
+          "layout_sha256": "65e3c0f5d2ff422eadd77bb1c1ee31fadcb12558b87c709824424ca0d8781671"
+        }
+      ],
+      "evidence_pages": [
+        {
+          "document_id": 52,
+          "page_number": 1,
+          "status": "read",
+          "reference": {
+            "section": "1.2"
+          },
+          "layout_key": "layouts/v1/52/clause/aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae.json"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "product_id": 4,
+      "document_id": 52,
+      "title": "大学教育金",
+      "review_status": "supported",
+      "definition": {
+        "version": 1,
+        "result_key": "college_guaranteed",
+        "group_key": "college_education",
+        "dependencies": []
+      },
+      "evidence": [
+        {
+          "document_id": 52,
+          "page": 1,
+          "reference": {
+            "section": "1.2"
+          },
+          "quote": "Guaranteed benefit is 10% of the basic sum assured.",
+          "source_sha256": "aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae",
+          "layout_key": "layouts/v1/52/clause/aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae.json",
+          "layout_sha256": "65e3c0f5d2ff422eadd77bb1c1ee31fadcb12558b87c709824424ca0d8781671"
+        }
+      ],
+      "evidence_pages": [
+        {
+          "document_id": 52,
+          "page_number": 1,
+          "status": "read",
+          "reference": {
+            "section": "1.2"
+          },
+          "layout_key": "layouts/v1/52/clause/aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae.json"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "product_id": 4,
+      "document_id": 52,
+      "title": "大学教育金",
+      "review_status": "supported",
+      "definition": {
+        "version": 1,
+        "result_key": "college_dividend",
+        "group_key": "college_education",
+        "dependencies": []
+      },
+      "evidence": [
+        {
+          "document_id": 52,
+          "page": 1,
+          "reference": {
+            "section": "1.2"
+          },
+          "quote": "Add the dividend benefit and deduct any outstanding debt.",
+          "source_sha256": "aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae",
+          "layout_key": "layouts/v1/52/clause/aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae.json",
+          "layout_sha256": "65e3c0f5d2ff422eadd77bb1c1ee31fadcb12558b87c709824424ca0d8781671"
+        }
+      ],
+      "evidence_pages": [
+        {
+          "document_id": 52,
+          "page_number": 1,
+          "status": "read",
+          "reference": {
+            "section": "1.2"
+          },
+          "layout_key": "layouts/v1/52/clause/aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae.json"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "product_id": 4,
+      "document_id": 7,
+      "title": "大学教育金",
+      "review_status": "supported",
+      "definition": {
+        "version": 1,
+        "result_key": "death_dividend",
+        "group_key": "death_settlement",
+        "dependencies": []
+      },
+      "evidence": [
+        {
+          "document_id": 7,
+          "page": 2,
+          "reference": {
+            "section": "第八条"
+          },
+          "quote": "给付大学教育金",
+          "layout_key": "immutable-layout",
+          "layout_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "evidence_pages": [
+        {
+          "document_id": 7,
+          "page_number": 2,
+          "status": "read",
+          "layout_key": "immutable-layout",
+          "reference": {
+            "section": "第八条"
+          }
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "product_id": 4,
+      "document_id": 7,
+      "title": "大学教育金",
+      "review_status": "supported",
+      "definition": {
+        "version": 1,
+        "result_key": "death_exclusion_refund",
+        "group_key": "death_settlement",
+        "dependencies": []
+      },
+      "evidence": [
+        {
+          "document_id": 7,
+          "page": 2,
+          "reference": {
+            "section": "第八条"
+          },
+          "quote": "给付大学教育金",
+          "layout_key": "immutable-layout",
+          "layout_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "evidence_pages": [
+        {
+          "document_id": 7,
+          "page_number": 2,
+          "status": "read",
+          "layout_key": "immutable-layout",
+          "reference": {
+            "section": "第八条"
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "product_id": 4,
+      "document_id": 7,
+      "title": "大学教育金",
+      "review_status": "supported",
+      "definition": {
+        "version": 1,
+        "result_key": "death_guaranteed",
+        "group_key": "death_settlement",
+        "dependencies": []
+      },
+      "evidence": [
+        {
+          "document_id": 7,
+          "page": 2,
+          "reference": {
+            "section": "第八条"
+          },
+          "quote": "给付大学教育金",
+          "layout_key": "immutable-layout",
+          "layout_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "evidence_pages": [
+        {
+          "document_id": 7,
+          "page_number": 2,
+          "status": "read",
+          "layout_key": "immutable-layout",
+          "reference": {
+            "section": "第八条"
+          }
+        }
+      ]
+    }
+  ],
+  "registry": {
+    "version": 1,
+    "bindings": [
+      {
+        "product_id": 4,
+        "formula_id": 22,
+        "document_id": 52,
+        "definition_sha256": "1d311e0fc5356cf2ef7b29dd422b493b0d3944db86a9768e2913cf541321f6d1",
+        "evidence_sha256": "c340b73fb6d65a68e4a748de132f60a0c78e22390daf4c90b493a77b6b3b7884",
+        "result_key": "college_guaranteed",
+        "group_key": "college_education",
+        "branches": [
+          {
+            "id": "anniversary",
+            "when": [
+              "and",
+              [
+                "fact",
+                "in_force",
+                "boolean"
+              ],
+              [
+                "fact",
+                "alive",
+                "boolean"
+              ],
+              [
+                "eq",
+                [
+                  "fact",
+                  "event_date",
+                  "date"
+                ],
+                [
+                  "date_add_years",
+                  [
+                    "fact",
+                    "effective_date",
+                    "date"
+                  ],
+                  18
+                ]
+              ]
+            ],
+            "amount": [
+              "mul",
+              [
+                "fact",
+                "basic_sum_assured",
+                "decimal"
+              ],
+              [
+                "decimal",
+                "0.10"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "product_id": 4,
+        "formula_id": 23,
+        "document_id": 52,
+        "definition_sha256": "fe7763876a785f0e9d10247e1dce1fd6e85ae6c5441a48c7b0195cd1a82b4acd",
+        "evidence_sha256": "e31571e65bb53184eea890983a83d334c8eac8710dd2a4b211efdb3323af3684",
+        "result_key": "college_dividend",
+        "group_key": "college_education",
+        "branches": [
+          {
+            "id": "anniversary",
+            "when": [
+              "and",
+              [
+                "fact",
+                "in_force",
+                "boolean"
+              ],
+              [
+                "fact",
+                "alive",
+                "boolean"
+              ],
+              [
+                "eq",
+                [
+                  "fact",
+                  "event_date",
+                  "date"
+                ],
+                [
+                  "date_add_years",
+                  [
+                    "fact",
+                    "effective_date",
+                    "date"
+                  ],
+                  18
+                ]
+              ]
+            ],
+            "amount": [
+              "fact",
+              "dividend_benefit",
+              "decimal"
+            ]
+          }
+        ]
+      },
+      {
+        "product_id": 4,
+        "formula_id": 21,
+        "document_id": 7,
+        "definition_sha256": "dd21c0bbb929ec4a8ec66389c27f0255c1cebabc06c522c347b6e3528677957e",
+        "evidence_sha256": "a16785a8b52720aa5c985daaeadab7b6da0e9e00d83b926534cc9cffbb572619",
+        "result_key": "death_dividend",
+        "group_key": "death_settlement",
+        "branches": [
+          {
+            "id": "death",
+            "amount": [
+              "max",
+              [
+                "fact",
+                "dividend_cash_value_at_event",
+                "decimal"
+              ],
+              [
+                "mul",
+                [
+                  "div",
+                  [
+                    "fact",
+                    "allocated_bonus_sum_assured",
+                    "decimal"
+                  ],
+                  [
+                    "fact",
+                    "basic_sum_assured",
+                    "decimal"
+                  ]
+                ],
+                [
+                  "result",
+                  "death_guaranteed"
+                ]
+              ]
+            ],
+            "when": [
+              "and",
+              [
+                "and",
+                [
+                  "fact",
+                  "death_occurred",
+                  "boolean"
+                ],
+                [
+                  "fact",
+                  "contract_in_force",
+                  "boolean"
+                ]
+              ],
+              [
+                "not",
+                [
+                  "or",
+                  [
+                    "fact",
+                    "applicant_intent_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "fact",
+                    "other_clause_exclusion_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "and",
+                    [
+                      "fact",
+                      "suicide_caused_event",
+                      "boolean"
+                    ],
+                    [
+                      "and",
+                      [
+                        "gte",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "if",
+                          [
+                            "fact",
+                            "contract_reinstated",
+                            "boolean"
+                          ],
+                          [
+                            "fact",
+                            "last_reinstatement_date",
+                            "date"
+                          ],
+                          [
+                            "fact",
+                            "contract_formation_date",
+                            "date"
+                          ]
+                        ]
+                      ],
+                      [
+                        "lt",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "date_add_years",
+                          [
+                            "if",
+                            [
+                              "fact",
+                              "contract_reinstated",
+                              "boolean"
+                            ],
+                            [
+                              "fact",
+                              "last_reinstatement_date",
+                              "date"
+                            ],
+                            [
+                              "fact",
+                              "contract_formation_date",
+                              "date"
+                            ]
+                          ],
+                          2
+                        ]
+                      ]
+                    ],
+                    [
+                      "not",
+                      [
+                        "fact",
+                        "no_civil_capacity_at_event",
+                        "boolean"
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ],
+            "state": {
+              "contract_status": "terminated"
+            }
+          },
+          {
+            "id": "outside",
+            "not_applicable": true
+          }
+        ]
+      },
+      {
+        "product_id": 4,
+        "formula_id": 26,
+        "document_id": 7,
+        "definition_sha256": "c29708a4334ebf28ed2c5ced11bc4029a29c5760ee4825cf6b08de73e9b88287",
+        "evidence_sha256": "a16785a8b52720aa5c985daaeadab7b6da0e9e00d83b926534cc9cffbb572619",
+        "result_key": "death_exclusion_refund",
+        "group_key": "death_settlement",
+        "branches": [
+          {
+            "id": "excluded_applicant_intent",
+            "amount": [
+              "sub",
+              [
+                "add",
+                [
+                  "fact",
+                  "guaranteed_cash_value_at_event",
+                  "decimal"
+                ],
+                [
+                  "fact",
+                  "dividend_cash_value_at_event",
+                  "decimal"
+                ]
+              ],
+              [
+                "fact",
+                "deductible_debt",
+                "decimal"
+              ]
+            ],
+            "when": [
+              "and",
+              [
+                "and",
+                [
+                  "and",
+                  [
+                    "fact",
+                    "death_occurred",
+                    "boolean"
+                  ],
+                  [
+                    "fact",
+                    "contract_in_force",
+                    "boolean"
+                  ]
+                ],
+                [
+                  "or",
+                  [
+                    "fact",
+                    "applicant_intent_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "fact",
+                    "other_clause_exclusion_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "and",
+                    [
+                      "fact",
+                      "suicide_caused_event",
+                      "boolean"
+                    ],
+                    [
+                      "and",
+                      [
+                        "gte",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "if",
+                          [
+                            "fact",
+                            "contract_reinstated",
+                            "boolean"
+                          ],
+                          [
+                            "fact",
+                            "last_reinstatement_date",
+                            "date"
+                          ],
+                          [
+                            "fact",
+                            "contract_formation_date",
+                            "date"
+                          ]
+                        ]
+                      ],
+                      [
+                        "lt",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "date_add_years",
+                          [
+                            "if",
+                            [
+                              "fact",
+                              "contract_reinstated",
+                              "boolean"
+                            ],
+                            [
+                              "fact",
+                              "last_reinstatement_date",
+                              "date"
+                            ],
+                            [
+                              "fact",
+                              "contract_formation_date",
+                              "date"
+                            ]
+                          ],
+                          2
+                        ]
+                      ]
+                    ],
+                    [
+                      "not",
+                      [
+                        "fact",
+                        "no_civil_capacity_at_event",
+                        "boolean"
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              [
+                "fact",
+                "applicant_intent_caused_event",
+                "boolean"
+              ]
+            ],
+            "state": {
+              "contract_status": "terminated",
+              "recipient_basis": "insured_heirs_excluding_applicant"
+            }
+          },
+          {
+            "id": "excluded_other",
+            "amount": [
+              "sub",
+              [
+                "add",
+                [
+                  "fact",
+                  "guaranteed_cash_value_at_event",
+                  "decimal"
+                ],
+                [
+                  "fact",
+                  "dividend_cash_value_at_event",
+                  "decimal"
+                ]
+              ],
+              [
+                "fact",
+                "deductible_debt",
+                "decimal"
+              ]
+            ],
+            "when": [
+              "and",
+              [
+                "and",
+                [
+                  "and",
+                  [
+                    "fact",
+                    "death_occurred",
+                    "boolean"
+                  ],
+                  [
+                    "fact",
+                    "contract_in_force",
+                    "boolean"
+                  ]
+                ],
+                [
+                  "or",
+                  [
+                    "fact",
+                    "applicant_intent_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "fact",
+                    "other_clause_exclusion_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "and",
+                    [
+                      "fact",
+                      "suicide_caused_event",
+                      "boolean"
+                    ],
+                    [
+                      "and",
+                      [
+                        "gte",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "if",
+                          [
+                            "fact",
+                            "contract_reinstated",
+                            "boolean"
+                          ],
+                          [
+                            "fact",
+                            "last_reinstatement_date",
+                            "date"
+                          ],
+                          [
+                            "fact",
+                            "contract_formation_date",
+                            "date"
+                          ]
+                        ]
+                      ],
+                      [
+                        "lt",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "date_add_years",
+                          [
+                            "if",
+                            [
+                              "fact",
+                              "contract_reinstated",
+                              "boolean"
+                            ],
+                            [
+                              "fact",
+                              "last_reinstatement_date",
+                              "date"
+                            ],
+                            [
+                              "fact",
+                              "contract_formation_date",
+                              "date"
+                            ]
+                          ],
+                          2
+                        ]
+                      ]
+                    ],
+                    [
+                      "not",
+                      [
+                        "fact",
+                        "no_civil_capacity_at_event",
+                        "boolean"
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              [
+                "not",
+                [
+                  "fact",
+                  "applicant_intent_caused_event",
+                  "boolean"
+                ]
+              ]
+            ],
+            "state": {
+              "contract_status": "terminated",
+              "recipient_basis": "applicant"
+            }
+          },
+          {
+            "id": "outside",
+            "not_applicable": true
+          }
+        ]
+      },
+      {
+        "product_id": 4,
+        "formula_id": 20,
+        "document_id": 7,
+        "definition_sha256": "deb9324d411848fe366dd064827e5ed631dc9c0ff9ec6a6da3a4cf4cea346df3",
+        "evidence_sha256": "a16785a8b52720aa5c985daaeadab7b6da0e9e00d83b926534cc9cffbb572619",
+        "result_key": "death_guaranteed",
+        "group_key": "death_settlement",
+        "branches": [
+          {
+            "id": "death",
+            "amount": [
+              "max",
+              [
+                "fact",
+                "guaranteed_cash_value_at_event",
+                "decimal"
+              ],
+              [
+                "sub",
+                [
+                  "fact",
+                  "paid_and_due_premiums_at_current_sum_assured",
+                  "decimal"
+                ],
+                [
+                  "fact",
+                  "guaranteed_education_already_paid",
+                  "decimal"
+                ]
+              ]
+            ],
+            "when": [
+              "and",
+              [
+                "and",
+                [
+                  "fact",
+                  "death_occurred",
+                  "boolean"
+                ],
+                [
+                  "fact",
+                  "contract_in_force",
+                  "boolean"
+                ]
+              ],
+              [
+                "not",
+                [
+                  "or",
+                  [
+                    "fact",
+                    "applicant_intent_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "fact",
+                    "other_clause_exclusion_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "and",
+                    [
+                      "fact",
+                      "suicide_caused_event",
+                      "boolean"
+                    ],
+                    [
+                      "and",
+                      [
+                        "gte",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "if",
+                          [
+                            "fact",
+                            "contract_reinstated",
+                            "boolean"
+                          ],
+                          [
+                            "fact",
+                            "last_reinstatement_date",
+                            "date"
+                          ],
+                          [
+                            "fact",
+                            "contract_formation_date",
+                            "date"
+                          ]
+                        ]
+                      ],
+                      [
+                        "lt",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "date_add_years",
+                          [
+                            "if",
+                            [
+                              "fact",
+                              "contract_reinstated",
+                              "boolean"
+                            ],
+                            [
+                              "fact",
+                              "last_reinstatement_date",
+                              "date"
+                            ],
+                            [
+                              "fact",
+                              "contract_formation_date",
+                              "date"
+                            ]
+                          ],
+                          2
+                        ]
+                      ]
+                    ],
+                    [
+                      "not",
+                      [
+                        "fact",
+                        "no_civil_capacity_at_event",
+                        "boolean"
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ],
+            "state": {
+              "contract_status": "terminated"
+            }
+          },
+          {
+            "id": "outside",
+            "not_applicable": true
+          }
+        ]
+      }
+    ],
+    "settlements": [
+      {
+        "product_id": 4,
+        "group_key": "college_education",
+        "branches": [
+          {
+            "id": "net_education_payment",
+            "when": [
+              "and",
+              [
+                "fact",
+                "in_force",
+                "boolean"
+              ],
+              [
+                "fact",
+                "alive",
+                "boolean"
+              ],
+              [
+                "eq",
+                [
+                  "fact",
+                  "event_date",
+                  "date"
+                ],
+                [
+                  "date_add_years",
+                  [
+                    "fact",
+                    "effective_date",
+                    "date"
+                  ],
+                  18
+                ]
+              ]
+            ],
+            "amount": [
+              "sub",
+              [
+                "add",
+                [
+                  "result",
+                  "college_guaranteed"
+                ],
+                [
+                  "result",
+                  "college_dividend"
+                ]
+              ],
+              [
+                "fact",
+                "deduction",
+                "decimal"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "product_id": 4,
+        "group_key": "death_settlement",
+        "branches": [
+          {
+            "id": "covered_death",
+            "amount": [
+              "sub",
+              [
+                "if",
+                [
+                  "lt",
+                  [
+                    "age_years",
+                    [
+                      "fact",
+                      "insured_birth_date",
+                      "date"
+                    ],
+                    [
+                      "fact",
+                      "event_date",
+                      "date"
+                    ]
+                  ],
+                  18
+                ],
+                [
+                  "min",
+                  [
+                    "if",
+                    [
+                      "fact",
+                      "premium_shortfall_adjustment_applies",
+                      "boolean"
+                    ],
+                    [
+                      "mul",
+                      [
+                        "add",
+                        [
+                          "result",
+                          "death_guaranteed"
+                        ],
+                        [
+                          "result",
+                          "death_dividend"
+                        ]
+                      ],
+                      [
+                        "div",
+                        [
+                          "fact",
+                          "adjustment_actual_premium",
+                          "decimal"
+                        ],
+                        [
+                          "fact",
+                          "adjustment_required_premium",
+                          "decimal"
+                        ]
+                      ]
+                    ],
+                    [
+                      "add",
+                      [
+                        "result",
+                        "death_guaranteed"
+                      ],
+                      [
+                        "result",
+                        "death_dividend"
+                      ]
+                    ]
+                  ],
+                  [
+                    "fact",
+                    "available_minor_death_limit",
+                    "decimal"
+                  ]
+                ],
+                [
+                  "if",
+                  [
+                    "fact",
+                    "premium_shortfall_adjustment_applies",
+                    "boolean"
+                  ],
+                  [
+                    "mul",
+                    [
+                      "add",
+                      [
+                        "result",
+                        "death_guaranteed"
+                      ],
+                      [
+                        "result",
+                        "death_dividend"
+                      ]
+                    ],
+                    [
+                      "div",
+                      [
+                        "fact",
+                        "adjustment_actual_premium",
+                        "decimal"
+                      ],
+                      [
+                        "fact",
+                        "adjustment_required_premium",
+                        "decimal"
+                      ]
+                    ]
+                  ],
+                  [
+                    "add",
+                    [
+                      "result",
+                      "death_guaranteed"
+                    ],
+                    [
+                      "result",
+                      "death_dividend"
+                    ]
+                  ]
+                ]
+              ],
+              [
+                "fact",
+                "deductible_debt",
+                "decimal"
+              ]
+            ],
+            "when": [
+              "and",
+              [
+                "and",
+                [
+                  "fact",
+                  "death_occurred",
+                  "boolean"
+                ],
+                [
+                  "fact",
+                  "contract_in_force",
+                  "boolean"
+                ]
+              ],
+              [
+                "not",
+                [
+                  "or",
+                  [
+                    "fact",
+                    "applicant_intent_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "fact",
+                    "other_clause_exclusion_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "and",
+                    [
+                      "fact",
+                      "suicide_caused_event",
+                      "boolean"
+                    ],
+                    [
+                      "and",
+                      [
+                        "gte",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "if",
+                          [
+                            "fact",
+                            "contract_reinstated",
+                            "boolean"
+                          ],
+                          [
+                            "fact",
+                            "last_reinstatement_date",
+                            "date"
+                          ],
+                          [
+                            "fact",
+                            "contract_formation_date",
+                            "date"
+                          ]
+                        ]
+                      ],
+                      [
+                        "lt",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "date_add_years",
+                          [
+                            "if",
+                            [
+                              "fact",
+                              "contract_reinstated",
+                              "boolean"
+                            ],
+                            [
+                              "fact",
+                              "last_reinstatement_date",
+                              "date"
+                            ],
+                            [
+                              "fact",
+                              "contract_formation_date",
+                              "date"
+                            ]
+                          ],
+                          2
+                        ]
+                      ]
+                    ],
+                    [
+                      "not",
+                      [
+                        "fact",
+                        "no_civil_capacity_at_event",
+                        "boolean"
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ],
+            "state": {
+              "contract_status": "terminated"
+            }
+          },
+          {
+            "id": "excluded_death_applicant_intent",
+            "amount": [
+              "result",
+              "death_exclusion_refund"
+            ],
+            "when": [
+              "and",
+              [
+                "and",
+                [
+                  "and",
+                  [
+                    "fact",
+                    "death_occurred",
+                    "boolean"
+                  ],
+                  [
+                    "fact",
+                    "contract_in_force",
+                    "boolean"
+                  ]
+                ],
+                [
+                  "or",
+                  [
+                    "fact",
+                    "applicant_intent_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "fact",
+                    "other_clause_exclusion_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "and",
+                    [
+                      "fact",
+                      "suicide_caused_event",
+                      "boolean"
+                    ],
+                    [
+                      "and",
+                      [
+                        "gte",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "if",
+                          [
+                            "fact",
+                            "contract_reinstated",
+                            "boolean"
+                          ],
+                          [
+                            "fact",
+                            "last_reinstatement_date",
+                            "date"
+                          ],
+                          [
+                            "fact",
+                            "contract_formation_date",
+                            "date"
+                          ]
+                        ]
+                      ],
+                      [
+                        "lt",
+                        [
+                          "fact",
+                          "event_date",
+                          "date"
+                        ],
+                        [
+                          "date_add_years",
+                          [
+                            "if",
+                            [
+                              "fact",
+                              "contract_reinstated",
+                              "boolean"
+                            ],
+                            [
+                              "fact",
+                              "last_reinstatement_date",
+                              "date"
+                            ],
+                            [
+                              "fact",
+                              "contract_formation_date",
+                              "date"
+                            ]
+                          ],
+                          2
+                        ]
+                      ]
+                    ],
+                    [
+                      "not",
+                      [
+                        "fact",
+                        "no_civil_capacity_at_event",
+                        "boolean"
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              [
+                "fact",
+                "applicant_intent_caused_event",
+                "boolean"
+              ]
+            ],
+            "state": {
+              "contract_status": "terminated",
+              "recipient_basis": "insured_heirs_excluding_applicant"
+            }
+          },
+          {
+            "id": "excluded_death_other",
+            "amount": [
+              "result",
+              "death_exclusion_refund"
+            ],
+            "when": [
+              "and",
+              [
+                "and",
+                [
+                  "fact",
+                  "death_occurred",
+                  "boolean"
+                ],
+                [
+                  "fact",
+                  "contract_in_force",
+                  "boolean"
+                ]
+              ],
+              [
+                "or",
+                [
+                  "fact",
+                  "applicant_intent_caused_event",
+                  "boolean"
+                ],
+                [
+                  "fact",
+                  "other_clause_exclusion_caused_event",
+                  "boolean"
+                ],
+                [
+                  "and",
+                  [
+                    "fact",
+                    "suicide_caused_event",
+                    "boolean"
+                  ],
+                  [
+                    "and",
+                    [
+                      "gte",
+                      [
+                        "fact",
+                        "event_date",
+                        "date"
+                      ],
+                      [
+                        "if",
+                        [
+                          "fact",
+                          "contract_reinstated",
+                          "boolean"
+                        ],
+                        [
+                          "fact",
+                          "last_reinstatement_date",
+                          "date"
+                        ],
+                        [
+                          "fact",
+                          "contract_formation_date",
+                          "date"
+                        ]
+                      ]
+                    ],
+                    [
+                      "lt",
+                      [
+                        "fact",
+                        "event_date",
+                        "date"
+                      ],
+                      [
+                        "date_add_years",
+                        [
+                          "if",
+                          [
+                            "fact",
+                            "contract_reinstated",
+                            "boolean"
+                          ],
+                          [
+                            "fact",
+                            "last_reinstatement_date",
+                            "date"
+                          ],
+                          [
+                            "fact",
+                            "contract_formation_date",
+                            "date"
+                          ]
+                        ],
+                        2
+                      ]
+                    ]
+                  ],
+                  [
+                    "not",
+                    [
+                      "fact",
+                      "no_civil_capacity_at_event",
+                      "boolean"
+                    ]
+                  ]
+                ]
+              ]
+            ],
+            "state": {
+              "contract_status": "terminated",
+              "recipient_basis": "applicant"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "education_facts": {
+    "in_force": true,
+    "alive": true,
+    "event_date": "2042-02-28",
+    "effective_date": "2024-02-29",
+    "basic_sum_assured": "3600",
+    "dividend_benefit": "12.3456",
+    "deduction": "3.001"
+  },
+  "death_facts": {
+    "death_occurred": true,
+    "insured_birth_date": "1980-06-01",
+    "event_date": "2022-07-02",
+    "guaranteed_cash_value_at_event": "10000",
+    "dividend_cash_value_at_event": "1000",
+    "allocated_bonus_sum_assured": "10000",
+    "basic_sum_assured": "100000",
+    "paid_and_due_premiums_at_current_sum_assured": "15000",
+    "guaranteed_education_already_paid": "3000",
+    "premium_shortfall_adjustment_applies": false,
+    "deductible_debt": "800"
+  },
+  "death_assumptions": {
+    "contract_in_force": true,
+    "applicant_intent_caused_event": false,
+    "other_clause_exclusion_caused_event": false,
+    "suicide_caused_event": false
+  },
+  "clause_sha256": "aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae"
+}

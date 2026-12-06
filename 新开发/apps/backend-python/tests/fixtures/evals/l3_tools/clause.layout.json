@@ -1,0 +1,533 @@
+{
+  "page_count": 1,
+  "pages": [
+    {
+      "page_number": 1,
+      "width": 300.0,
+      "height": 200.0,
+      "rotation": 0,
+      "media_box_pdf": [
+        0.0,
+        0.0,
+        300.0,
+        200.0
+      ],
+      "crop_box_pdf": [
+        0.0,
+        0.0,
+        300.0,
+        200.0
+      ],
+      "native_page_bbox": [
+        0.0,
+        0.0,
+        300,
+        200.0
+      ],
+      "native_to_standard": [
+        1,
+        0,
+        0,
+        1,
+        -0.0,
+        -0.0
+      ],
+      "coordinate_system": "unrotated_mediabox_top_left_points",
+      "content_type": "native",
+      "layout_flags": [],
+      "character_count": 202,
+      "image_resource_detection_error": null,
+      "missing_image_bounds": 0,
+      "image_resource_keys": [],
+      "image_coverage_upper_bound": 0.0,
+      "suspicious_char_ratio": 0.0,
+      "review_reasons": [],
+      "route": "layout_native",
+      "raw_text": "1.1 Eligibility\nPay on the eighteenth anniversary if the insured is alive.\n1.2 Education Benefit\nGuaranteed benefit is 10% of the basic sum assured.\nAdd the dividend benefit and deduct any outstanding debt.",
+      "status": "completed",
+      "error": null,
+      "layout_method": "whitespace_xy_cut",
+      "table_count": 0
+    }
+  ],
+  "blocks": [
+    {
+      "block_id": "6fc66aa53ee992c68252107fc4630496ecaaa96b0b4324eaac9e9c37ededeb5b",
+      "block_type": "heading",
+      "raw_text": "1.1 Eligibility",
+      "normalized_text": "1.1 Eligibility",
+      "raw_character_text": "",
+      "bounding_box": [
+        40.0,
+        25.484,
+        106.684,
+        37.484
+      ],
+      "native_bounding_box": [
+        40.0,
+        25.48400000000001,
+        106.684,
+        37.48400000000001
+      ],
+      "page_number": 1,
+      "reading_order": 0,
+      "parent_section_id": "d4f10faebb2f933f2a8423cf4b78c56e22946b33979a70a3ff338cfdeb422e1e",
+      "clause_id": "0d773b6cc0cac2e0faf47e7d55ed27a10ac22bcc0431fea62557cae1c6355e0b",
+      "extraction_method": "pdfplumber_xy_cut_words",
+      "extraction_confidence": null,
+      "original_reference": {
+        "page_number": 1,
+        "native_bbox": [
+          40.0,
+          25.48400000000001,
+          106.684,
+          37.48400000000001
+        ],
+        "extraction_scope": "native_text_line",
+        "document_id": 52,
+        "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+      },
+      "cleaning_changes": []
+    },
+    {
+      "block_id": "147f108df71aef58003a398faa0003354f64dd8e138644f90efbeda19ef020c8",
+      "block_type": "paragraph",
+      "raw_text": "Pay on the eighteenth anniversary if the insured is alive.",
+      "normalized_text": "Pay on the eighteenth anniversary if the insured is alive.",
+      "raw_character_text": "",
+      "bounding_box": [
+        40.0,
+        47.07,
+        287.9,
+        57.07
+      ],
+      "native_bounding_box": [
+        40.0,
+        47.06999999999999,
+        287.9000000000001,
+        57.06999999999999
+      ],
+      "page_number": 1,
+      "reading_order": 1,
+      "parent_section_id": "d4f10faebb2f933f2a8423cf4b78c56e22946b33979a70a3ff338cfdeb422e1e",
+      "clause_id": "0d773b6cc0cac2e0faf47e7d55ed27a10ac22bcc0431fea62557cae1c6355e0b",
+      "extraction_method": "pdfplumber_xy_cut_words",
+      "extraction_confidence": null,
+      "original_reference": {
+        "page_number": 1,
+        "native_bbox": [
+          40.0,
+          47.06999999999999,
+          287.9000000000001,
+          57.06999999999999
+        ],
+        "extraction_scope": "native_text_line",
+        "document_id": 52,
+        "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+      },
+      "cleaning_changes": []
+    },
+    {
+      "block_id": "829f53ad33224952d253f2b0f31ea48eecec1f4232cafa838c3dfb22a5bd13fa",
+      "block_type": "heading",
+      "raw_text": "1.2 Education Benefit",
+      "normalized_text": "1.2 Education Benefit",
+      "raw_character_text": "",
+      "bounding_box": [
+        40.0,
+        80.484,
+        154.072,
+        92.484
+      ],
+      "native_bounding_box": [
+        40.0,
+        80.484,
+        154.072,
+        92.484
+      ],
+      "page_number": 1,
+      "reading_order": 2,
+      "parent_section_id": "6302abfdd6e20d66e70b674e13852f4bc7b7ee1cd831b9e2123c92bc1121ea6a",
+      "clause_id": "a1520953690c1e8eab0a270d5edd0dd7be0f87327e08b8728391e61db1eaa8c3",
+      "extraction_method": "pdfplumber_xy_cut_words",
+      "extraction_confidence": null,
+      "original_reference": {
+        "page_number": 1,
+        "native_bbox": [
+          40.0,
+          80.484,
+          154.072,
+          92.484
+        ],
+        "extraction_scope": "native_text_line",
+        "document_id": 52,
+        "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+      },
+      "cleaning_changes": []
+    },
+    {
+      "block_id": "cbdac6e3fb721fa0755118500be42d2ec8a6d7aeaf67ded40347422acc11f10a",
+      "block_type": "paragraph",
+      "raw_text": "Guaranteed benefit is 10% of the basic sum assured.",
+      "normalized_text": "Guaranteed benefit is 10% of the basic sum assured.",
+      "raw_character_text": "",
+      "bounding_box": [
+        40.0,
+        102.07,
+        275.12,
+        112.07
+      ],
+      "native_bounding_box": [
+        40.0,
+        102.07,
+        275.12,
+        112.07
+      ],
+      "page_number": 1,
+      "reading_order": 3,
+      "parent_section_id": "6302abfdd6e20d66e70b674e13852f4bc7b7ee1cd831b9e2123c92bc1121ea6a",
+      "clause_id": "a1520953690c1e8eab0a270d5edd0dd7be0f87327e08b8728391e61db1eaa8c3",
+      "extraction_method": "pdfplumber_xy_cut_words",
+      "extraction_confidence": null,
+      "original_reference": {
+        "page_number": 1,
+        "native_bbox": [
+          40.0,
+          102.07,
+          275.12,
+          112.07
+        ],
+        "extraction_scope": "native_text_line",
+        "document_id": 52,
+        "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+      },
+      "cleaning_changes": []
+    },
+    {
+      "block_id": "42b04919d7c3127919791ec5435af706e44d658390e4d94253710b7a4b284fb9",
+      "block_type": "paragraph",
+      "raw_text": "Add the dividend benefit and deduct any outstanding debt.",
+      "normalized_text": "Add the dividend benefit and deduct any outstanding debt.",
+      "raw_character_text": "",
+      "bounding_box": [
+        40.0,
+        122.07,
+        297.95,
+        132.07
+      ],
+      "native_bounding_box": [
+        40.0,
+        122.07,
+        297.95000000000005,
+        132.07
+      ],
+      "page_number": 1,
+      "reading_order": 4,
+      "parent_section_id": "6302abfdd6e20d66e70b674e13852f4bc7b7ee1cd831b9e2123c92bc1121ea6a",
+      "clause_id": "a1520953690c1e8eab0a270d5edd0dd7be0f87327e08b8728391e61db1eaa8c3",
+      "extraction_method": "pdfplumber_xy_cut_words",
+      "extraction_confidence": null,
+      "original_reference": {
+        "page_number": 1,
+        "native_bbox": [
+          40.0,
+          122.07,
+          297.95000000000005,
+          132.07
+        ],
+        "extraction_scope": "native_text_line",
+        "document_id": 52,
+        "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+      },
+      "cleaning_changes": []
+    }
+  ],
+  "sections": [
+    {
+      "section_id": "d4f10faebb2f933f2a8423cf4b78c56e22946b33979a70a3ff338cfdeb422e1e",
+      "parent_id": null,
+      "level": 2,
+      "heading": "1.1 Eligibility",
+      "clause_id": "0d773b6cc0cac2e0faf47e7d55ed27a10ac22bcc0431fea62557cae1c6355e0b",
+      "clause_number": "1.1",
+      "section_path": [
+        "1.1 Eligibility"
+      ],
+      "page_start": 1,
+      "page_end": 1,
+      "block_ids": [
+        "6fc66aa53ee992c68252107fc4630496ecaaa96b0b4324eaac9e9c37ededeb5b",
+        "147f108df71aef58003a398faa0003354f64dd8e138644f90efbeda19ef020c8"
+      ],
+      "review_status": "pending_review",
+      "detection_method": "numbering_rule"
+    },
+    {
+      "section_id": "6302abfdd6e20d66e70b674e13852f4bc7b7ee1cd831b9e2123c92bc1121ea6a",
+      "parent_id": null,
+      "level": 2,
+      "heading": "1.2 Education Benefit",
+      "clause_id": "a1520953690c1e8eab0a270d5edd0dd7be0f87327e08b8728391e61db1eaa8c3",
+      "clause_number": "1.2",
+      "section_path": [
+        "1.2 Education Benefit"
+      ],
+      "page_start": 1,
+      "page_end": 1,
+      "block_ids": [
+        "829f53ad33224952d253f2b0f31ea48eecec1f4232cafa838c3dfb22a5bd13fa",
+        "cbdac6e3fb721fa0755118500be42d2ec8a6d7aeaf67ded40347422acc11f10a",
+        "42b04919d7c3127919791ec5435af706e44d658390e4d94253710b7a4b284fb9"
+      ],
+      "review_status": "pending_review",
+      "detection_method": "numbering_rule"
+    }
+  ],
+  "tables": [],
+  "errors": [],
+  "continuation_policy": "physical-continuation-v1",
+  "schema": "document-content-v1",
+  "schema_version": 1,
+  "document_id": 52,
+  "document_type": "terms",
+  "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f",
+  "source_sha256": "aec5b0e3962c726f66e241d3fae2444c82a286688d5f4163432b6846ecd493ae",
+  "parse_key": "68ae24c50de6a8407f0a12b77e076825620cedaa1b570c765832093003788e6e",
+  "review_reasons": [],
+  "status": "completed",
+  "layout_sha256": "65e3c0f5d2ff422eadd77bb1c1ee31fadcb12558b87c709824424ca0d8781671",
+  "chunks": [
+    {
+      "chunk_id": "77e969b59465d188cf42ddf5c94eea8efb5f7b7f700629c2b6e0e4c449d3afd5",
+      "kind": "text",
+      "raw_text": "1.1 Eligibility\nPay on the eighteenth anniversary if the insured is alive.",
+      "block_id": "6fc66aa53ee992c68252107fc4630496ecaaa96b0b4324eaac9e9c37ededeb5b",
+      "page_number": 1,
+      "source_character_range": null,
+      "token_count": 74,
+      "section_id": "d4f10faebb2f933f2a8423cf4b78c56e22946b33979a70a3ff338cfdeb422e1e",
+      "clause_id": "0d773b6cc0cac2e0faf47e7d55ed27a10ac22bcc0431fea62557cae1c6355e0b",
+      "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f",
+      "parse_key": "68ae24c50de6a8407f0a12b77e076825620cedaa1b570c765832093003788e6e",
+      "product_version_id": null,
+      "layout_sha256": "65e3c0f5d2ff422eadd77bb1c1ee31fadcb12558b87c709824424ca0d8781671",
+      "source_bbox": [
+        40.0,
+        25.484,
+        106.684,
+        37.484
+      ],
+      "original_reference": {
+        "page_number": 1,
+        "native_bbox": [
+          40.0,
+          25.48400000000001,
+          106.684,
+          37.48400000000001
+        ],
+        "extraction_scope": "native_text_line",
+        "document_id": 52,
+        "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+      },
+      "publication_status": "quarantined",
+      "review_status": "pending_review",
+      "tokenizer": "utf8_byte_upper_bound_v1",
+      "block_ids": [
+        "6fc66aa53ee992c68252107fc4630496ecaaa96b0b4324eaac9e9c37ededeb5b",
+        "147f108df71aef58003a398faa0003354f64dd8e138644f90efbeda19ef020c8"
+      ],
+      "source_spans": [
+        {
+          "block_id": "6fc66aa53ee992c68252107fc4630496ecaaa96b0b4324eaac9e9c37ededeb5b",
+          "source_character_range": [
+            0,
+            15
+          ],
+          "chunk_character_range": [
+            0,
+            15
+          ],
+          "source_bbox": [
+            40.0,
+            25.484,
+            106.684,
+            37.484
+          ],
+          "original_reference": {
+            "page_number": 1,
+            "native_bbox": [
+              40.0,
+              25.48400000000001,
+              106.684,
+              37.48400000000001
+            ],
+            "extraction_scope": "native_text_line",
+            "document_id": 52,
+            "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+          }
+        },
+        {
+          "block_id": "147f108df71aef58003a398faa0003354f64dd8e138644f90efbeda19ef020c8",
+          "source_character_range": [
+            0,
+            58
+          ],
+          "chunk_character_range": [
+            16,
+            74
+          ],
+          "source_bbox": [
+            40.0,
+            47.07,
+            287.9,
+            57.07
+          ],
+          "original_reference": {
+            "page_number": 1,
+            "native_bbox": [
+              40.0,
+              47.06999999999999,
+              287.9000000000001,
+              57.06999999999999
+            ],
+            "extraction_scope": "native_text_line",
+            "document_id": 52,
+            "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+          }
+        }
+      ]
+    },
+    {
+      "chunk_id": "53de8b642a39d5f8a047b7618ed2ec2e3c582ed207b8511357899ec0846c6b50",
+      "kind": "text",
+      "raw_text": "1.2 Education Benefit\nGuaranteed benefit is 10% of the basic sum assured.\nAdd the dividend benefit and deduct any outstanding debt.",
+      "block_id": "829f53ad33224952d253f2b0f31ea48eecec1f4232cafa838c3dfb22a5bd13fa",
+      "page_number": 1,
+      "source_character_range": null,
+      "token_count": 131,
+      "section_id": "6302abfdd6e20d66e70b674e13852f4bc7b7ee1cd831b9e2123c92bc1121ea6a",
+      "clause_id": "a1520953690c1e8eab0a270d5edd0dd7be0f87327e08b8728391e61db1eaa8c3",
+      "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f",
+      "parse_key": "68ae24c50de6a8407f0a12b77e076825620cedaa1b570c765832093003788e6e",
+      "product_version_id": null,
+      "layout_sha256": "65e3c0f5d2ff422eadd77bb1c1ee31fadcb12558b87c709824424ca0d8781671",
+      "source_bbox": [
+        40.0,
+        80.484,
+        154.072,
+        92.484
+      ],
+      "original_reference": {
+        "page_number": 1,
+        "native_bbox": [
+          40.0,
+          80.484,
+          154.072,
+          92.484
+        ],
+        "extraction_scope": "native_text_line",
+        "document_id": 52,
+        "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+      },
+      "publication_status": "quarantined",
+      "review_status": "pending_review",
+      "tokenizer": "utf8_byte_upper_bound_v1",
+      "block_ids": [
+        "829f53ad33224952d253f2b0f31ea48eecec1f4232cafa838c3dfb22a5bd13fa",
+        "cbdac6e3fb721fa0755118500be42d2ec8a6d7aeaf67ded40347422acc11f10a",
+        "42b04919d7c3127919791ec5435af706e44d658390e4d94253710b7a4b284fb9"
+      ],
+      "source_spans": [
+        {
+          "block_id": "829f53ad33224952d253f2b0f31ea48eecec1f4232cafa838c3dfb22a5bd13fa",
+          "source_character_range": [
+            0,
+            21
+          ],
+          "chunk_character_range": [
+            0,
+            21
+          ],
+          "source_bbox": [
+            40.0,
+            80.484,
+            154.072,
+            92.484
+          ],
+          "original_reference": {
+            "page_number": 1,
+            "native_bbox": [
+              40.0,
+              80.484,
+              154.072,
+              92.484
+            ],
+            "extraction_scope": "native_text_line",
+            "document_id": 52,
+            "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+          }
+        },
+        {
+          "block_id": "cbdac6e3fb721fa0755118500be42d2ec8a6d7aeaf67ded40347422acc11f10a",
+          "source_character_range": [
+            0,
+            51
+          ],
+          "chunk_character_range": [
+            22,
+            73
+          ],
+          "source_bbox": [
+            40.0,
+            102.07,
+            275.12,
+            112.07
+          ],
+          "original_reference": {
+            "page_number": 1,
+            "native_bbox": [
+              40.0,
+              102.07,
+              275.12,
+              112.07
+            ],
+            "extraction_scope": "native_text_line",
+            "document_id": 52,
+            "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+          }
+        },
+        {
+          "block_id": "42b04919d7c3127919791ec5435af706e44d658390e4d94253710b7a4b284fb9",
+          "source_character_range": [
+            0,
+            57
+          ],
+          "chunk_character_range": [
+            74,
+            131
+          ],
+          "source_bbox": [
+            40.0,
+            122.07,
+            297.95,
+            132.07
+          ],
+          "original_reference": {
+            "page_number": 1,
+            "native_bbox": [
+              40.0,
+              122.07,
+              297.95000000000005,
+              132.07
+            ],
+            "extraction_scope": "native_text_line",
+            "document_id": 52,
+            "document_version_id": "33305e1db0a5bb51effbe21f78314266c0591ff4f9cdf908a8d033449affee9f"
+          }
+        }
+      ]
+    }
+  ],
+  "tokenizer": "utf8_byte_upper_bound_v1",
+  "chunk_budget": 500
+}
