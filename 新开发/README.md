@@ -112,6 +112,22 @@ if report["submitted_this_run"]:
 
 历史红利表缺失时，红利覆盖范围返回 `status=unavailable` 和 `dividend_history_unavailable`。资料全景的 `profile` 和 `dividend_statistics` 各自报告缺表状态及说明，仍返回可读的资料和原件链接。直接请求缺表领域的原件返回 HTTP 503。其它存储读取异常保留原有诊断。
 
+## 布局与资料覆盖评测
+
+从 `新开发/apps/backend-python` 运行。套件读取仓库中的固定夹具或调用方提供的只读快照。运行回执写入 `新开发/.runtime/eval-runs/`，`--trace` 保留逐页评分、逐项检查和覆盖回执。
+
+```powershell
+python -X utf8 -m baoxian_api.evals list
+python -X utf8 -m baoxian_api.evals run --suite l1_ocr --suite l1_layout_completeness --suite l2_numeric --trace
+python -X utf8 -m baoxian_api.evals run --suite l1_layout_completeness --tag completeness --resource-mode readonly_snapshot --completeness-snapshot snapshot.json --trace
+```
+
+OCR 使用原评分报告，按全部、开发和留出拆分读回，未留存页单列。数值组保留受控和真实回放各自的分母及正确保留未决项。设置 `NUMERIC_AGENT_EVAL_PDF_DIR` 和 `NUMERIC_AGENT_EVAL_LAYOUT_DIR` 可绑定真实原件及布局。未配置时仍可重放评分，真实组显示 `pending_review`。
+
+完整率默认读取[受控快照](apps/backend-python/tests/fixtures/eval_l1_l2/completeness.json)。全库快照的 `schema` 为 `data-completeness-snapshot-v1`，`snapshot_kind` 为 `readonly_snapshot`，并提供固定的 `snapshot_id`。对评估范围内每个法人，`companies` 各收一条完整的 `CompanyProductArchive.read(company_id)` 响应（`archive`）及 `CompanyMaterialCoverage.read(company_id)` 响应（`coverage`）。后者可携带先前留存的官网目录和偿付回执。可选的 `expected_solvency_periods` 列出当次评估预期的季度。红利字段、红利年度及官网目录声明沿用其各自来源范围。
+
+每个法人内按产品 ID 认定库内版次，分别计算条款、说明书、费率和现价。各项状态和依据逐项保留。只有具备适用性依据的 `not_applicable` 项退出分母。现有归档无法表达的状态可通过 `material_assessments` 提供产品 ID、类别、状态及冻结依据，例如已留存原件的解析失败。尚不能绑定到单一产品版次的官网来源可在 `unmatched_official_versions` 中保留原来源与待复核状态。
+
 ## 产品目录与原件档案
 
 使用现有法人、产品和原件服务构造 `baoxian_api.company_product_archive.CompanyProductArchive(companies, products, documents)`。调用 `await archive.read(company_id, product_id=...)`，省略产品 ID 时列出该法人全部库内产品。目录按规范化全名展示系列组，保留独立产品 ID 和协会备案证据。同名异版分别展示，备案缺失、冲突及重复备案待核。销售状态沿用产品主库，附件沿用协会披露和官网检查结果。

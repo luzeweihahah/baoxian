@@ -1,0 +1,616 @@
+{
+  "layout": {
+    "schema": "document-content-v1",
+    "document_type": "terms",
+    "document_id": 9,
+    "document_version_id": "test-version",
+    "source_sha256": "PLACEHOLDER",
+    "status": "completed_with_warnings",
+    "page_count": 2,
+    "pages": [
+      {
+        "page_number": 1,
+        "width": 100,
+        "height": 100,
+        "status": "completed",
+        "raw_text": "Main rule\nPay A\nRefund"
+      },
+      {
+        "page_number": 2,
+        "width": 100,
+        "height": 100,
+        "status": "completed",
+        "raw_text": "Continuation"
+      }
+    ],
+    "blocks": [
+      {
+        "block_id": "main",
+        "raw_text": "Main rule",
+        "bounding_box": [
+          1,
+          1,
+          10,
+          3
+        ],
+        "page_number": 1
+      },
+      {
+        "block_id": "amount",
+        "raw_text": "Pay A",
+        "bounding_box": [
+          1,
+          4,
+          10,
+          6
+        ],
+        "page_number": 1
+      },
+      {
+        "block_id": "title",
+        "raw_text": "Refund",
+        "bounding_box": [
+          1,
+          7,
+          10,
+          9
+        ],
+        "page_number": 1
+      },
+      {
+        "block_id": "continued",
+        "raw_text": "Continuation",
+        "bounding_box": [
+          1,
+          1,
+          10,
+          3
+        ],
+        "page_number": 2
+      }
+    ],
+    "tables": [
+      {
+        "page": 1,
+        "table_id": "refund",
+        "header_rows": [
+          0
+        ],
+        "x_edges": [
+          1,
+          10,
+          20
+        ],
+        "y_edges": [
+          10,
+          12,
+          14,
+          16
+        ],
+        "grid": [
+          [
+            [
+              "Refund",
+              1,
+              1
+            ],
+            [
+              "Amount",
+              1,
+              1
+            ]
+          ],
+          [
+            [
+              "A",
+              1,
+              1
+            ],
+            [
+              "B",
+              1,
+              1
+            ]
+          ],
+          [
+            [
+              "C",
+              1,
+              1
+            ],
+            [
+              "D",
+              1,
+              1
+            ]
+          ]
+        ]
+      }
+    ]
+  },
+  "draft": {
+    "product_id": 7,
+    "reading_scope": {
+      "9": {
+        "complete": false,
+        "pages": [
+          1,
+          2
+        ]
+      }
+    },
+    "formulas": [
+      {
+        "document_id": 9,
+        "topic": "Main rule",
+        "title": "Main rule",
+        "source_text": "Main rule",
+        "review_status": "supported",
+        "definition": {
+          "version": 1,
+          "result_key": "pay",
+          "expression": 10,
+          "dependencies": []
+        },
+        "source_position": {
+          "page": 1,
+          "location": {
+            "bbox": [
+              1,
+              1,
+              10,
+              3
+            ]
+          },
+          "result_location": {
+            "bbox": [
+              1,
+              1,
+              10,
+              3
+            ]
+          }
+        },
+        "evidence": [
+          {
+            "page": 1,
+            "role": "primary",
+            "reference": {
+              "block_id": "main"
+            },
+            "quote": "Main rule"
+          },
+          {
+            "page": 1,
+            "role": "supporting",
+            "reference": {
+              "block_id": "amount"
+            },
+            "quote": "Pay A"
+          }
+        ]
+      },
+      {
+        "document_id": 9,
+        "topic": "Refund",
+        "title": "Refund",
+        "source_text": "Refund",
+        "review_status": "supported",
+        "definition": {
+          "version": 1,
+          "result_key": "refund",
+          "expression": 20,
+          "dependencies": []
+        },
+        "source_position": {
+          "page": 1,
+          "location": {
+            "bbox": [
+              1,
+              7,
+              10,
+              9
+            ]
+          },
+          "result_location": {
+            "bbox": [
+              1,
+              7,
+              10,
+              9
+            ]
+          }
+        },
+        "evidence": [
+          {
+            "page": 1,
+            "role": "primary",
+            "reference": {
+              "block_id": "title"
+            },
+            "quote": "Refund"
+          },
+          {
+            "page": 1,
+            "role": "supporting",
+            "reference": {
+              "table_id": "refund",
+              "row": 1,
+              "column": 1
+            },
+            "quote": "B"
+          },
+          {
+            "page": 1,
+            "role": "supporting",
+            "reference": {
+              "table_id": "refund",
+              "row": 2,
+              "column": 1
+            },
+            "quote": "D"
+          }
+        ]
+      }
+    ],
+    "coverage": [
+      {
+        "topic": "Pay",
+        "status": "terms_covered",
+        "references": [
+          {
+            "page": 1,
+            "reference": {
+              "block_id": "main"
+            }
+          }
+        ]
+      },
+      {
+        "topic": "Refund",
+        "status": "terms_covered",
+        "references": [
+          {
+            "page": 1,
+            "reference": {
+              "block_id": "title"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "gold": {
+    "items": [
+      {
+        "id": "refund_amount",
+        "result_key": "refund",
+        "expected": {
+          "definition": {
+            "expression": 20
+          }
+        },
+        "coverage": {
+          "topic": "Refund",
+          "status": "terms_covered"
+        },
+        "data_cells": [
+          {
+            "page": 1,
+            "table_id": "refund",
+            "row": 1,
+            "column": 1,
+            "quote": "B"
+          },
+          {
+            "page": 1,
+            "table_id": "refund",
+            "row": 2,
+            "column": 1,
+            "quote": "D"
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "snapshot_mismatch",
+      "code": "snapshot_mismatch",
+      "path": [
+        "formulas",
+        0,
+        "evidence",
+        0,
+        "layout_sha256"
+      ],
+      "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "id": "product_mismatch",
+      "code": "product_mismatch",
+      "path": [
+        "product_id"
+      ],
+      "value": 8
+    },
+    {
+      "id": "wrong_block",
+      "code": "quote_mismatch",
+      "path": [
+        "formulas",
+        0,
+        "evidence",
+        0,
+        "reference",
+        "block_id"
+      ],
+      "value": "amount"
+    },
+    {
+      "id": "empty_quote",
+      "code": "empty_quote",
+      "path": [
+        "formulas",
+        0,
+        "evidence",
+        0,
+        "quote"
+      ],
+      "value": " \n "
+    },
+    {
+      "id": "cross_cell",
+      "code": "quote_mismatch",
+      "path": [
+        "formulas",
+        1,
+        "evidence",
+        1,
+        "quote"
+      ],
+      "value": "AB"
+    },
+    {
+      "id": "cross_block",
+      "code": "quote_mismatch",
+      "path": [
+        "formulas",
+        0,
+        "evidence",
+        0,
+        "quote"
+      ],
+      "value": "Main rulePay A"
+    },
+    {
+      "id": "table_header",
+      "code": "quote_mismatch",
+      "path": [
+        "formulas",
+        1,
+        "evidence",
+        1,
+        "reference"
+      ],
+      "value": {
+        "table_id": "refund",
+        "row": 0,
+        "column": 0
+      }
+    },
+    {
+      "id": "rule_block_only",
+      "code": "unstable_anchor",
+      "path": [
+        "formulas",
+        0,
+        "source_position",
+        "location"
+      ],
+      "value": {
+        "block_id": "main"
+      }
+    },
+    {
+      "id": "result_block_only",
+      "code": "unstable_anchor",
+      "path": [
+        "formulas",
+        0,
+        "source_position",
+        "result_location"
+      ],
+      "value": {
+        "block_id": "main"
+      }
+    },
+    {
+      "id": "empty_coverage",
+      "code": "invalid_coverage",
+      "path": [
+        "coverage"
+      ],
+      "value": []
+    },
+    {
+      "id": "unknown_status",
+      "code": "invalid_coverage",
+      "path": [
+        "coverage",
+        0,
+        "status"
+      ],
+      "value": "complete"
+    },
+    {
+      "id": "coverage_as_scope",
+      "code": "invalid_coverage",
+      "path": [
+        "coverage",
+        0,
+        "pages"
+      ],
+      "value": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "missing_coverage_references",
+      "code": "invalid_coverage",
+      "path": [
+        "coverage",
+        0,
+        "references"
+      ],
+      "value": []
+    },
+    {
+      "id": "duplicate_result_key",
+      "code": "duplicate_result_key",
+      "path": [
+        "formulas",
+        0,
+        "definition",
+        "result_key"
+      ],
+      "value": "refund"
+    },
+    {
+      "id": "missing_input",
+      "code": "supported_with_gaps",
+      "path": [
+        "formulas",
+        0,
+        "definition",
+        "missing_inputs"
+      ],
+      "value": [
+        {
+          "name": "age"
+        }
+      ]
+    },
+    {
+      "id": "unresolved",
+      "code": "supported_with_gaps",
+      "path": [
+        "formulas",
+        0,
+        "definition",
+        "unresolved"
+      ],
+      "value": [
+        "age"
+      ]
+    },
+    {
+      "id": "missing_leaf",
+      "code": "supported_with_gaps",
+      "path": [
+        "formulas",
+        0,
+        "definition",
+        "dependencies"
+      ],
+      "value": [
+        {
+          "kind": "missing",
+          "name": "age"
+        }
+      ]
+    },
+    {
+      "id": "dependency_self_loop",
+      "code": "dependency_self_loop",
+      "path": [
+        "formulas",
+        0,
+        "definition",
+        "dependencies"
+      ],
+      "value": [
+        {
+          "kind": "formula",
+          "result_key": "pay"
+        }
+      ]
+    },
+    {
+      "id": "dependency_dangling",
+      "code": "dependency_dangling",
+      "path": [
+        "formulas",
+        0,
+        "definition",
+        "dependencies"
+      ],
+      "value": [
+        {
+          "kind": "formula",
+          "result_key": "nonexistent"
+        }
+      ]
+    },
+    {
+      "id": "gold_result_missing",
+      "code": "gold_result_missing",
+      "path": [
+        "formulas",
+        1
+      ],
+      "remove": true
+    },
+    {
+      "id": "gold_table_row_missing",
+      "code": "gold_table_row_missing",
+      "path": [
+        "formulas",
+        1,
+        "evidence",
+        1
+      ],
+      "remove": true
+    },
+    {
+      "id": "invalid_complete",
+      "code": "invalid_complete",
+      "path": [
+        "reading_scope",
+        "9",
+        "complete"
+      ],
+      "value": true
+    },
+    {
+      "id": "p0_2_combined_range_join_fake_coverage_and_provisional_anchors",
+      "codes": ["quote_mismatch", "empty_quote", "invalid_coverage", "supported_with_gaps", "unstable_anchor"],
+      "changes": [
+        {"path": ["formulas", 1, "evidence", 1, "reference"], "value": {"table_id": "refund", "rows": [1, 2], "columns": [0, 2]}},
+        {"path": ["formulas", 1, "evidence", 1, "quote"], "value": "AB"},
+        {"path": ["formulas", 0, "evidence", 1, "quote"], "value": ""},
+        {"path": ["formulas", 0, "definition", "missing_inputs"], "value": [{"name": "amount"}]},
+        {"path": ["formulas", 0, "source_position", "result_location"], "value": {"block_id": "main"}},
+        {"path": ["coverage"], "value": [{}]}
+      ]
+    },
+    {
+      "id": "table_title_only",
+      "codes": ["table_data_evidence_required", "gold_table_row_missing"],
+      "changes": [
+        {"path": ["formulas", 1, "definition", "expression"], "value": {"op": "table"}},
+        {"path": ["formulas", 1, "evidence", 2], "remove": true},
+        {"path": ["formulas", 1, "evidence", 1], "remove": true}
+      ]
+    },
+    {
+      "id": "two_result_cycle",
+      "codes": ["dependency_cycle"],
+      "changes": [
+        {"path": ["formulas", 0, "definition", "dependencies"], "value": [{"kind": "formula", "result_key": "refund"}]},
+        {"path": ["formulas", 1, "definition", "dependencies"], "value": [{"kind": "formula", "result_key": "pay"}]}
+      ]
+    }
+  ]
+}

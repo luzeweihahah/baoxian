@@ -1,0 +1,332 @@
+{
+  "identity": {
+    "product_id": 384,
+    "document_id": 344,
+    "source": "https://tiaokuan.iachina.cn/#/index (termsno 3a3ca4bb-658e-405e-9cc2-b3f029a80a14)",
+    "document_version_id": "63a84eb5a8ae444fe62661256ac4f737fe1ae8c250f9d7334048f4967a853dbd",
+    "source_sha256": "4d45a617b000153e3a5709f0cbc277274c9198e953ab6d57b6c9c62722bdf046",
+    "layout_sha256": "5d1e47ef8455c7d63f5eb592aa1ed9a68ba6706f87da600528ed8940de3b518b",
+    "layout_version": "document-content-v1"
+  },
+  "tier": "short_original",
+  "items": [
+    {
+      "id": "death_benefit",
+      "result_key": "death_benefit",
+      "expected": {
+        "review_status": "needs_review",
+        "definition": {
+          "expression": {
+            "op": "conditional",
+            "boundary": "first_annuity_payment_00:00"
+          },
+          "dependencies": [
+            {
+              "kind": "formula",
+              "result_key": "exclusion_cash_value_refund",
+              "name": "免责前置"
+            },
+            {
+              "kind": "formula",
+              "result_key": "suspension_gate",
+              "name": "效力前置"
+            },
+            {
+              "kind": "missing",
+              "name": "minor_death_limit"
+            }
+          ],
+          "missing_inputs": [
+            {
+              "name": "minor_death_limit",
+              "branch": "before_first_payment",
+              "reason": "clause_does_not_state_applicable_limit"
+            }
+          ],
+          "branches": [
+            {
+              "id": "before_first_payment",
+              "op": "max",
+              "inputs": [
+                "paid_premium",
+                "cash_value_at_death"
+              ]
+            },
+            {
+              "id": "after_first_payment",
+              "amount": 0
+            }
+          ]
+        },
+        "source_position": {
+          "result_location": {
+            "page": 3
+          }
+        }
+      },
+      "evidence": [
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "4c17f0a71544a6e476b8b49070f0184ddb2336586f7c1cd291987527bf8fdc15"
+          },
+          "quote": "被保险人身故，我们向身故保险金受益人给付身故保险金"
+        },
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "6e8425410b26e30eb55e296b225a47470790a6d91edaf8806e07b52a69e5d7f1"
+          },
+          "quote": "下列两者中的较大值"
+        },
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "52c2b591d98e9d349ce41814faa4b56c38cb8ad9c52ca950277afa1eb8b257b0"
+          },
+          "quote": "累计已交纳的本合同的保险费"
+        },
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "59c6a5eedec8a98af8354d1f17b8c0e6dd078f25c6538309e46edb9f579a730a"
+          },
+          "quote": "被保险人身故时本合同的现金价值5"
+        },
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "667ba0ebda9b361bead7b54b34133715c42e3d38c3b35e86f0ab91c799c4b065"
+          },
+          "quote": "首个养老保险金领取日零时后"
+        },
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "ce79d23f9cbbc4edc56428132d08efa3ce56925845a8949fe76009349ea2bb18"
+          },
+          "quote": "5现金价值指保险合同所具有的价值"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "7065cdb3d1b89729c792708ff7502e5d25c1e8e5577a421bc6d729034bbebec5"
+          },
+          "quote": "但被保险人自杀时为无民事行为能力人的除外。"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "b4ff1e00ff212bc98252b64c55831959410da702b3e936548a3d82bdba21970f"
+          },
+          "quote": "在本合同效力中止期间，我们不承担保险责任"
+        },
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "b70be56b6572382fc523c78a12f0736622664625ec61478ef5e8b7c61bd6f7f4"
+          },
+          "quote": "零"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "身故保险金与未成年人限额",
+        "status": "needs_review"
+      },
+      "exact_expression": {
+        "op": "conditional",
+        "boundary": "first_annuity_payment_00:00"
+      }
+    },
+    {
+      "id": "exclusion_cash_value_refund",
+      "result_key": "exclusion_cash_value_refund",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "table",
+            "amount": "cash_value_at_contract_end"
+          },
+          "dependencies": [],
+          "branches": [
+            {
+              "id": "exclusion_1",
+              "recipient": "other_rights_holder",
+              "contract": "terminated"
+            },
+            {
+              "id": "exclusion_2_or_3",
+              "recipient": "policyholder",
+              "contract": "terminated"
+            }
+          ],
+          "exceptions": [
+            {
+              "applies_to": "suicide",
+              "when": "no_civil_capacity_at_suicide",
+              "exclude": false
+            }
+          ]
+        },
+        "source_position": {
+          "result_location": {
+            "page": 5
+          }
+        }
+      },
+      "evidence": [
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "1ad80df6e6c5ae5fa5f624f3f9fab6a8cf8c8c37f5fcb590a4a52effe64f492b"
+          },
+          "quote": "因下列情形之一导致被保险人身故的，我们不承担保险责任"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "7065cdb3d1b89729c792708ff7502e5d25c1e8e5577a421bc6d729034bbebec5"
+          },
+          "quote": "但被保险人自杀时为无民事行为能力人的除外。"
+        }
+      ],
+      "data_cells": [
+        {
+          "page": 5,
+          "table_id": "770037dc28532a4c1e684ad01ee3005c632c6ea7772b8f8dafd841c54b2bb748",
+          "row": 1,
+          "column": 0,
+          "quote": "（1）"
+        },
+        {
+          "page": 5,
+          "table_id": "770037dc28532a4c1e684ad01ee3005c632c6ea7772b8f8dafd841c54b2bb748",
+          "row": 1,
+          "column": 1,
+          "quote": "终止"
+        },
+        {
+          "page": 5,
+          "table_id": "770037dc28532a4c1e684ad01ee3005c632c6ea7772b8f8dafd841c54b2bb748",
+          "row": 1,
+          "column": 2,
+          "quote": "向投保人之外的其他权利人8给付本\n合同终止时的现金价值"
+        },
+        {
+          "page": 5,
+          "table_id": "770037dc28532a4c1e684ad01ee3005c632c6ea7772b8f8dafd841c54b2bb748",
+          "row": 2,
+          "column": 0,
+          "quote": "（2）-（3）"
+        },
+        {
+          "page": 5,
+          "table_id": "770037dc28532a4c1e684ad01ee3005c632c6ea7772b8f8dafd841c54b2bb748",
+          "row": 2,
+          "column": 1,
+          "quote": "终止"
+        },
+        {
+          "page": 5,
+          "table_id": "770037dc28532a4c1e684ad01ee3005c632c6ea7772b8f8dafd841c54b2bb748",
+          "row": 2,
+          "column": 2,
+          "quote": "向您退还本合同终止时的现金价值"
+        }
+      ],
+      "coverage": {
+        "topic": "免责退付及自杀但书",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "suspension_gate",
+      "result_key": "suspension_gate",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "suspend",
+            "as_of": "grace_period_end_24:00",
+            "insurance_coverage": false,
+            "participates_in_dividend": false,
+            "dividend_interest_accrues": false
+          },
+          "dependencies": []
+        }
+      },
+      "evidence": [
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "c8cf3f4f709c79e620c38b473f2b2852ff8cadfffdd5e1f5a33953155d9d6fe6"
+          },
+          "quote": "本合同自宽限期满日的 24 时起效力中止"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "b4ff1e00ff212bc98252b64c55831959410da702b3e936548a3d82bdba21970f"
+          },
+          "quote": "在本合同效力中止期间，我们不承担保险责任，本合同不再参与红利分配"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "a8a69cb23c0bec514bcebd26484d1aaf39f261e2ae68c29b59253c7a8cf9acc1"
+          },
+          "quote": "积生息的红利金额从合同效力中止日起停止计息。"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "效力中止时点及责任停止",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "suspension_termination_refund",
+      "result_key": "suspension_termination_refund",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "cash_value",
+            "as_of": "suspension_day",
+            "recipient": "policyholder"
+          },
+          "dependencies": [],
+          "branches": [
+            {
+              "id": "termination_by_insurer_no_reinstatement_agreement",
+              "minimum_suspension_years": 2
+            }
+          ]
+        }
+      },
+      "evidence": [
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "ef0299f2f62ba46a5fce93019a9530b93b0cb9d889bd2f628b4a538245ec862a"
+          },
+          "quote": "自本合同效力中止之日起满 2 年您和我们未达成协议的，我们有权解除本合同"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "073fab084f3170da8779beb01e1ba09e91b94720ea3ef97ecf2d76a035e42025"
+          },
+          "quote": "我们向您退还本合同中止之日的现金价值。"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "满两年未复效而解除时的退款",
+        "status": "terms_covered"
+      }
+    }
+  ]
+}
