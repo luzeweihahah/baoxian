@@ -15450,7 +15450,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -15690,7 +15690,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -15995,7 +15995,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -16442,7 +16442,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -16682,7 +16682,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -20115,7 +20115,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -20615,7 +20615,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -21154,7 +21154,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -21654,7 +21654,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -22193,7 +22193,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "10000",
-              "denominator": "annual_premium"
+              "denominator": "single_premium"
             },
             "blanks": {},
             "domain": {
@@ -23782,7 +23782,7 @@
         },
         "layout_sha256": "b31e09be733818930c69853ebfd3642b2f174fe11ff32d8d0afad9c866c59977",
         "source_sha256": "398c7741d2a75dbfb06966b59b6ec2e8b2a4f7c08efa21f5f4e6f6201de38f22",
-        "parameter_sha256": "26ae1baf7fe77b1eb079ca41821e5f17a035f20c1a77365c0e2467237c9bc512"
+        "parameter_sha256": "4da667cee8e6ab543e8be093eb6f8538f854c8fa8d9dee071090bb34c3155226"
       },
       "evidence": [
         {
@@ -23838,7 +23838,7 @@
       },
       "review_status": "supported",
       "created_at": "2026-12-09T23:51:18Z",
-      "updated_at": "2026-12-10T00:58:07Z",
+      "updated_at": "2026-12-10T01:05:47Z",
       "evidence_pages": [
         {
           "document_id": 93,

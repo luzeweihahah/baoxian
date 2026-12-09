@@ -1,13 +1,13 @@
 {
   "product": {
-    "termsno": "da5b7e0b-e442-4451-8074-72f9e54a912e",
     "product_id": 1617,
-    "index_record_id": 1628,
-    "company_id": 1,
     "company_name": "中国人寿保险股份有限公司",
     "product_name": "国寿鑫安盈两全保险（A款）",
     "filing_number": null,
-    "index_source_url": "https://tiaokuan.iachina.cn/#/index"
+    "company_id": 1,
+    "index_record_id": "da5b7e0b-e442-4451-8074-72f9e54a912e",
+    "termsno": null,
+    "index_source_url": null
   },
   "documents": [
     {
