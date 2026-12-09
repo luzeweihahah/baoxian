@@ -1,12 +1,12 @@
 {
   "product": {
-    "termsno": "46dd2c9f-62d7-4a8c-964a-f0c0daa5d908",
     "product_id": 1252,
-    "index_record_id": 1254,
-    "company_id": 1,
     "company_name": "中国人寿保险股份有限公司",
     "product_name": "国寿心无忧两全保险（2025版）",
     "filing_number": null,
+    "company_id": 1,
+    "index_record_id": "46dd2c9f-62d7-4a8c-964a-f0c0daa5d908",
+    "termsno": "association:2117aff6-28bd-4825-840f-ddab7abe0511",
     "index_source_url": "https://tiaokuan.iachina.cn/#/index"
   },
   "documents": [

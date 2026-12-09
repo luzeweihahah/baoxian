@@ -1,13 +1,13 @@
 {
   "product": {
-    "termsno": "b78b8083-091d-49ab-86be-aadfa086e726",
     "product_id": 148,
-    "index_record_id": 147,
-    "company_id": 1,
     "company_name": "中国人寿保险股份有限公司",
     "product_name": "国寿年丰鑫生年金保险（分红型）",
     "filing_number": null,
-    "index_source_url": "https://tiaokuan.iachina.cn/#/index"
+    "company_id": 1,
+    "index_record_id": "b78b8083-091d-49ab-86be-aadfa086e726",
+    "termsno": null,
+    "index_source_url": null
   },
   "documents": [
     {

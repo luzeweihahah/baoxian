@@ -1,12 +1,12 @@
 {
   "product": {
-    "termsno": "73a43999-14fe-44f0-94ab-3f3ce764e645",
     "product_id": 331,
-    "index_record_id": 330,
-    "company_id": 1,
     "company_name": "中国人寿保险股份有限公司",
     "product_name": "国寿福泽E泰3.0两全保险（互联网专属）",
     "filing_number": null,
+    "company_id": 1,
+    "index_record_id": "73a43999-14fe-44f0-94ab-3f3ce764e645",
+    "termsno": "association:4e1aa125-0bad-4f3d-aea6-33f439f819a6",
     "index_source_url": "https://tiaokuan.iachina.cn/#/index"
   },
   "documents": [
