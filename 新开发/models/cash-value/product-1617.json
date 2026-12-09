@@ -1,0 +1,4024 @@
+{
+  "product": {
+    "termsno": "da5b7e0b-e442-4451-8074-72f9e54a912e",
+    "product_id": 1617,
+    "index_record_id": 1628,
+    "company_id": 1,
+    "company_name": "中国人寿保险股份有限公司",
+    "product_name": "国寿鑫安盈两全保险（A款）",
+    "filing_number": null,
+    "index_source_url": "https://tiaokuan.iachina.cn/#/index"
+  },
+  "documents": [
+    {
+      "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+      "layout_version": "document-content-v1",
+      "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+      "pages": [
+        3,
+        4
+      ],
+      "complete": false,
+      "document_id": 98
+    },
+    {
+      "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+      "layout_version": "mapping-input-v1",
+      "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be",
+      "pages": [
+        1
+      ],
+      "complete": false,
+      "document_id": 101
+    }
+  ],
+  "formulas": [
+    {
+      "id": 169,
+      "product_id": 1617,
+      "document_id": 98,
+      "topic": "身故保险金",
+      "title": "身故保险金给付",
+      "source_text": "一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。",
+      "definition": {
+        "unit": "CNY",
+        "result": "身故保险金",
+        "version": 1,
+        "branches": [
+          {
+            "id": "waiting_180d_disease",
+            "note": "本合同终止；该分支先于年龄分支判定，仅限疾病身故",
+            "condition": "被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故",
+            "expression": "身故保险金 = premium_paid"
+          },
+          {
+            "id": "age_before_41",
+            "condition": "被保险人于年满四十一周岁的年生效对应日前身故（不含上述等待期内疾病身故）",
+            "expression": "身故保险金 = max(1.60 × premium_paid, cash_value_at_death)"
+          },
+          {
+            "id": "age_41_to_before_61",
+            "condition": "被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身故",
+            "expression": "身故保险金 = max(1.40 × premium_paid, cash_value_at_death)"
+          },
+          {
+            "id": "age_from_61",
+            "condition": "被保险人于年满六十一周岁的年生效对应日起身故",
+            "expression": "身故保险金 = max(1.20 × premium_paid, cash_value_at_death)"
+          }
+        ],
+        "variables": [
+          {
+            "name": "premium_paid",
+            "unit": "CNY",
+            "description": "本合同所交保险费（不计利息），截止身故时点"
+          },
+          {
+            "name": "cash_value_at_death",
+            "unit": "CNY",
+            "description": "被保险人身故当时本合同的现金价值"
+          },
+          {
+            "name": "issue_age",
+            "unit": "周岁",
+            "description": "投保年龄（保单载明）"
+          },
+          {
+            "name": "attained_age",
+            "unit": "周岁",
+            "description": "被保险人身故时的到达年龄，按年生效对应日判定"
+          }
+        ],
+        "exceptions": [
+          {
+            "source": "第五条 责任免除",
+            "condition": "因第五条所列任一情形导致被保险人身故",
+            "treatment": "不承担给付身故保险金的责任，本合同终止，向投保人退还本合同的现金价值；投保人对被保险人故意杀害或伤害造成身故的，退还的现金价值作为被保险人遗产处理"
+          }
+        ],
+        "expression": "按身故时点与被保险人身故时年龄分支取值：等待期内疾病身故取所交保险费；其余情形取 所交保险费×年龄比例 与 身故当时现金价值 的较大值。",
+        "result_key": "death_benefit",
+        "unresolved": [],
+        "dependencies": [
+          {
+            "kind": "policy_input",
+            "name": "本合同所交保险费（不计利息）"
+          },
+          {
+            "kind": "policy_input",
+            "name": "投保年龄"
+          },
+          {
+            "kind": "policy_input",
+            "name": "身故日期"
+          },
+          {
+            "kind": "formula",
+            "name": "现金价值",
+            "result_key": "cash_value"
+          }
+        ],
+        "missing_inputs": [],
+        "common_formula_bindings": [
+          {
+            "id": "payout_branch",
+            "inputs": {
+              "触发事件": "被保险人身故",
+              "参与比较的金额": "所交保险费（不计利息）× 160%/140%/120% 与 身故当时现金价值",
+              "扣减及限额作用域": "无扣减，仅在两值间取大",
+              "分支顺序或互斥关系": "先判一百八十日内疾病身故，再按身故时年龄分三档，三档互斥"
+            },
+            "target": "age_before_41 / age_41_to_before_61 / age_from_61 三档取较大值",
+            "variant": "choose_amount",
+            "version": 1
+          },
+          {
+            "id": "age_basis",
+            "inputs": {
+              "年度或目标日期": "四十一周岁、六十一周岁所对应的年生效对应日",
+              "投保年龄或生日": "投保年龄（保单载明）"
+            },
+            "target": "四十一周岁、六十一周岁年生效对应日的比较",
+            "variant": "anniversary_at_age",
+            "version": 1
+          },
+          {
+            "id": "premium_paid",
+            "inputs": {
+              "缴费金额": "保单实交保险费",
+              "保额变更口径": "条款未另设减额交清等调整",
+              "确认入账时点": "截止身故时点"
+            },
+            "target": "premium_paid",
+            "variant": "actual_paid",
+            "version": 1
+          },
+          {
+            "id": "cash_value_at",
+            "inputs": {
+              "取值时点": "身故当时",
+              "现价组成与基数": "保单年度末现金价值表，年交保费基准 1,000 元",
+              "同版分段或保单数据": "现金价值表（doc 101）与保单载明现价"
+            },
+            "target": "cash_value_at_death",
+            "variant": "end_of_policy_year",
+            "version": 1
+          }
+        ]
+      },
+      "evidence": [
+        {
+          "page": 3,
+          "role": "primary",
+          "quote": "被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本",
+          "reference": {
+            "block_id": "6339f56b115ddb9ec65543b58d9e173ff2a747fd3ecc00095bf80aaa4e5848a8"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "支持等待期分支与年龄分支的判定顺序",
+          "quote": "公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合",
+          "reference": {
+            "block_id": "50b00e1bc4560f01cb32682ba043f0f7817d3ae9f52b4549498e24a6180d1deb"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "primary",
+          "quote": "1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同",
+          "reference": {
+            "block_id": "55364af33486a06f0af740750aa35902ed9d157d01924fbec5ff5b2c85c94abd"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "结果量：160% 与现价取大",
+          "quote": "所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；",
+          "reference": {
+            "block_id": "19dc11b2b95306bdc7cd1bd8e274437569bd445c681bbb867a24da052c3139d2"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "支持第二档年龄区间",
+          "quote": "2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身",
+          "reference": {
+            "block_id": "c9bad7c9b2ccd2453a20cc4de4d7ceee49f0c141e394c53d46c586faf5d8eca0"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "结果量：140%",
+          "quote": "故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较",
+          "reference": {
+            "block_id": "d1b1beb0520c1d32963c7efafcde5d11215fd9f60af660604a24bb35235eac3a"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "支持第三档年龄区间",
+          "quote": "3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同",
+          "reference": {
+            "block_id": "8f2db684814d6866489a8cef13a2d0563b42c77e4a72a36e7f195f2bae9cad27"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "结果量：120%",
+          "quote": "所交保险费（不计利息）的 120%与本合同现金价值的较大值给付身故保险金。",
+          "reference": {
+            "block_id": "9f9cbd26f21866cc6a63f9ca27f3d06358824dae82d788306c9d9b30c96ff369"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "免责条款导语",
+          "quote": "因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：",
+          "reference": {
+            "block_id": "b815de7673486e8a901d6654737ef91acf993bdf243a85a01ff760dd8ef1f4ed"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "免责后果：退还现金价值",
+          "quote": "无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的",
+          "reference": {
+            "block_id": "061d73e12f7860c0475f09e47009f25ac4c63b66562a17a82a4d609b1f9f473f"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "免责但书",
+          "quote": "现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现",
+          "reference": {
+            "block_id": "57cc6fb99f9aa83042ad4b2f56d7031f8e21783af28a1912142e85f225b2cc84"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "免责但书的后果",
+          "quote": "金价值，作为被保险人遗产处理，但法律另有规定的除外。",
+          "reference": {
+            "block_id": "ff567974b6663b50738ffa0e63712fdbbffd25be3f9383803f32ec6ec3e238c3"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        }
+      ],
+      "source_position": {
+        "page": 3,
+        "location": {
+          "block_id": "55364af33486a06f0af740750aa35902ed9d157d01924fbec5ff5b2c85c94abd"
+        },
+        "result_location": {
+          "block_id": "19dc11b2b95306bdc7cd1bd8e274437569bd445c681bbb867a24da052c3139d2"
+        }
+      },
+      "review_status": "supported",
+      "created_at": "2026-12-09T16:58:57Z",
+      "updated_at": "2026-12-09T16:58:57Z",
+      "evidence_pages": [
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "6339f56b115ddb9ec65543b58d9e173ff2a747fd3ecc00095bf80aaa4e5848a8"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "6339f56b115ddb9ec65543b58d9e173ff2a747fd3ecc00095bf80aaa4e5848a8",
+            "block_type": "paragraph",
+            "raw_text": "被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本",
+            "normalized_text": "被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本",
+            "raw_character_text": "",
+            "bounding_box": [
+              102.29,
+              361.369,
+              514.13,
+              371.929
+            ],
+            "native_bounding_box": [
+              102.29,
+              361.36895999999996,
+              514.13,
+              371.92895999999996
+            ],
+            "page_number": 3,
+            "reading_order": 16,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                102.29,
+                361.36895999999996,
+                514.13,
+                371.92895999999996
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "50b00e1bc4560f01cb32682ba043f0f7817d3ae9f52b4549498e24a6180d1deb"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "50b00e1bc4560f01cb32682ba043f0f7817d3ae9f52b4549498e24a6180d1deb",
+            "block_type": "paragraph",
+            "raw_text": "公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合",
+            "normalized_text": "公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合",
+            "raw_character_text": "",
+            "bounding_box": [
+              81.144,
+              374.809,
+              514.6971,
+              385.369
+            ],
+            "native_bounding_box": [
+              81.144,
+              374.80895999999996,
+              514.69712,
+              385.36895999999996
+            ],
+            "page_number": 3,
+            "reading_order": 17,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                81.144,
+                374.80895999999996,
+                514.69712,
+                385.36895999999996
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "55364af33486a06f0af740750aa35902ed9d157d01924fbec5ff5b2c85c94abd"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "55364af33486a06f0af740750aa35902ed9d157d01924fbec5ff5b2c85c94abd",
+            "block_type": "paragraph",
+            "raw_text": "1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同",
+            "normalized_text": "1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同",
+            "raw_character_text": "",
+            "bounding_box": [
+              102.29,
+              403.369,
+              514.3479,
+              413.929
+            ],
+            "native_bounding_box": [
+              102.29,
+              403.36895999999996,
+              514.3479199999999,
+              413.92895999999996
+            ],
+            "page_number": 3,
+            "reading_order": 19,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                102.29,
+                403.36895999999996,
+                514.3479199999999,
+                413.92895999999996
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "19dc11b2b95306bdc7cd1bd8e274437569bd445c681bbb867a24da052c3139d2"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "19dc11b2b95306bdc7cd1bd8e274437569bd445c681bbb867a24da052c3139d2",
+            "block_type": "paragraph",
+            "raw_text": "所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；",
+            "normalized_text": "所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；",
+            "raw_character_text": "",
+            "bounding_box": [
+              81.144,
+              418.969,
+              438.3256,
+              429.529
+            ],
+            "native_bounding_box": [
+              81.144,
+              418.96896,
+              438.3256,
+              429.52896
+            ],
+            "page_number": 3,
+            "reading_order": 20,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                81.144,
+                418.96896,
+                438.3256,
+                429.52896
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "c9bad7c9b2ccd2453a20cc4de4d7ceee49f0c141e394c53d46c586faf5d8eca0"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "c9bad7c9b2ccd2453a20cc4de4d7ceee49f0c141e394c53d46c586faf5d8eca0",
+            "block_type": "paragraph",
+            "raw_text": "2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身",
+            "normalized_text": "2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身",
+            "raw_character_text": "",
+            "bounding_box": [
+              102.29,
+              434.589,
+              514.441,
+              445.149
+            ],
+            "native_bounding_box": [
+              102.29,
+              434.58896,
+              514.44104,
+              445.14896
+            ],
+            "page_number": 3,
+            "reading_order": 21,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                102.29,
+                434.58896,
+                514.44104,
+                445.14896
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "d1b1beb0520c1d32963c7efafcde5d11215fd9f60af660604a24bb35235eac3a"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "d1b1beb0520c1d32963c7efafcde5d11215fd9f60af660604a24bb35235eac3a",
+            "block_type": "paragraph",
+            "raw_text": "故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较",
+            "normalized_text": "故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较",
+            "raw_character_text": "",
+            "bounding_box": [
+              81.144,
+              450.189,
+              514.25,
+              460.749
+            ],
+            "native_bounding_box": [
+              81.144,
+              450.18895999999995,
+              514.25,
+              460.74895999999995
+            ],
+            "page_number": 3,
+            "reading_order": 22,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                81.144,
+                450.18895999999995,
+                514.25,
+                460.74895999999995
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "8f2db684814d6866489a8cef13a2d0563b42c77e4a72a36e7f195f2bae9cad27"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "8f2db684814d6866489a8cef13a2d0563b42c77e4a72a36e7f195f2bae9cad27",
+            "block_type": "paragraph",
+            "raw_text": "3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同",
+            "normalized_text": "3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同",
+            "raw_character_text": "",
+            "bounding_box": [
+              102.29,
+              480.189,
+              514.3479,
+              490.749
+            ],
+            "native_bounding_box": [
+              102.29,
+              480.18895999999995,
+              514.3479199999999,
+              490.74895999999995
+            ],
+            "page_number": 3,
+            "reading_order": 24,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                102.29,
+                480.18895999999995,
+                514.3479199999999,
+                490.74895999999995
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "9f9cbd26f21866cc6a63f9ca27f3d06358824dae82d788306c9d9b30c96ff369"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "9f9cbd26f21866cc6a63f9ca27f3d06358824dae82d788306c9d9b30c96ff369",
+            "block_type": "paragraph",
+            "raw_text": "所交保险费（不计利息）的 120%与本合同现金价值的较大值给付身故保险金。",
+            "normalized_text": "所交保险费（不计利息）的 120%与本合同现金价值的较大值给付身故保险金。",
+            "raw_character_text": "",
+            "bounding_box": [
+              81.144,
+              493.869,
+              440.9656,
+              504.429
+            ],
+            "native_bounding_box": [
+              81.144,
+              493.86895999999996,
+              440.9656,
+              504.42895999999996
+            ],
+            "page_number": 3,
+            "reading_order": 25,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                81.144,
+                493.86895999999996,
+                440.9656,
+                504.42895999999996
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "b815de7673486e8a901d6654737ef91acf993bdf243a85a01ff760dd8ef1f4ed"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "b815de7673486e8a901d6654737ef91acf993bdf243a85a01ff760dd8ef1f4ed",
+            "block_type": "paragraph",
+            "raw_text": "因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：",
+            "normalized_text": "因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：",
+            "raw_character_text": "",
+            "bounding_box": [
+              102.29,
+              577.419,
+              471.4042,
+              587.979
+            ],
+            "native_bounding_box": [
+              102.29,
+              577.41896,
+              471.40424,
+              587.9789599999999
+            ],
+            "page_number": 3,
+            "reading_order": 30,
+            "parent_section_id": "e161b0b6227148db44e3fb546fe7ecc77770edc6882d2273247208056a272b4e",
+            "clause_id": "4dae96fa7f6a3efccb97941790856656f8fef5bf974a36d9587670722d8dcf7b",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                102.29,
+                577.41896,
+                471.40424,
+                587.9789599999999
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "061d73e12f7860c0475f09e47009f25ac4c63b66562a17a82a4d609b1f9f473f"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "061d73e12f7860c0475f09e47009f25ac4c63b66562a17a82a4d609b1f9f473f",
+            "block_type": "paragraph",
+            "raw_text": "无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的",
+            "normalized_text": "无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的",
+            "raw_character_text": "",
+            "bounding_box": [
+              102.29,
+              700.109,
+              513.6442,
+              710.669
+            ],
+            "native_bounding_box": [
+              102.29,
+              700.1089599999999,
+              513.64424,
+              710.66896
+            ],
+            "page_number": 3,
+            "reading_order": 39,
+            "parent_section_id": "e161b0b6227148db44e3fb546fe7ecc77770edc6882d2273247208056a272b4e",
+            "clause_id": "4dae96fa7f6a3efccb97941790856656f8fef5bf974a36d9587670722d8dcf7b",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                102.29,
+                700.1089599999999,
+                513.64424,
+                710.66896
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "57cc6fb99f9aa83042ad4b2f56d7031f8e21783af28a1912142e85f225b2cc84"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "57cc6fb99f9aa83042ad4b2f56d7031f8e21783af28a1912142e85f225b2cc84",
+            "block_type": "paragraph",
+            "raw_text": "现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现",
+            "normalized_text": "现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现",
+            "raw_character_text": "",
+            "bounding_box": [
+              81.144,
+              713.789,
+              513.3754,
+              724.349
+            ],
+            "native_bounding_box": [
+              81.144,
+              713.78896,
+              513.37536,
+              724.3489599999999
+            ],
+            "page_number": 3,
+            "reading_order": 40,
+            "parent_section_id": "e161b0b6227148db44e3fb546fe7ecc77770edc6882d2273247208056a272b4e",
+            "clause_id": "4dae96fa7f6a3efccb97941790856656f8fef5bf974a36d9587670722d8dcf7b",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                81.144,
+                713.78896,
+                513.37536,
+                724.3489599999999
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "ff567974b6663b50738ffa0e63712fdbbffd25be3f9383803f32ec6ec3e238c3"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "ff567974b6663b50738ffa0e63712fdbbffd25be3f9383803f32ec6ec3e238c3",
+            "block_type": "paragraph",
+            "raw_text": "金价值，作为被保险人遗产处理，但法律另有规定的除外。",
+            "normalized_text": "金价值，作为被保险人遗产处理，但法律另有规定的除外。",
+            "raw_character_text": "",
+            "bounding_box": [
+              81.144,
+              727.229,
+              355.2182,
+              737.789
+            ],
+            "native_bounding_box": [
+              81.144,
+              727.2289599999999,
+              355.21824,
+              737.78896
+            ],
+            "page_number": 3,
+            "reading_order": 41,
+            "parent_section_id": "e161b0b6227148db44e3fb546fe7ecc77770edc6882d2273247208056a272b4e",
+            "clause_id": "4dae96fa7f6a3efccb97941790856656f8fef5bf974a36d9587670722d8dcf7b",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                81.144,
+                727.2289599999999,
+                355.21824,
+                737.78896
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        }
+      ]
+    },
+    {
+      "id": 170,
+      "product_id": 1617,
+      "document_id": 98,
+      "topic": "满期保险金",
+      "title": "满期保险金给付",
+      "source_text": "二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本保险金额给付满期保险金。",
+      "definition": {
+        "unit": "CNY",
+        "result": "满期保险金",
+        "version": 1,
+        "branches": [
+          {
+            "id": "survive_to_maturity",
+            "note": "本合同终止",
+            "condition": "被保险人生存至本合同保险期间届满的年生效对应日",
+            "expression": "满期保险金 = sum_assured"
+          }
+        ],
+        "variables": [
+          {
+            "name": "sum_assured",
+            "unit": "CNY",
+            "description": "基本保险金额，指保险单载明的保险金额（第十一条）"
+          },
+          {
+            "name": "insurance_period_years",
+            "unit": "年",
+            "description": "保险期间，10/15/20 年，由投保时选定"
+          }
+        ],
+        "exceptions": [],
+        "expression": "满期保险金 = 基本保险金额（保单载明）",
+        "result_key": "maturity_benefit",
+        "unresolved": [],
+        "dependencies": [
+          {
+            "kind": "policy_input",
+            "name": "基本保险金额"
+          },
+          {
+            "kind": "policy_input",
+            "name": "保险期间"
+          }
+        ],
+        "missing_inputs": [],
+        "common_formula_bindings": [
+          {
+            "id": "maturity_amount",
+            "inputs": {
+              "满期事件": "保险期间届满的年生效对应日",
+              "基数或约定金额": "基本保险金额",
+              "生存和有效状态": "被保险人生存且合同有效"
+            },
+            "target": "maturity_benefit",
+            "variant": "stated_amount",
+            "version": 1
+          }
+        ]
+      },
+      "evidence": [
+        {
+          "page": 3,
+          "role": "primary",
+          "quote": "被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本",
+          "reference": {
+            "block_id": "5b4fc6b1785a203477b117d4169714c8d6a82262ed9ada25d6e51a79203e02b9"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 3,
+          "role": "结果量：基本保险金额",
+          "quote": "保险金额给付满期保险金。",
+          "reference": {
+            "block_id": "3f20194e41c1cf5aeaab8fbe074ce0d6b5909502d37cf262014389dc1f41916c"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 4,
+          "role": "变量定义",
+          "quote": "基本保险金额：指保险单载明的保险金额。",
+          "reference": {
+            "block_id": "150af47132f821353e4328fedc19a0535d1646a5ea61c2dccfddcdc30c7fd1d2"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        }
+      ],
+      "source_position": {
+        "page": 3,
+        "location": {
+          "block_id": "d4cf3fb094637267516488c1de765edc663cd4e562361571cca26b06189b8cc7"
+        },
+        "result_location": {
+          "block_id": "3f20194e41c1cf5aeaab8fbe074ce0d6b5909502d37cf262014389dc1f41916c"
+        }
+      },
+      "review_status": "supported",
+      "created_at": "2026-12-09T16:58:57Z",
+      "updated_at": "2026-12-09T16:58:57Z",
+      "evidence_pages": [
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "5b4fc6b1785a203477b117d4169714c8d6a82262ed9ada25d6e51a79203e02b9"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "5b4fc6b1785a203477b117d4169714c8d6a82262ed9ada25d6e51a79203e02b9",
+            "block_type": "paragraph",
+            "raw_text": "被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本",
+            "normalized_text": "被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本",
+            "raw_character_text": "",
+            "bounding_box": [
+              102.29,
+              522.939,
+              514.3623,
+              533.499
+            ],
+            "native_bounding_box": [
+              102.29,
+              522.93896,
+              514.36232,
+              533.4989599999999
+            ],
+            "page_number": 3,
+            "reading_order": 27,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                102.29,
+                522.93896,
+                514.36232,
+                533.4989599999999
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 3,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "3f20194e41c1cf5aeaab8fbe074ce0d6b5909502d37cf262014389dc1f41916c"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 3,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1158,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "中国人寿保险股份有限公司\n国寿鑫安盈两全保险（A 款）利益条款\n第一条 保险合同构成\n国寿鑫安盈两全保险（A款）合同（以下简称本合同）由保险单及所附国寿鑫安盈两全保险\n（A款）利益条款（以下简称本合同利益条款）、个人保险基本条款（以下简称本合同基本条款）、\n现金价值表、声明、批注、批单以及与本合同有关的投保单、复效申请书、健康声明书和其他\n书面协议共同构成。\n第二条 投保范围\n凡男性十八周岁以上、六十周岁以下，女性十八周岁以上、五十五周岁以下，身体健康者\n均可作为被保险人，由本人或对其具有保险利益的人作为投保人向本公司投保本保险。\n第三条 保险期间\n本合同的保险期间分为十年、十五年、二十年三种，投保人在投保时可选择其中一种作为\n本合同的保险期间。\n第四条 保险责任\n在本合同保险期间内，本公司承担以下保险责任：\n一、身故保险金\n被保险人于本合同生效（或最后复效）之日起一百八十日内因疾病身故，本合同终止，本\n公司按本合同所交保险费（不计利息）给付身故保险金；被保险人因前述以外情形身故，本合\n同终止，本公司按下列约定给付身故保险金：\n1．被保险人于年满四十一周岁的年生效对应日前身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的160%与本合同现金价值的较大值给付身故保险金；\n2．被保险人于年满四十一周岁的年生效对应日起至年满六十一周岁的年生效对应日前身\n故，本公司按被保险人身故当时本合同所交保险费（不计利息）的140%与本合同现金价值的较\n大值给付身故保险金；\n3．被保险人于年满六十一周岁的年生效对应日起身故，本公司按被保险人身故当时本合同\n所交保险费（不计利息）的120%与本合同现金价值的较大值给付身故保险金。\n二、满期保险金\n被保险人生存至本合同保险期间届满的年生效对应日，本合同终止，本公司按本合同基本\n保险金额给付满期保险金。\n第五条 责任免除\n因下列任何情形之一导致被保险人身故，本公司不承担给付身故保险金的责任：\n一、投保人对被保险人的故意杀害、故意伤害；\n二、被保险人故意犯罪或抗拒依法采取的刑事强制措施；\n三、被保险人在本合同成立或者本合同效力最后恢复之日起二年内自杀，但被保险人自杀\n时为无民事行为能力人的除外；\n四、被保险人服用、吸食或注射毒品；\n五、被保险人酒后驾驶、无合法有效驾驶证驾驶，或驾驶无合法有效行驶证的机动车；\n六、战争、军事冲突、暴乱或武装叛乱；\n七、核爆炸、核辐射或核污染。\n无论上述何种情形发生，导致被保险人身故，本合同终止，本公司向投保人退还本合同的\n现金价值，但投保人对被保险人故意杀害或伤害造成被保险人身故的，本公司退还本合同的现\n金价值，作为被保险人遗产处理，但法律另有规定的除外。\n第六条 保险费\n国寿鑫安盈两全保险（A款）利益条款（第一页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "3f20194e41c1cf5aeaab8fbe074ce0d6b5909502d37cf262014389dc1f41916c",
+            "block_type": "paragraph",
+            "raw_text": "保险金额给付满期保险金。",
+            "normalized_text": "保险金额给付满期保险金。",
+            "raw_character_text": "",
+            "bounding_box": [
+              81.144,
+              536.619,
+              207.3782,
+              547.179
+            ],
+            "native_bounding_box": [
+              81.144,
+              536.61896,
+              207.37824,
+              547.17896
+            ],
+            "page_number": 3,
+            "reading_order": 28,
+            "parent_section_id": "8c971f676ce72b7e0cfbb8b2567a141d6a3462b583d9eff9c002fb97e0e0a03f",
+            "clause_id": "86260a8b80d99ce7abdd8cfc9deb566ec5dcbc71dbc9661e87ac810e7fa3d7d3",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 3,
+              "native_bbox": [
+                81.144,
+                536.61896,
+                207.37824,
+                547.17896
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 4,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "150af47132f821353e4328fedc19a0535d1646a5ea61c2dccfddcdc30c7fd1d2"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 4,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1179,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "保险费的交付方式分为一次性交付和分期交付两种。分期交付方式为年交，交费期间分为\n三年和五年两种，由投保人在投保时选择。\n第七条 现金价值\n保险单所具有的价值，是指解除合同时，根据精算原理计算的、由本公司退还的那部分金\n额。保单年度末的现金价值会在保险合同上载明，保单年度内的现金价值，投保人可以向本公\n司咨询。\n第八条 保险金申请所需证明和资料\n一、申请身故保险金时，所需的证明和资料为：\n1．保险单；\n2．申请人法定身份证明；\n3．公安部门、二级以上（含二级）医院或其他相关机构出具的被保险人死亡证明；\n4．本公司要求的申请人所能提供的与确认保险事故的性质、原因等相关的其他证明和资料。\n二、申请满期保险金时，所需的证明和资料为：\n1．保险单；\n2．申请人法定身份证明。\n第九条 投保人解除合同的处理\n本合同成立后，除本合同另有约定外，投保人可以要求解除本合同。投保人要求解除本合\n同时，应填写解除合同申请书，并提交保险合同和投保人法定身份证明。\n本合同自本公司接到解除合同申请书时终止。投保人于签收保险单后十五日内要求解除本\n合同的，本公司在接到解除合同申请书之日起三十日内向投保人退还已收全部保险费。投保人\n于签收保险单十五日后要求解除本合同，本公司于接到解除合同申请书之日起三十日内向投保\n人退还本合同的现金价值。\n投保人于签收保险单十五日后解除本合同，可能会遭受一定的损失。\n本合同基本条款中“投保人解除合同的处理”事项不适用于本合同。\n第十条 附则\n一、按照个人养老金制度投保并订立本保险合同的，其相关资金往来应按个人养老金资金\n账户管理规定执行。\n二、按照个人养老金制度投保并订立本保险合同的，本合同基本条款中“借款”事项不适\n用于本合同。\n三、本合同基本条款与本合同利益条款相抵触的，以本合同利益条款为准。\n第十一条 释义\n基本保险金额：指保险单载明的保险金额。\n毒品：指中华人民共和国刑法规定的鸦片、海洛因、甲基苯丙胺（冰毒）、吗啡、大麻、可\n卡因以及国家规定管制的其他能够使人形成瘾癖的麻醉药品和精神药品，但不包括由医生开具\n并遵医嘱使用的用于治疗疾病但含有毒品成分的处方药品。\n酒后驾驶：指经检测或鉴定，发生事故时车辆驾驶人员每百毫升血液中的酒精含量达到或\n超过一定的标准，公安机关交通管理部门依据《道路交通安全法》的规定认定为饮酒后驾驶或\n醉酒后驾驶。\n无合法有效驾驶证驾驶：指下列情形之一：\n（1）没有取得驾驶资格；\n（2）驾驶与驾驶证准驾车型不相符合的车辆；\n（3）持审验不合格的驾驶证驾驶；\n（4）持学习驾驶证学习驾车时，无教练员随车指导，或不按指定时间、路线学习驾车。\n无合法有效行驶证：指下列情形之一：\n（1）机动车被依法注销登记的；\n（2）未依法按时进行或通过机动车安全技术检验。\n国寿鑫安盈两全保险（A款）利益条款（第二页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "150af47132f821353e4328fedc19a0535d1646a5ea61c2dccfddcdc30c7fd1d2",
+            "block_type": "paragraph",
+            "raw_text": "基本保险金额：指保险单载明的保险金额。",
+            "normalized_text": "基本保险金额：指保险单载明的保险金额。",
+            "raw_character_text": "",
+            "bounding_box": [
+              102.29,
+              564.939,
+              301.9814,
+              575.499
+            ],
+            "native_bounding_box": [
+              102.29,
+              564.93896,
+              301.98136000000005,
+              575.4989599999999
+            ],
+            "page_number": 4,
+            "reading_order": 31,
+            "parent_section_id": "1b6d5623c2fa1cef85d49ff5eeab63648ca7b75aa9e32a96a31511fcab1d489f",
+            "clause_id": "24f38a7133869adcfe0ca1d22a1bb55321437d01ccf65f2596dca7b4b3e31fa8",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 4,
+              "native_bbox": [
+                102.29,
+                564.93896,
+                301.98136000000005,
+                575.4989599999999
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        }
+      ]
+    },
+    {
+      "id": 171,
+      "product_id": 1617,
+      "document_id": 98,
+      "topic": "现金价值",
+      "title": "保单年度末现金价值查表及拟合",
+      "source_text": "第七条 现金价值\n保险单所具有的价值，是指解除合同时，根据精算原理计算的、由本公司退还的那部分金额。保单年度末的现金价值会在保险合同上载明，保单年度内的现金价值，投保人可以向本公司咨询。",
+      "definition": {
+        "unit": "CNY",
+        "result": "保单年度末现金价值",
+        "lookups": [
+          {
+            "name": "现金价值表示例",
+            "unit": "CNY",
+            "basis": "1000",
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+            "dimensions": [
+              "sex",
+              "issue_age",
+              "payment_years",
+              "insurance_period_years",
+              "policy_year"
+            ],
+            "denominator": "annual_premium",
+            "document_id": 101,
+            "input_quantity": "保单年度末",
+            "applicable_branch": "table_lookup / fit_male_pay5_period15"
+          }
+        ],
+        "version": 1,
+        "branches": [
+          {
+            "id": "table_lookup",
+            "note": "全部已印制的性别/年龄/交费期间/保险期间组合按原表取值，保单年度末为取值时点",
+            "condition": "保险单载明本条件的现金价值表",
+            "expression": "现金价值 = 原表值 × annual_premium ÷ 1000"
+          },
+          {
+            "id": "fit_male_pay5_period15",
+            "note": "回验通过的保留点为第 6、8、12、14 保单年度，全部 within_tolerance，见 definition.cash_value_checks",
+            "knots": [
+              {
+                "value": 525,
+                "policy_year": 1
+              },
+              {
+                "value": 1232,
+                "policy_year": 2
+              },
+              {
+                "value": 2013,
+                "policy_year": 3
+              },
+              {
+                "value": 2958,
+                "policy_year": 4
+              },
+              {
+                "value": 3994,
+                "policy_year": 5
+              },
+              {
+                "value": 4148,
+                "policy_year": 6
+              },
+              {
+                "value": 4308,
+                "policy_year": 7
+              },
+              {
+                "value": 4474,
+                "policy_year": 8
+              },
+              {
+                "value": 4647,
+                "policy_year": 9
+              },
+              {
+                "value": 4827,
+                "policy_year": 10
+              },
+              {
+                "value": 5014,
+                "policy_year": 11
+              },
+              {
+                "value": 5208,
+                "policy_year": 12
+              },
+              {
+                "value": 5410,
+                "policy_year": 13
+              },
+              {
+                "value": 5621,
+                "policy_year": 14
+              },
+              {
+                "value": 5841,
+                "policy_year": 15
+              }
+            ],
+            "condition": "sex=male, issue_age=40, payment_years=5, insurance_period_years=15, policy_year 为 1–15 的整数",
+            "expression": "对整数保单年度节点做一维分段线性插值后乘 annual_premium ÷ 1000"
+          }
+        ],
+        "variables": [
+          {
+            "name": "sex",
+            "description": "male / female"
+          },
+          {
+            "name": "issue_age",
+            "unit": "周岁",
+            "description": "投保年龄，男 18–60、女 18–55"
+          },
+          {
+            "name": "payment_years",
+            "unit": "年",
+            "description": "交费期间，3 或 5；一次性交费按任务口径记 0"
+          },
+          {
+            "name": "insurance_period_years",
+            "unit": "年",
+            "description": "保险期间，10/15/20"
+          },
+          {
+            "name": "policy_year",
+            "unit": "年",
+            "description": "整数保单年度末"
+          },
+          {
+            "name": "annual_premium",
+            "unit": "CNY",
+            "description": "年交保险费；原表以年交 1,000 元保险费为列示基准"
+          }
+        ],
+        "exceptions": [
+          {
+            "condition": "保单年度内（保单年度末以外的时点）",
+            "treatment": "条款不给出年度内数值，保单年度内的现金价值由投保人向本公司咨询取得"
+          }
+        ],
+        "expression": "现金价值 = 原表值(sex, issue_age, payment_years, insurance_period_years, policy_year) × 实际年交保险费 ÷ 1,000",
+        "result_key": "cash_value",
+        "unresolved": [
+          {
+            "item": "第 2、3 保单年度的二年度间隔插值超出 0.5% 容差（fit_id 2 残差 37 元、fit_id 3 残差 82 元）",
+            "reason": "第 1–5 保单年度曲线强凸，相邻节点间非线性",
+            "treatment": "第 1–4 年度必须逐年保留原表节点，不得跨年插值；上述两个回验未纳入提交的 cash_value_fit_ids"
+          }
+        ],
+        "dependencies": [
+          {
+            "kind": "policy_input",
+            "name": "年交保险费"
+          }
+        ],
+        "missing_inputs": [],
+        "cash_value_checks": [
+          {
+            "axis": "policy_year",
+            "knots": [
+              {
+                "value": "525",
+                "source": {
+                  "row": 3,
+                  "bbox": [
+                    309.22474000000005,
+                    109.57859666666666,
+                    564.42474,
+                    123.87193000000002
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "1"
+              },
+              {
+                "value": "1232",
+                "source": {
+                  "row": 4,
+                  "bbox": [
+                    309.22474000000005,
+                    123.87193000000002,
+                    564.42474,
+                    138.14193333333336
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "2"
+              },
+              {
+                "value": "2013",
+                "source": {
+                  "row": 5,
+                  "bbox": [
+                    309.22474000000005,
+                    138.14193333333336,
+                    564.42474,
+                    152.42192666666668
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "3"
+              },
+              {
+                "value": "2958",
+                "source": {
+                  "row": 6,
+                  "bbox": [
+                    309.22474000000005,
+                    152.42192666666668,
+                    564.42474,
+                    166.69192666666666
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "4"
+              },
+              {
+                "value": "3994",
+                "source": {
+                  "row": 7,
+                  "bbox": [
+                    309.22474000000005,
+                    166.69192666666666,
+                    564.42474,
+                    180.9685933333333
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "5"
+              },
+              {
+                "value": "4148",
+                "source": {
+                  "row": 8,
+                  "bbox": [
+                    309.22474000000005,
+                    180.9685933333333,
+                    564.42474,
+                    195.24193333333335
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "6"
+              },
+              {
+                "value": "4308",
+                "source": {
+                  "row": 9,
+                  "bbox": [
+                    309.22474000000005,
+                    195.24193333333335,
+                    564.42474,
+                    209.51193333333336
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "7"
+              },
+              {
+                "value": "4647",
+                "source": {
+                  "row": 11,
+                  "bbox": [
+                    309.22474000000005,
+                    223.79192666666663,
+                    564.42474,
+                    238.06192666666664
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "9"
+              },
+              {
+                "value": "4827",
+                "source": {
+                  "row": 12,
+                  "bbox": [
+                    309.22474000000005,
+                    238.06192666666664,
+                    564.42474,
+                    252.33192666666665
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "10"
+              },
+              {
+                "value": "5014",
+                "source": {
+                  "row": 13,
+                  "bbox": [
+                    309.22474000000005,
+                    252.33192666666665,
+                    564.42474,
+                    266.6119266666667
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "11"
+              },
+              {
+                "value": "5208",
+                "source": {
+                  "row": 14,
+                  "bbox": [
+                    309.22474000000005,
+                    266.6119266666667,
+                    564.42474,
+                    280.90192666666667
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "12"
+              },
+              {
+                "value": "5410",
+                "source": {
+                  "row": 15,
+                  "bbox": [
+                    309.22474000000005,
+                    280.90192666666667,
+                    564.42474,
+                    295.17859333333337
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "13"
+              },
+              {
+                "value": "5621",
+                "source": {
+                  "row": 16,
+                  "bbox": [
+                    309.22474000000005,
+                    295.17859333333337,
+                    564.42474,
+                    309.4519266666667
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "14"
+              },
+              {
+                "value": "5841",
+                "source": {
+                  "row": 17,
+                  "bbox": [
+                    309.22474000000005,
+                    309.4519266666667,
+                    564.42474,
+                    323.72193666666664
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "axis_value": "15"
+              }
+            ],
+            "checks": [
+              {
+                "raw": "4,474",
+                "actual": "4474",
+                "source": {
+                  "row": 10,
+                  "bbox": [
+                    309.22474000000005,
+                    209.51193333333336,
+                    564.42474,
+                    223.79192666666663
+                  ],
+                  "page": 1,
+                  "column": 1,
+                  "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                },
+                "bracket": [
+                  "7",
+                  "9"
+                ],
+                "residual": "3.5",
+                "predicted": "4477.5",
+                "axis_value": "8",
+                "relative_error": "0.0007822977201609298167188198480107287"
+              }
+            ],
+            "fit_id": 1,
+            "method": "piecewise_linear_interpolation",
+            "status": "within_tolerance",
+            "measure": {
+              "unit": "CNY",
+              "basis": "1000",
+              "quantity": "cash_value",
+              "denominator": "annual_premium"
+            },
+            "segment": "segment-1",
+            "fit_range": [
+              "1",
+              "15"
+            ],
+            "conditions": {
+              "sex": "male",
+              "issue_age": 40,
+              "payment_years": 5,
+              "insurance_period_years": 15
+            },
+            "document_id": 101,
+            "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be",
+            "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+            "normalization_id": 1,
+            "normalization_ids": [
+              1
+            ],
+            "absolute_tolerance": "22.37",
+            "max_absolute_error": "3.5"
+          }
+        ],
+        "common_formula_bindings": [
+          {
+            "id": "cash_value_at",
+            "inputs": {
+              "取值时点": "保单年度末",
+              "现价组成与基数": "年交 1,000 元保险费基准，CNY",
+              "同版分段或保单数据": "doc 101 现金价值表示例，normalization_id 1"
+            },
+            "target": "cash_value",
+            "variant": "end_of_policy_year",
+            "version": 1
+          }
+        ]
+      },
+      "evidence": [
+        {
+          "page": 4,
+          "role": "primary",
+          "quote": "保险单所具有的价值，是指解除合同时，根据精算原理计算的、由本公司退还的那部分金",
+          "reference": {
+            "block_id": "0b6b9b5839f734126ed903f80d16ea36c48d1b847a1801b30f8593e2732c57d1"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 4,
+          "role": "primary：取值时点与查表依据",
+          "quote": "额。保单年度末的现金价值会在保险合同上载明，保单年度内的现金价值，投保人可以向本公",
+          "reference": {
+            "block_id": "6a708c90bf026f3e3ebc56720beddfba7ffef6b98e43f5498265a9e88f2ee52b"
+          },
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "document_id": 98,
+          "layout_sha256": "b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767",
+          "source_sha256": "8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e",
+          "layout_version": "document-content-v1"
+        },
+        {
+          "page": 1,
+          "role": "表格条件与计价基准",
+          "quote": "国寿鑫安盈两全保险（A款）现金价值表示例 / （男性、投保年龄40周岁、保险期间15年、交费期间5年、年交1,000元保险费）",
+          "reference": {
+            "rows": [
+              0,
+              2
+            ],
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+          },
+          "layout_key": "formula-layouts/v1/1617/101/1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407/77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be.json",
+          "document_id": 101,
+          "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be",
+          "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+          "layout_version": "mapping-input-v1"
+        },
+        {
+          "page": 1,
+          "role": "拟合训练与保留点原值",
+          "quote": "保单年度末 / 现金价值：1→525、2→1,232、3→2,013、4→2,958、5→3,994、6→4,148、7→4,308、8→4,474、9→4,647、10→4,827、11→5,014、12→5,208、13→5,410、14→5,621、15→5,841",
+          "reference": {
+            "rows": [
+              3,
+              18
+            ],
+            "columns": [
+              0,
+              2
+            ],
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+          },
+          "layout_key": "formula-layouts/v1/1617/101/1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407/77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be.json",
+          "document_id": 101,
+          "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be",
+          "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+          "layout_version": "mapping-input-v1"
+        }
+      ],
+      "source_position": {
+        "page": 4,
+        "location": {
+          "block_id": "6a708c90bf026f3e3ebc56720beddfba7ffef6b98e43f5498265a9e88f2ee52b"
+        },
+        "result_location": {
+          "block_id": "6a708c90bf026f3e3ebc56720beddfba7ffef6b98e43f5498265a9e88f2ee52b",
+          "reference": "保单年度末的现金价值会在保险合同上载明"
+        }
+      },
+      "review_status": "supported",
+      "created_at": "2026-12-09T16:58:57Z",
+      "updated_at": "2026-12-10T00:58:58Z",
+      "evidence_pages": [
+        {
+          "document_id": 98,
+          "page_number": 4,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "0b6b9b5839f734126ed903f80d16ea36c48d1b847a1801b30f8593e2732c57d1"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 4,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1179,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "保险费的交付方式分为一次性交付和分期交付两种。分期交付方式为年交，交费期间分为\n三年和五年两种，由投保人在投保时选择。\n第七条 现金价值\n保险单所具有的价值，是指解除合同时，根据精算原理计算的、由本公司退还的那部分金\n额。保单年度末的现金价值会在保险合同上载明，保单年度内的现金价值，投保人可以向本公\n司咨询。\n第八条 保险金申请所需证明和资料\n一、申请身故保险金时，所需的证明和资料为：\n1．保险单；\n2．申请人法定身份证明；\n3．公安部门、二级以上（含二级）医院或其他相关机构出具的被保险人死亡证明；\n4．本公司要求的申请人所能提供的与确认保险事故的性质、原因等相关的其他证明和资料。\n二、申请满期保险金时，所需的证明和资料为：\n1．保险单；\n2．申请人法定身份证明。\n第九条 投保人解除合同的处理\n本合同成立后，除本合同另有约定外，投保人可以要求解除本合同。投保人要求解除本合\n同时，应填写解除合同申请书，并提交保险合同和投保人法定身份证明。\n本合同自本公司接到解除合同申请书时终止。投保人于签收保险单后十五日内要求解除本\n合同的，本公司在接到解除合同申请书之日起三十日内向投保人退还已收全部保险费。投保人\n于签收保险单十五日后要求解除本合同，本公司于接到解除合同申请书之日起三十日内向投保\n人退还本合同的现金价值。\n投保人于签收保险单十五日后解除本合同，可能会遭受一定的损失。\n本合同基本条款中“投保人解除合同的处理”事项不适用于本合同。\n第十条 附则\n一、按照个人养老金制度投保并订立本保险合同的，其相关资金往来应按个人养老金资金\n账户管理规定执行。\n二、按照个人养老金制度投保并订立本保险合同的，本合同基本条款中“借款”事项不适\n用于本合同。\n三、本合同基本条款与本合同利益条款相抵触的，以本合同利益条款为准。\n第十一条 释义\n基本保险金额：指保险单载明的保险金额。\n毒品：指中华人民共和国刑法规定的鸦片、海洛因、甲基苯丙胺（冰毒）、吗啡、大麻、可\n卡因以及国家规定管制的其他能够使人形成瘾癖的麻醉药品和精神药品，但不包括由医生开具\n并遵医嘱使用的用于治疗疾病但含有毒品成分的处方药品。\n酒后驾驶：指经检测或鉴定，发生事故时车辆驾驶人员每百毫升血液中的酒精含量达到或\n超过一定的标准，公安机关交通管理部门依据《道路交通安全法》的规定认定为饮酒后驾驶或\n醉酒后驾驶。\n无合法有效驾驶证驾驶：指下列情形之一：\n（1）没有取得驾驶资格；\n（2）驾驶与驾驶证准驾车型不相符合的车辆；\n（3）持审验不合格的驾驶证驾驶；\n（4）持学习驾驶证学习驾车时，无教练员随车指导，或不按指定时间、路线学习驾车。\n无合法有效行驶证：指下列情形之一：\n（1）机动车被依法注销登记的；\n（2）未依法按时进行或通过机动车安全技术检验。\n国寿鑫安盈两全保险（A款）利益条款（第二页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "0b6b9b5839f734126ed903f80d16ea36c48d1b847a1801b30f8593e2732c57d1",
+            "block_type": "paragraph",
+            "raw_text": "保险单所具有的价值，是指解除合同时，根据精算原理计算的、由本公司退还的那部分金",
+            "normalized_text": "保险单所具有的价值，是指解除合同时，根据精算原理计算的、由本公司退还的那部分金",
+            "raw_character_text": "",
+            "bounding_box": [
+              102.29,
+              127.779,
+              512.11,
+              138.339
+            ],
+            "native_bounding_box": [
+              102.29,
+              127.77895999999987,
+              512.11,
+              138.33895999999993
+            ],
+            "page_number": 4,
+            "reading_order": 3,
+            "parent_section_id": "019b3e860661e290814f7e8e228ea3f7748002f117a4f46ba8e1b45df12d4fcc",
+            "clause_id": "79e2d2bd2fdff13de878e05ce57be3bdd8fed1212f3c7dfab0e90f1bf2b7e25b",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 4,
+              "native_bbox": [
+                102.29,
+                127.77895999999987,
+                512.11,
+                138.33895999999993
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 98,
+          "page_number": 4,
+          "layout_key": "formula-layouts/v1/1617/98/8201a69f92f0eb2cdf05944bfabf831023b3cb01330aab22e7b18948fc265d3e/b5b23674d7d7f3d84cc08c8e3085203365c4eed7303cded8c9870d52de866767.json",
+          "reference": {
+            "block_id": "6a708c90bf026f3e3ebc56720beddfba7ffef6b98e43f5498265a9e88f2ee52b"
+          },
+          "status": "read",
+          "page": {
+            "page_number": 4,
+            "width": 595.2,
+            "height": 841.92,
+            "rotation": 0,
+            "media_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "crop_box_pdf": [
+              0.0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_page_bbox": [
+              0,
+              0.0,
+              595.2,
+              841.92
+            ],
+            "native_to_standard": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              -0.0
+            ],
+            "coordinate_system": "unrotated_mediabox_top_left_points",
+            "content_type": "native",
+            "layout_flags": [],
+            "character_count": 1179,
+            "image_resource_detection_error": null,
+            "missing_image_bounds": 0,
+            "image_resource_keys": [],
+            "image_coverage_upper_bound": 0.0,
+            "suspicious_char_ratio": 0.0,
+            "review_reasons": [],
+            "route": "layout_native",
+            "raw_text": "保险费的交付方式分为一次性交付和分期交付两种。分期交付方式为年交，交费期间分为\n三年和五年两种，由投保人在投保时选择。\n第七条 现金价值\n保险单所具有的价值，是指解除合同时，根据精算原理计算的、由本公司退还的那部分金\n额。保单年度末的现金价值会在保险合同上载明，保单年度内的现金价值，投保人可以向本公\n司咨询。\n第八条 保险金申请所需证明和资料\n一、申请身故保险金时，所需的证明和资料为：\n1．保险单；\n2．申请人法定身份证明；\n3．公安部门、二级以上（含二级）医院或其他相关机构出具的被保险人死亡证明；\n4．本公司要求的申请人所能提供的与确认保险事故的性质、原因等相关的其他证明和资料。\n二、申请满期保险金时，所需的证明和资料为：\n1．保险单；\n2．申请人法定身份证明。\n第九条 投保人解除合同的处理\n本合同成立后，除本合同另有约定外，投保人可以要求解除本合同。投保人要求解除本合\n同时，应填写解除合同申请书，并提交保险合同和投保人法定身份证明。\n本合同自本公司接到解除合同申请书时终止。投保人于签收保险单后十五日内要求解除本\n合同的，本公司在接到解除合同申请书之日起三十日内向投保人退还已收全部保险费。投保人\n于签收保险单十五日后要求解除本合同，本公司于接到解除合同申请书之日起三十日内向投保\n人退还本合同的现金价值。\n投保人于签收保险单十五日后解除本合同，可能会遭受一定的损失。\n本合同基本条款中“投保人解除合同的处理”事项不适用于本合同。\n第十条 附则\n一、按照个人养老金制度投保并订立本保险合同的，其相关资金往来应按个人养老金资金\n账户管理规定执行。\n二、按照个人养老金制度投保并订立本保险合同的，本合同基本条款中“借款”事项不适\n用于本合同。\n三、本合同基本条款与本合同利益条款相抵触的，以本合同利益条款为准。\n第十一条 释义\n基本保险金额：指保险单载明的保险金额。\n毒品：指中华人民共和国刑法规定的鸦片、海洛因、甲基苯丙胺（冰毒）、吗啡、大麻、可\n卡因以及国家规定管制的其他能够使人形成瘾癖的麻醉药品和精神药品，但不包括由医生开具\n并遵医嘱使用的用于治疗疾病但含有毒品成分的处方药品。\n酒后驾驶：指经检测或鉴定，发生事故时车辆驾驶人员每百毫升血液中的酒精含量达到或\n超过一定的标准，公安机关交通管理部门依据《道路交通安全法》的规定认定为饮酒后驾驶或\n醉酒后驾驶。\n无合法有效驾驶证驾驶：指下列情形之一：\n（1）没有取得驾驶资格；\n（2）驾驶与驾驶证准驾车型不相符合的车辆；\n（3）持审验不合格的驾驶证驾驶；\n（4）持学习驾驶证学习驾车时，无教练员随车指导，或不按指定时间、路线学习驾车。\n无合法有效行驶证：指下列情形之一：\n（1）机动车被依法注销登记的；\n（2）未依法按时进行或通过机动车安全技术检验。\n国寿鑫安盈两全保险（A款）利益条款（第二页）",
+            "status": "completed",
+            "error": null,
+            "layout_method": "whitespace_xy_cut",
+            "table_count": 0
+          },
+          "entry": {
+            "block_id": "6a708c90bf026f3e3ebc56720beddfba7ffef6b98e43f5498265a9e88f2ee52b",
+            "block_type": "paragraph",
+            "raw_text": "额。保单年度末的现金价值会在保险合同上载明，保单年度内的现金价值，投保人可以向本公",
+            "normalized_text": "额。保单年度末的现金价值会在保险合同上载明，保单年度内的现金价值，投保人可以向本公",
+            "raw_character_text": "",
+            "bounding_box": [
+              81.144,
+              141.459,
+              511.6752,
+              152.019
+            ],
+            "native_bounding_box": [
+              81.144,
+              141.45895999999993,
+              511.67519999999996,
+              152.01896
+            ],
+            "page_number": 4,
+            "reading_order": 4,
+            "parent_section_id": "019b3e860661e290814f7e8e228ea3f7748002f117a4f46ba8e1b45df12d4fcc",
+            "clause_id": "79e2d2bd2fdff13de878e05ce57be3bdd8fed1212f3c7dfab0e90f1bf2b7e25b",
+            "extraction_method": "pdfplumber_xy_cut_words",
+            "extraction_confidence": null,
+            "original_reference": {
+              "page_number": 4,
+              "native_bbox": [
+                81.144,
+                141.45895999999993,
+                511.67519999999996,
+                152.01896
+              ],
+              "extraction_scope": "native_text_line",
+              "document_id": 98,
+              "document_version_id": "b42e1c6626ed1ebe9914ebe9a64b3e6c742c3dc9dd340396538bb282a35e63bf"
+            },
+            "cleaning_changes": []
+          }
+        },
+        {
+          "document_id": 101,
+          "page_number": 1,
+          "layout_key": "formula-layouts/v1/1617/101/1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407/77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be.json",
+          "reference": {
+            "rows": [
+              0,
+              2
+            ],
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+          },
+          "status": "read",
+          "page": {
+            "page": 1,
+            "width": 626.65,
+            "height": 886.23,
+            "rotation": 0
+          },
+          "entry": {
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+            "page": 1,
+            "bbox": [
+              53.99973666666667,
+              56.90192999999999,
+              564.42474,
+              323.72193666666664
+            ],
+            "row_count": 18,
+            "column_count": 2,
+            "x_edges": [
+              53.99973666666667,
+              309.22474000000005,
+              564.42474
+            ],
+            "y_edges": [
+              56.90192999999999,
+              76.10192666666671,
+              95.30193000000001,
+              109.57859666666666,
+              123.87193000000002,
+              138.14193333333336,
+              152.42192666666668,
+              166.69192666666666,
+              180.9685933333333,
+              195.24193333333338,
+              209.51193333333336,
+              223.79192666666665,
+              238.06192666666666,
+              252.33192666666665,
+              266.6119266666667,
+              280.90192666666667,
+              295.17859333333337,
+              309.4519266666667,
+              323.72193666666664
+            ],
+            "header_rows": [
+              0
+            ],
+            "continuation_of": null,
+            "structure_status": "complete",
+            "grid": [
+              [
+                [
+                  "国寿鑫安盈两全保险（A款）现金价值表示例",
+                  1,
+                  2
+                ],
+                -1
+              ],
+              [
+                [
+                  "（男性、投保年龄40周岁、保险期间15年、交费期间5年、年交1,000元保险费）",
+                  1,
+                  2
+                ],
+                -1
+              ],
+              [
+                [
+                  "保单年度末",
+                  1,
+                  1
+                ],
+                [
+                  "现金价值",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "1",
+                  1,
+                  1
+                ],
+                [
+                  "525",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "2",
+                  1,
+                  1
+                ],
+                [
+                  "1,232",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "3",
+                  1,
+                  1
+                ],
+                [
+                  "2,013",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "4",
+                  1,
+                  1
+                ],
+                [
+                  "2,958",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "5",
+                  1,
+                  1
+                ],
+                [
+                  "3,994",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "6",
+                  1,
+                  1
+                ],
+                [
+                  "4,148",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "7",
+                  1,
+                  1
+                ],
+                [
+                  "4,308",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "8",
+                  1,
+                  1
+                ],
+                [
+                  "4,474",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "9",
+                  1,
+                  1
+                ],
+                [
+                  "4,647",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "10",
+                  1,
+                  1
+                ],
+                [
+                  "4,827",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "11",
+                  1,
+                  1
+                ],
+                [
+                  "5,014",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "12",
+                  1,
+                  1
+                ],
+                [
+                  "5,208",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "13",
+                  1,
+                  1
+                ],
+                [
+                  "5,410",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "14",
+                  1,
+                  1
+                ],
+                [
+                  "5,621",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "15",
+                  1,
+                  1
+                ],
+                [
+                  "5,841",
+                  1,
+                  1
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "document_id": 101,
+          "page_number": 1,
+          "layout_key": "formula-layouts/v1/1617/101/1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407/77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be.json",
+          "reference": {
+            "rows": [
+              3,
+              18
+            ],
+            "columns": [
+              0,
+              2
+            ],
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+          },
+          "status": "read",
+          "page": {
+            "page": 1,
+            "width": 626.65,
+            "height": 886.23,
+            "rotation": 0
+          },
+          "entry": {
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+            "page": 1,
+            "bbox": [
+              53.99973666666667,
+              56.90192999999999,
+              564.42474,
+              323.72193666666664
+            ],
+            "row_count": 18,
+            "column_count": 2,
+            "x_edges": [
+              53.99973666666667,
+              309.22474000000005,
+              564.42474
+            ],
+            "y_edges": [
+              56.90192999999999,
+              76.10192666666671,
+              95.30193000000001,
+              109.57859666666666,
+              123.87193000000002,
+              138.14193333333336,
+              152.42192666666668,
+              166.69192666666666,
+              180.9685933333333,
+              195.24193333333338,
+              209.51193333333336,
+              223.79192666666665,
+              238.06192666666666,
+              252.33192666666665,
+              266.6119266666667,
+              280.90192666666667,
+              295.17859333333337,
+              309.4519266666667,
+              323.72193666666664
+            ],
+            "header_rows": [
+              0
+            ],
+            "continuation_of": null,
+            "structure_status": "complete",
+            "grid": [
+              [
+                [
+                  "国寿鑫安盈两全保险（A款）现金价值表示例",
+                  1,
+                  2
+                ],
+                -1
+              ],
+              [
+                [
+                  "（男性、投保年龄40周岁、保险期间15年、交费期间5年、年交1,000元保险费）",
+                  1,
+                  2
+                ],
+                -1
+              ],
+              [
+                [
+                  "保单年度末",
+                  1,
+                  1
+                ],
+                [
+                  "现金价值",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "1",
+                  1,
+                  1
+                ],
+                [
+                  "525",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "2",
+                  1,
+                  1
+                ],
+                [
+                  "1,232",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "3",
+                  1,
+                  1
+                ],
+                [
+                  "2,013",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "4",
+                  1,
+                  1
+                ],
+                [
+                  "2,958",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "5",
+                  1,
+                  1
+                ],
+                [
+                  "3,994",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "6",
+                  1,
+                  1
+                ],
+                [
+                  "4,148",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "7",
+                  1,
+                  1
+                ],
+                [
+                  "4,308",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "8",
+                  1,
+                  1
+                ],
+                [
+                  "4,474",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "9",
+                  1,
+                  1
+                ],
+                [
+                  "4,647",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "10",
+                  1,
+                  1
+                ],
+                [
+                  "4,827",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "11",
+                  1,
+                  1
+                ],
+                [
+                  "5,014",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "12",
+                  1,
+                  1
+                ],
+                [
+                  "5,208",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "13",
+                  1,
+                  1
+                ],
+                [
+                  "5,410",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "14",
+                  1,
+                  1
+                ],
+                [
+                  "5,621",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "15",
+                  1,
+                  1
+                ],
+                [
+                  "5,841",
+                  1,
+                  1
+                ]
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 186,
+      "product_id": 1617,
+      "document_id": 101,
+      "topic": "external_cash_value_fit",
+      "title": "现金价值模型（原格回退）",
+      "source_text": "由已验证的分段线性回验生成的年度末现价模型，按原表格值返回。",
+      "definition": {
+        "kind": "cash_value_model",
+        "tables": {
+          "现金价值|男|5年交|15年": {
+            "sex": "男",
+            "page": 1,
+            "unit": "CNY",
+            "basis": {
+              "amount": "1000",
+              "denominator": "annual_premium"
+            },
+            "blanks": {},
+            "domain": {
+              "40": [
+                [
+                  1,
+                  15
+                ]
+              ]
+            },
+            "source": {
+              "row": 3,
+              "bbox": [
+                309.22474000000005,
+                109.57859666666666,
+                564.42474,
+                123.87193000000002
+              ],
+              "page": 1,
+              "column": 1,
+              "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+            },
+            "timing": "year_end",
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+            "parameters": {
+              "charts": []
+            },
+            "table_type": "现金价值",
+            "zero_cells": {},
+            "calculation": "sliced_polynomial",
+            "payment_mode": "annual",
+            "payment_years": 5,
+            "original_cells": {
+              "40,1": {
+                "row": 3,
+                "bbox": [
+                  309.22474000000005,
+                  109.57859666666666,
+                  564.42474,
+                  123.87193000000002
+                ],
+                "page": 1,
+                "value": "525",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,2": {
+                "row": 4,
+                "bbox": [
+                  309.22474000000005,
+                  123.87193000000002,
+                  564.42474,
+                  138.14193333333336
+                ],
+                "page": 1,
+                "value": "1232",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,3": {
+                "row": 5,
+                "bbox": [
+                  309.22474000000005,
+                  138.14193333333336,
+                  564.42474,
+                  152.42192666666668
+                ],
+                "page": 1,
+                "value": "2013",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,4": {
+                "row": 6,
+                "bbox": [
+                  309.22474000000005,
+                  152.42192666666668,
+                  564.42474,
+                  166.69192666666666
+                ],
+                "page": 1,
+                "value": "2958",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,5": {
+                "row": 7,
+                "bbox": [
+                  309.22474000000005,
+                  166.69192666666666,
+                  564.42474,
+                  180.9685933333333
+                ],
+                "page": 1,
+                "value": "3994",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,6": {
+                "row": 8,
+                "bbox": [
+                  309.22474000000005,
+                  180.9685933333333,
+                  564.42474,
+                  195.24193333333335
+                ],
+                "page": 1,
+                "value": "4148",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,7": {
+                "row": 9,
+                "bbox": [
+                  309.22474000000005,
+                  195.24193333333335,
+                  564.42474,
+                  209.51193333333336
+                ],
+                "page": 1,
+                "value": "4308",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,8": {
+                "row": 10,
+                "bbox": [
+                  309.22474000000005,
+                  209.51193333333336,
+                  564.42474,
+                  223.79192666666663
+                ],
+                "page": 1,
+                "value": "4474",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,9": {
+                "row": 11,
+                "bbox": [
+                  309.22474000000005,
+                  223.79192666666663,
+                  564.42474,
+                  238.06192666666664
+                ],
+                "page": 1,
+                "value": "4647",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,10": {
+                "row": 12,
+                "bbox": [
+                  309.22474000000005,
+                  238.06192666666664,
+                  564.42474,
+                  252.33192666666665
+                ],
+                "page": 1,
+                "value": "4827",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,11": {
+                "row": 13,
+                "bbox": [
+                  309.22474000000005,
+                  252.33192666666665,
+                  564.42474,
+                  266.6119266666667
+                ],
+                "page": 1,
+                "value": "5014",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,12": {
+                "row": 14,
+                "bbox": [
+                  309.22474000000005,
+                  266.6119266666667,
+                  564.42474,
+                  280.90192666666667
+                ],
+                "page": 1,
+                "value": "5208",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,13": {
+                "row": 15,
+                "bbox": [
+                  309.22474000000005,
+                  280.90192666666667,
+                  564.42474,
+                  295.17859333333337
+                ],
+                "page": 1,
+                "value": "5410",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,14": {
+                "row": 16,
+                "bbox": [
+                  309.22474000000005,
+                  295.17859333333337,
+                  564.42474,
+                  309.4519266666667
+                ],
+                "page": 1,
+                "value": "5621",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              },
+              "40,15": {
+                "row": 17,
+                "bbox": [
+                  309.22474000000005,
+                  309.4519266666667,
+                  564.42474,
+                  323.72193666666664
+                ],
+                "page": 1,
+                "value": "5841",
+                "column": 1,
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+              }
+            },
+            "rate_conditions": {}
+          }
+        },
+        "version": 1,
+        "tolerance": {
+          "absolute_tolerance": "22.37",
+          "relative_tolerance": "0.005"
+        },
+        "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be",
+        "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+        "parameter_sha256": "b7940e6f3e6e8c8a5280f653ae47ed9bca88922e3dd3c12b58bf6ff6a60e2739"
+      },
+      "evidence": [
+        {
+          "page": 1,
+          "role": "primary",
+          "quote": "国寿鑫安盈两全保险（A款）现金价值表示例 / （男性、投保年龄40周岁、保险期间15年、交费期间5年、年交1,000元保险费）",
+          "reference": {
+            "rows": [
+              0,
+              2
+            ],
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+          },
+          "layout_key": "formula-layouts/v1/1617/101/1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407/77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be.json",
+          "document_id": 101,
+          "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be",
+          "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+          "layout_version": "mapping-input-v1"
+        },
+        {
+          "page": 1,
+          "role": "拟合训练与保留点原值",
+          "quote": "保单年度末 / 现金价值：1→525、2→1,232、3→2,013、4→2,958、5→3,994、6→4,148、7→4,308、8→4,474、9→4,647、10→4,827、11→5,014、12→5,208、13→5,410、14→5,621、15→5,841",
+          "reference": {
+            "rows": [
+              3,
+              18
+            ],
+            "columns": [
+              0,
+              2
+            ],
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+          },
+          "layout_key": "formula-layouts/v1/1617/101/1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407/77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be.json",
+          "document_id": 101,
+          "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be",
+          "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+          "layout_version": "mapping-input-v1"
+        }
+      ],
+      "source_position": {
+        "page": 1,
+        "location": {
+          "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+        },
+        "result_location": {
+          "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+        }
+      },
+      "review_status": "supported",
+      "created_at": "2026-12-10T00:58:59Z",
+      "updated_at": "2026-12-10T00:58:59Z",
+      "evidence_pages": [
+        {
+          "document_id": 101,
+          "page_number": 1,
+          "layout_key": "formula-layouts/v1/1617/101/1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407/77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be.json",
+          "reference": {
+            "rows": [
+              0,
+              2
+            ],
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+          },
+          "status": "read",
+          "page": {
+            "page": 1,
+            "width": 626.65,
+            "height": 886.23,
+            "rotation": 0
+          },
+          "entry": {
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+            "page": 1,
+            "bbox": [
+              53.99973666666667,
+              56.90192999999999,
+              564.42474,
+              323.72193666666664
+            ],
+            "row_count": 18,
+            "column_count": 2,
+            "x_edges": [
+              53.99973666666667,
+              309.22474000000005,
+              564.42474
+            ],
+            "y_edges": [
+              56.90192999999999,
+              76.10192666666671,
+              95.30193000000001,
+              109.57859666666666,
+              123.87193000000002,
+              138.14193333333336,
+              152.42192666666668,
+              166.69192666666666,
+              180.9685933333333,
+              195.24193333333338,
+              209.51193333333336,
+              223.79192666666665,
+              238.06192666666666,
+              252.33192666666665,
+              266.6119266666667,
+              280.90192666666667,
+              295.17859333333337,
+              309.4519266666667,
+              323.72193666666664
+            ],
+            "header_rows": [
+              0
+            ],
+            "continuation_of": null,
+            "structure_status": "complete",
+            "grid": [
+              [
+                [
+                  "国寿鑫安盈两全保险（A款）现金价值表示例",
+                  1,
+                  2
+                ],
+                -1
+              ],
+              [
+                [
+                  "（男性、投保年龄40周岁、保险期间15年、交费期间5年、年交1,000元保险费）",
+                  1,
+                  2
+                ],
+                -1
+              ],
+              [
+                [
+                  "保单年度末",
+                  1,
+                  1
+                ],
+                [
+                  "现金价值",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "1",
+                  1,
+                  1
+                ],
+                [
+                  "525",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "2",
+                  1,
+                  1
+                ],
+                [
+                  "1,232",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "3",
+                  1,
+                  1
+                ],
+                [
+                  "2,013",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "4",
+                  1,
+                  1
+                ],
+                [
+                  "2,958",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "5",
+                  1,
+                  1
+                ],
+                [
+                  "3,994",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "6",
+                  1,
+                  1
+                ],
+                [
+                  "4,148",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "7",
+                  1,
+                  1
+                ],
+                [
+                  "4,308",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "8",
+                  1,
+                  1
+                ],
+                [
+                  "4,474",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "9",
+                  1,
+                  1
+                ],
+                [
+                  "4,647",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "10",
+                  1,
+                  1
+                ],
+                [
+                  "4,827",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "11",
+                  1,
+                  1
+                ],
+                [
+                  "5,014",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "12",
+                  1,
+                  1
+                ],
+                [
+                  "5,208",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "13",
+                  1,
+                  1
+                ],
+                [
+                  "5,410",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "14",
+                  1,
+                  1
+                ],
+                [
+                  "5,621",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "15",
+                  1,
+                  1
+                ],
+                [
+                  "5,841",
+                  1,
+                  1
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "document_id": 101,
+          "page_number": 1,
+          "layout_key": "formula-layouts/v1/1617/101/1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407/77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be.json",
+          "reference": {
+            "rows": [
+              3,
+              18
+            ],
+            "columns": [
+              0,
+              2
+            ],
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+          },
+          "status": "read",
+          "page": {
+            "page": 1,
+            "width": 626.65,
+            "height": 886.23,
+            "rotation": 0
+          },
+          "entry": {
+            "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+            "page": 1,
+            "bbox": [
+              53.99973666666667,
+              56.90192999999999,
+              564.42474,
+              323.72193666666664
+            ],
+            "row_count": 18,
+            "column_count": 2,
+            "x_edges": [
+              53.99973666666667,
+              309.22474000000005,
+              564.42474
+            ],
+            "y_edges": [
+              56.90192999999999,
+              76.10192666666671,
+              95.30193000000001,
+              109.57859666666666,
+              123.87193000000002,
+              138.14193333333336,
+              152.42192666666668,
+              166.69192666666666,
+              180.9685933333333,
+              195.24193333333338,
+              209.51193333333336,
+              223.79192666666665,
+              238.06192666666666,
+              252.33192666666665,
+              266.6119266666667,
+              280.90192666666667,
+              295.17859333333337,
+              309.4519266666667,
+              323.72193666666664
+            ],
+            "header_rows": [
+              0
+            ],
+            "continuation_of": null,
+            "structure_status": "complete",
+            "grid": [
+              [
+                [
+                  "国寿鑫安盈两全保险（A款）现金价值表示例",
+                  1,
+                  2
+                ],
+                -1
+              ],
+              [
+                [
+                  "（男性、投保年龄40周岁、保险期间15年、交费期间5年、年交1,000元保险费）",
+                  1,
+                  2
+                ],
+                -1
+              ],
+              [
+                [
+                  "保单年度末",
+                  1,
+                  1
+                ],
+                [
+                  "现金价值",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "1",
+                  1,
+                  1
+                ],
+                [
+                  "525",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "2",
+                  1,
+                  1
+                ],
+                [
+                  "1,232",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "3",
+                  1,
+                  1
+                ],
+                [
+                  "2,013",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "4",
+                  1,
+                  1
+                ],
+                [
+                  "2,958",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "5",
+                  1,
+                  1
+                ],
+                [
+                  "3,994",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "6",
+                  1,
+                  1
+                ],
+                [
+                  "4,148",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "7",
+                  1,
+                  1
+                ],
+                [
+                  "4,308",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "8",
+                  1,
+                  1
+                ],
+                [
+                  "4,474",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "9",
+                  1,
+                  1
+                ],
+                [
+                  "4,647",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "10",
+                  1,
+                  1
+                ],
+                [
+                  "4,827",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "11",
+                  1,
+                  1
+                ],
+                [
+                  "5,014",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "12",
+                  1,
+                  1
+                ],
+                [
+                  "5,208",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "13",
+                  1,
+                  1
+                ],
+                [
+                  "5,410",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "14",
+                  1,
+                  1
+                ],
+                [
+                  "5,621",
+                  1,
+                  1
+                ]
+              ],
+              [
+                [
+                  "15",
+                  1,
+                  1
+                ],
+                [
+                  "5,841",
+                  1,
+                  1
+                ]
+              ]
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

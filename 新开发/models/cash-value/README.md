@@ -1,28 +1,34 @@
+> 状态：现行
+
 # 现价公式与拟合回验导出
 
-本目录存放 `python -m baoxian_api.formula_workflow read <product_id>` 的导出结果，用于把某款产品在开发库里已入库的条款公式与现价拟合回验随分支交付。
+本目录存放 `python -m baoxian_api.formula_workflow read <product_id>` 的导出结果，用于把某款产品在开发库里已入库的条款公式与现价拟合回验随分支交付。导出顺序为"先发布 `cash_value_model`、再读取"，因此 `formulas` 中同时包含条款公式和组长设计中的现价模型行。
 
 ## 文件格式
 
 每个 `product-<id>.json` 包含：
 
 - `product`：协会记录、产品 ID、保司与产品名称；
-- `documents`：参与提取的原件清单（documents_id、类型、PDF SHA-256、布局哈希）；
-- `formulas`：`read` 命令的原样输出，含 `definition`、`evidence`、`source_position`、`review_status`。现金价值公式在 `definition.cash_value_checks` 下保存逐条件的分段线性插值回验（训练节点、保留点原值、预测、残差、容差与原件坐标）。
+- `documents`：参与提取的原件清单，含 `document_id`、`source_sha256`、`layout_version`、`layout_sha256`、`pages` 与 `complete`，可直接构成读取范围；`pages` 只声明被引用的页，`complete=false` 表示这是增量交付而非整份文档替换；
+- `formulas`：`read` 命令的原样输出，含 `definition`、`evidence`、`source_position`、`review_status`、`evidence_pages`。现金价值公式在 `definition.cash_value_checks` 下保存逐条件的分段线性插值回验；模型行的 `definition.kind = cash_value_model`，含 `tables`、`tolerance`、`source_sha256`、`layout_sha256`、`parameter_sha256`，并带一条落在锚点表页的主证据，可被利益演示服务直接消费。
 
 ## 导入
 
-导入方需要有同版原件与布局（`documents` 中的哈希可校验）：
+导入方需要有同版原件与布局（`documents` 中的哈希可校验，`evidence[].layout_key` 指向 MinIO 布局对象）：
 
 ```python
+import json
 from baoxian_api.product_formulas import MySQLProductFormulaRepository
 
-repository = MySQLProductFormulaRepository(database_url)
-repository.save(product_id, documents, formulas)
+receipt = json.load(open('product-<id>.json', encoding='utf-8'))
+documents = {int(item['document_id']): item for item in receipt['documents']}
+MySQLProductFormulaRepository(database_url).save(
+    receipt['product']['product_id'], documents, receipt['formulas'])
 ```
 
-`documents` 由 `documents` 清单补上 `layout_version`、`layout_sha256`、`pages` 与 `complete` 后构成，写法与提取工作流一致。重复导入返回同一组公式 ID。
+重复导入返回同一组公式 ID；`complete=false` 不会删除库中已有的其他公式。模型行随 `read_product_formulas` 一起被利益演示读取，`review_status=supported`、引用页全部可读时 `illustration.supported()` 为真。
 
 ## 覆盖说明
 
 `cash_value_checks` 只证明已测条件的误差，不代表整表全部年龄列完成回验；未覆盖的年龄、交费方式或保险期间按原表查表，不作为拟合结论。
+
