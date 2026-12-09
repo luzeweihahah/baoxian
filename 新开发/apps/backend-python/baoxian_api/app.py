@@ -38,7 +38,6 @@ from .illustration_tools import YearsInput, calculate_premium, full_illustration
 from .benefits import BenefitInput, BenefitResult, calculate_benefits
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
 from .tasks import AssociationDisabledError, QueueUnavailableError, TaskNotControllableError, TaskNotFoundError
-from .calculation_api import install as install_calculation_routes
 
 
 def authenticated_principal(request: Request) -> Principal:
@@ -220,8 +219,7 @@ class ScheduleUpdate(BaseModel):
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
                conversation_service=None, client_credentials: ClientCredentials | None = None,
-               quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None, dividend_notices: NoticeReader | None = None,
-               calculation_root=None) -> FastAPI:
+               quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None, dividend_notices: NoticeReader | None = None) -> FastAPI:
     if not internal_api_token or is_client_token(internal_api_token):
         raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
     management = ManagementPrincipal()
@@ -257,7 +255,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         mount_quote_cases(business_routes, quote_cases, business, illustration_reader,
                           illustration_rate_reader or illustration_reader)
     started_at = time.monotonic()
-    install_calculation_routes(app, calculation_root)
+
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, error: RequestValidationError):
