@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 from datetime import datetime, timezone
 
 from .companies import MySQLCompanyService
+from .document_versions import ProductDocumentVersions
 from .ingestion import ProductIngestionService, normalize_product_name
 from .tasks import public_row
 
@@ -19,13 +20,44 @@ class MySQLReviewReporter(MySQLCompanyService):
         self.product_database_url = product_database_url
         self.crawl_database_url = database_url
 
-    def _product_table(self, table):
+    def _product_database(self):
         if self.product is None: raise RuntimeError('缺少产品数据库配置')
         product_options = self.product._connection_options
         if any(self._connection_options[key] != product_options[key] for key in ('host', 'port', 'user')):
             raise RuntimeError('产品库和运行库需位于同一 MySQL 实例并使用相同用户，才能原子处理待确认项')
         database = product_options['database'].replace('\x60', '\x60\x60')
-        return '\x60' + database + '\x60.\x60' + table + '\x60'
+        return '\x60' + database + '\x60'
+
+    def _product_table(self, table):
+        return self._product_database() + '.\x60' + table + '\x60'
+
+    def _keep_identity_owner(self, cursor, payload, resolution):
+        incoming = payload['incoming']
+        source_key, termsno = ProductIngestionService._source_key(
+            incoming.get('companyId'), incoming, incoming.get('normalizedName'),
+        )
+        if not termsno:
+            raise InvalidReviewResolutionError('待确认项缺少协会编号')
+
+        source_table = self._product_table('product_index_record')
+        cursor.execute(
+            f'SELECT product_id, company_id FROM {source_table} WHERE source_key=%s FOR UPDATE',
+            (source_key,),
+        )
+        source = cursor.fetchone()
+        if not source or not any(
+            candidate.get('id') == source['product_id'] and candidate.get('companyId') == source['company_id']
+            for candidate in payload['candidates']
+        ):
+            raise InvalidReviewResolutionError('协会编号的当前归属与待确认项不一致')
+        if resolution.get('productId') not in (None, source['product_id']):
+            raise InvalidReviewResolutionError('保留原归属时不能指定其他产品')
+        product_table = self._product_table('product')
+        cursor.execute(f'SELECT * FROM {product_table} WHERE id=%s FOR UPDATE', (source['product_id'],))
+        product = cursor.fetchone()
+        if not product or product['company_id'] != source['company_id']:
+            raise InvalidReviewResolutionError('协会编号的当前归属与待确认项不一致')
+        return public_row(product)
 
     def resolve(self, item_id, resolution, operator='internal-token'):
         with self._connect() as connection:
@@ -60,75 +92,68 @@ class MySQLReviewReporter(MySQLCompanyService):
                         document_id, source_id = payload.get('documentId'), payload.get('sourceId')
                         if not document_id or not source_id: raise InvalidReviewResolutionError('该待确认项缺少已保存文件')
                         resolved_product_id = resolution['productId']
-                        product_table, document_table = self._product_table('product'), self._product_table('document')
-                        cursor.execute('SELECT * FROM ' + product_table + ' WHERE id=%s', (resolved_product_id,))
-                        product_row = cursor.fetchone()
+                        versions = ProductDocumentVersions(cursor, self._product_database())
+                        product_row = versions.lock_product(resolved_product_id)
                         if not product_row: raise InvalidReviewResolutionError('指定产品不存在')
                         product = public_row(product_row)
                         cursor.execute('SELECT * FROM document_snapshot WHERE id=%s FOR UPDATE', (source_id,))
                         snapshot = cursor.fetchone()
                         if not snapshot or snapshot['document_id'] != document_id: raise InvalidReviewResolutionError('该待确认项缺少对应快照')
-                        cursor.execute('SELECT * FROM ' + document_table + ' WHERE id=%s FOR UPDATE', (document_id,))
-                        original = cursor.fetchone()
+                        original = versions.lock_document(document_id)
                         if not original: raise InvalidReviewResolutionError('该待确认项缺少已保存文件')
                         candidate = payload['candidate']
-                        historical = candidate.get('versionStatus') == 'historical'
-                        cursor.execute('SELECT id FROM ' + document_table + ' WHERE product_id=%s AND type=%s AND sha256=%s LIMIT 1', (resolved_product_id, candidate['type'], original['sha256']))
-                        existing = cursor.fetchone()
-                        actual_id = existing['id'] if existing else None
-                        if actual_id is None and original['product_id'] is None:
-                            cursor.execute('UPDATE ' + document_table + ' SET product_id=%s,type=%s,link_status=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s AND product_id IS NULL', (resolved_product_id, candidate['type'], 'historical' if historical else 'current', document_id))
-                            if cursor.rowcount: actual_id = document_id
-                        if actual_id is None:
-                            cursor.execute('INSERT INTO ' + document_table + ' (product_id,type,link_status,sha256,filename,mime_type,size,storage_key,source_url,download_url,page_title) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (resolved_product_id, candidate['type'], 'historical' if historical else 'current', original['sha256'], original['filename'], original['mime_type'], original['size'], original['storage_key'], candidate.get('officialProductUrl') or original['source_url'], candidate['downloadUrl'], candidate['title']))
-                            actual_id = cursor.lastrowid
-                        if actual_id != document_id:
-                            cursor.execute('INSERT INTO document_snapshot (task_id,document_id,product_ids,source_url,download_url,snapshot_key,snapshot_kind,page_title,supporting_text,fetched_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)', (snapshot['task_id'], actual_id, json.dumps([resolved_product_id]), snapshot['source_url'], snapshot['download_url'], snapshot['snapshot_key'], snapshot['snapshot_kind'], snapshot['page_title'], snapshot['supporting_text'], snapshot['fetched_at']))
-                        official = candidate.get('officialProductUrl')
-                        if official:
-                            parsed = urlsplit(official)
-                            if parsed.scheme and parsed.netloc and (parsed.path not in ('', '/') or parsed.query):
-                                cursor.execute('UPDATE ' + product_table + ' SET official_product_url=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s', (official, resolved_product_id))
-                        if not historical:
-                            cursor.execute("UPDATE " + document_table + " SET link_status='historical',updated_at=UTC_TIMESTAMP() WHERE product_id=%s AND type=%s AND download_url=%s AND id<>%s", (resolved_product_id, candidate['type'], candidate['downloadUrl'], actual_id))
-                        cursor.execute('UPDATE ' + document_table + ' SET link_status=%s,updated_at=UTC_TIMESTAMP() WHERE id=%s', ('historical' if historical else 'current', actual_id))
-                        if not historical:
-                            cursor.execute("INSERT INTO product_document_status (product_id,type,status,task_id) VALUES (%s,%s,'downloaded',%s) ON DUPLICATE KEY UPDATE status='downloaded',reason=NULL,task_id=VALUES(task_id),updated_at=UTC_TIMESTAMP()", (resolved_product_id, candidate['type'], item['task_id']))
+                        if snapshot['download_url'] != candidate['downloadUrl']:
+                            raise InvalidReviewResolutionError('该待确认项的下载地址与快照不一致')
+                        versions.assign(product_row, original, snapshot, candidate, item['task_id'])
                         product_ids = json.loads(snapshot['product_ids']) if isinstance(snapshot['product_ids'], str) else snapshot['product_ids']
                         if resolved_product_id not in product_ids:
                             cursor.execute('UPDATE document_snapshot SET product_ids=%s WHERE id=%s', (json.dumps([*product_ids, resolved_product_id]), source_id))
+                        status = 'resolved'
+                    elif kind == 'product_identity' and payload['incoming'].get('identityConflict') == 'company_conflict':
+                        if action != 'keep':
+                            raise InvalidReviewResolutionError('协会编号的法人冲突只能保留原归属')
+                        product = self._keep_identity_owner(cursor, payload, resolution)
+                        resolved_product_id = product['id']
                         status = 'resolved'
                     elif kind == 'product_identity' and action in ('merge', 'new'):
                         if self.product is None: raise RuntimeError('缺少产品数据库配置')
                         incoming = payload['incoming']
                         if action == 'merge' and not any(candidate.get('id') == resolution.get('productId') for candidate in payload['candidates']):
                             raise InvalidReviewResolutionError('候选产品不存在')
+                        source_record = {**incoming, 'categoryCode': incoming['category']['code']}
+                        source_key, source_id = ProductIngestionService._source_key(incoming['companyId'], source_record, incoming['normalizedName'])
+                        source_table = self._product_table('product_index_record')
+                        cursor.execute('SELECT id FROM ' + self._product_table('company') + ' WHERE id=%s FOR UPDATE', (incoming['companyId'],))
+                        if source_id:
+                            cursor.execute('SELECT id FROM ' + source_table + ' WHERE source_key=%s FOR UPDATE', (source_key,))
+                            if cursor.fetchone():
+                                raise InvalidReviewResolutionError('该协会编号已有独立产品')
                         fetched = datetime.fromisoformat(incoming['fetchedAt'].replace('Z', '+00:00')).astimezone(timezone.utc).replace(tzinfo=None)
-                        stopped = incoming['salesStatus'] in ('off_sale', 'disabled')
+                        stopped = not source_id and incoming['salesStatus'] in ('off_sale', 'disabled')
                         identity_group = 'stopped' if stopped else 'individual'
                         fields = {'company_id': incoming['companyId'], 'name': incoming['name'], 'normalized_name': incoming['normalizedName'], 'identity_group': identity_group, 'same_name_count': 1, 'sales_status': 'stopped' if stopped else incoming['salesStatus'], 'sales_status_raw': '停售/停用' if stopped else incoming['salesStatusRaw'], 'status_fetched_at': fetched, 'source_url': incoming['sourceUrl'], 'category_code': incoming['category']['code'], 'category_name': incoming['category']['name'], 'association_record_id': incoming.get('sourceRecordId'), 'official_product_code': incoming.get('officialProductCode'), 'filing_number': incoming.get('filingNumber')}
                         if 'saleDateRaw' in incoming: fields['sale_date_raw'] = incoming['saleDateRaw']
                         product_table = self._product_table('product')
                         if action == 'merge':
                             resolved_product_id = resolution['productId']
-                            cursor.execute('SELECT id FROM ' + product_table + ' WHERE id=%s', (resolved_product_id,))
-                            if not cursor.fetchone(): raise InvalidReviewResolutionError('候选产品不存在')
+                            cursor.execute('SELECT association_record_id FROM ' + product_table + ' WHERE id=%s AND company_id=%s FOR UPDATE', (resolved_product_id, incoming['companyId']))
+                            target = cursor.fetchone()
+                            if not target: raise InvalidReviewResolutionError('候选产品不存在')
+                            cursor.execute('SELECT association_record_id FROM ' + source_table + ' WHERE product_id=%s FOR UPDATE', (resolved_product_id,))
+                            sources = cursor.fetchall()
+                            if target['association_record_id'] or any(row['association_record_id'] for row in sources) or (source_id and sources):
+                                raise InvalidReviewResolutionError('协会编号须保留独立产品，请为不同记录选择新建')
                             cursor.execute('UPDATE ' + product_table + ' SET ' + ','.join(column + '=%s' for column in fields) + ',updated_at=UTC_TIMESTAMP() WHERE id=%s', (*fields.values(), resolved_product_id))
                         else:
                             cursor.execute('INSERT INTO ' + product_table + ' (' + ','.join(fields) + ') VALUES (' + ','.join(['%s'] * len(fields)) + ')', tuple(fields.values()))
                             resolved_product_id = cursor.lastrowid
                         cursor.execute('SELECT * FROM ' + product_table + ' WHERE id=%s', (resolved_product_id,))
                         product = public_row(cursor.fetchone())
-                        source_record = {
-                            'salesStatus': incoming['salesStatus'], 'salesStatusRaw': incoming.get('salesStatusRaw'),
-                            'saleDateRaw': incoming.get('saleDateRaw'), 'sourceRecordId': incoming.get('sourceRecordId'),
-                            'categoryCode': incoming['category']['code'], 'officialProductCode': incoming.get('officialProductCode'),
-                            'filingNumber': incoming.get('filingNumber'),
-                        }
-                        source_key, source_id = ProductIngestionService._source_key(incoming['companyId'], source_record, incoming['normalizedName'])
                         source_fields = {'company_id': incoming['companyId'], 'product_id': resolved_product_id, 'source_key': source_key, 'association_record_id': source_id, 'name': incoming['name'], 'normalized_name': incoming['normalizedName'], 'sales_status': incoming['salesStatus'], 'sales_status_raw': incoming.get('salesStatusRaw'), 'sale_date_raw': incoming.get('saleDateRaw'), 'status_fetched_at': fetched, 'source_url': incoming['sourceUrl'], 'category_code': incoming['category']['code'], 'category_name': incoming['category']['name'], 'official_product_code': incoming.get('officialProductCode'), 'filing_number': incoming.get('filingNumber')}
-                        source_table = self._product_table('product_index_record')
-                        cursor.execute('INSERT INTO ' + source_table + ' (' + ','.join(source_fields) + ') VALUES (' + ','.join(['%s'] * len(source_fields)) + ') ON DUPLICATE KEY UPDATE product_id=VALUES(product_id),name=VALUES(name),normalized_name=VALUES(normalized_name),sales_status=VALUES(sales_status),sales_status_raw=VALUES(sales_status_raw),sale_date_raw=VALUES(sale_date_raw),status_fetched_at=VALUES(status_fetched_at),source_url=VALUES(source_url),category_code=VALUES(category_code),category_name=VALUES(category_name),official_product_code=VALUES(official_product_code),filing_number=VALUES(filing_number),updated_at=UTC_TIMESTAMP()', tuple(source_fields.values()))
+                        source_insert = 'INSERT INTO ' + source_table + ' (' + ','.join(source_fields) + ') VALUES (' + ','.join(['%s'] * len(source_fields)) + ')'
+                        if not source_id:
+                            source_insert += ' ON DUPLICATE KEY UPDATE product_id=VALUES(product_id),name=VALUES(name),normalized_name=VALUES(normalized_name),sales_status=VALUES(sales_status),sales_status_raw=VALUES(sales_status_raw),sale_date_raw=VALUES(sale_date_raw),status_fetched_at=VALUES(status_fetched_at),source_url=VALUES(source_url),category_code=VALUES(category_code),category_name=VALUES(category_name),official_product_code=VALUES(official_product_code),filing_number=VALUES(filing_number),updated_at=UTC_TIMESTAMP()'
+                        cursor.execute(source_insert, tuple(source_fields.values()))
                         cursor.execute('SELECT COUNT(*) AS n FROM ' + source_table + ' WHERE product_id=%s', (resolved_product_id,))
                         source_count = cursor.fetchone()['n']
                         cursor.execute('SELECT COUNT(*) AS n FROM ' + source_table + ' WHERE company_id=%s AND normalized_name=%s', (incoming['companyId'], incoming['normalizedName']))
@@ -229,11 +254,12 @@ class MySQLReviewReporter(MySQLCompanyService):
     def record_document_attribution(self, task_id, candidate, document_id=None, source_id=None):
         with self._connect() as connection:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT * FROM review_item WHERE status='pending' AND type='document_attribution'")
+                cursor.execute("SELECT * FROM review_item WHERE status='pending' AND type='document_attribution' ORDER BY id")
                 for row in cursor.fetchall():
                     payload = json.loads(row['payload']) if isinstance(row['payload'], str) else row['payload']
-                    existing = payload.get('candidate', {})
-                    if existing.get('downloadUrl') == candidate['downloadUrl'] and existing.get('sourcePageUrl') == candidate['sourcePageUrl']:
+                    # A replay has its own snapshot row, while the review keeps the first matching source.
+                    if (payload.get('documentId') == document_id and payload.get('candidate') == candidate
+                            and (payload.get('sourceId') is None) == (source_id is None)):
                         item = public_row(row)
                         item['payload'] = payload
                         return item

@@ -36,6 +36,7 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
         self.candidate = {'productIds': [self.product_id], 'type': 'clause', 'title': '保险条款', 'downloadUrl': 'https://example.test/' + self.name + '.pdf', 'sourcePageUrl': 'https://example.test/list', 'officialProductUrl': 'https://example.test/product/1', 'snapshotHtml': '<html>产品和条款</html>'}
 
     async def asyncTearDown(self):
+        self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
         self.cc.execute('DELETE FROM document_snapshot WHERE task_id=%s', (self.task_id,))
         self.cc.execute('DELETE FROM document_failure WHERE task_id=%s', (self.task_id,))
         self.cc.execute('DELETE FROM product_document_status WHERE product_id=%s', (self.product_id,))
@@ -176,6 +177,147 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.cc.fetchone()['status'], 'pending')
         finally:
             self.cc.execute('DELETE FROM review_item WHERE task_id=%s', (self.task_id,))
+
+    async def test_old_review_still_assigns_source_after_newer_integration(self):
+        from baoxian_api.review_reporter import MySQLReviewReporter
+
+        candidate = {**self.candidate, 'productIds': []}
+        saved = await self.service.ingest_candidate(self.company_id, candidate, task_id=self.task_id)
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        item = reporter.record_document_attribution(self.task_id, candidate, saved['documentId'], saved['sourceId'])
+        await self.service.set_product_integration_status(self.product_id, 'running', self.task_id + 1)
+        reporter.resolve(item['id'], {'action': 'assign', 'productId': self.product_id})
+
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+        self.assertEqual(detail['sources'][0]['id'], saved['sourceId'])
+        self.assertEqual(detail['integrationLastTaskId'], self.task_id + 1)
+        self.cc.execute('SELECT task_id FROM product_document_status WHERE product_id=%s', (self.product_id,))
+        self.assertIsNone(self.cc.fetchone())
+
+    async def test_review_assignment_keeps_latest_receipt_in_both_confirmation_orders(self):
+        from unittest.mock import AsyncMock
+        from baoxian_api.review_reporter import MySQLReviewReporter
+
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.storage)
+        app = create_app(internal_api_token='token', review_service=reporter, document_service=documents)
+        headers = {'Authorization': 'Bearer token'}
+        assignment = {'action': 'assign', 'productId': self.product_id}
+        with TestClient(app) as client:
+            for kind, order in (('clause', ('old', 'new')), ('prospectus', ('new', 'old'))):
+                with self.subTest(order=order):
+                    candidate = {**self.candidate, 'productIds': [], 'type': kind}
+                    arrivals = ('old', 'new', 'old', 'archive')
+                    self.service.download = AsyncMock(side_effect=[
+                        {'ok': True, 'body': b'%PDF-' + version.encode(), 'contentType': 'application/pdf'}
+                        for version in arrivals
+                    ])
+                    saved = {}
+                    for version in arrivals:
+                        evidence = {
+                            **candidate, 'snapshotHtml': f'<html>{version}</html>',
+                            'versionStatus': 'historical' if version == 'archive' else 'current',
+                        }
+                        receipt = await self.service.ingest_candidate(self.company_id, evidence, task_id=self.task_id)
+                        item = reporter.record_document_attribution(self.task_id, evidence, receipt['documentId'], receipt['sourceId'])
+                        # Both versions can arrive within the same database timestamp.
+                        self.cc.execute("UPDATE document_snapshot SET fetched_at='2026-01-01 00:00:00' WHERE id=%s", (receipt['sourceId'],))
+                        if version in saved:
+                            self.assertEqual(saved[version]['documentId'], receipt['documentId'])
+                            self.assertEqual(saved[version]['item']['id'], item['id'])
+                            self.assertNotEqual(saved[version]['sourceId'], receipt['sourceId'])
+                        else:
+                            saved[version] = {**receipt, 'item': item}
+                    for version in (*order, 'archive'):
+                        receipt = saved[version]
+                        path = f"/api/review-items/{receipt['item']['id']}/resolve"
+                        response = client.post(path, headers=headers, json=assignment)
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertEqual(response.json()['item']['payload']['sourceId'], receipt['sourceId'])
+                        for read_path, expected in (
+                            (f"/api/documents/{receipt['documentId']}/file", b'%PDF-' + version.encode()),
+                            (f"/api/document-sources/{receipt['sourceId']}/snapshot", f'<html>{version}</html>'.encode()),
+                        ):
+                            self.assertEqual(client.get(read_path).status_code, 401)
+                            result = client.get(read_path, headers=headers)
+                            self.assertEqual((result.status_code, result.content), (200, expected))
+                    self.pc.execute('SELECT id,link_status FROM document WHERE product_id=%s AND type=%s', (self.product_id, kind))
+                    self.assertEqual({row['id']: row['link_status'] for row in self.pc.fetchall()}, {
+                        saved['old']['documentId']: 'historical',
+                        saved['new']['documentId']: 'current',
+                        saved['archive']['documentId']: 'historical',
+                    })
+
+    async def test_review_uses_original_receipt_order_for_deduplicated_source(self):
+        from unittest.mock import AsyncMock
+        from baoxian_api.review_reporter import MySQLReviewReporter
+
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        assignment = {'action': 'assign', 'productId': self.product_id}
+        alias = {**self.candidate, 'downloadUrl': self.candidate['downloadUrl'] + '?mirror=1'}
+        current = await self.service.ingest_candidate(self.company_id, alias, product_id=self.product_id, task_id=self.task_id)
+        candidate = {**self.candidate, 'productIds': []}
+        self.service.download = AsyncMock(side_effect=[
+            {'ok': True, 'body': body, 'contentType': 'application/pdf'}
+            for body in (b'%PDF-example', b'%PDF-new', b'%PDF-example')
+        ])
+        old = await self.service.ingest_candidate(self.company_id, candidate, task_id=self.task_id)
+        new = await self.service.ingest_candidate(self.company_id, candidate, task_id=self.task_id)
+        self.cc.execute("UPDATE document_snapshot SET fetched_at='2026-01-01 00:00:00' WHERE id IN (%s,%s)", (old['sourceId'], new['sourceId']))
+        for receipt in (old, new):
+            item = reporter.record_document_attribution(self.task_id, candidate, receipt['documentId'], receipt['sourceId'])
+            reporter.resolve(item['id'], assignment)
+
+        # Reacquiring the old hash with changed attribution evidence creates a
+        # new review, while the version retains its first receipt from this URL.
+        revised = {**candidate, 'snapshotHtml': '<html>更新来源证据</html>'}
+        replay = await self.service.ingest_candidate(self.company_id, revised, task_id=self.task_id)
+        replay_item = reporter.record_document_attribution(self.task_id, revised, replay['documentId'], replay['sourceId'])
+        reporter.resolve(replay_item['id'], assignment)
+
+        # A historical observation of identical content must not demote the
+        # already-current row to which it is deduplicated.
+        historical_item = reporter.record_document_attribution(
+            self.task_id, {**candidate, 'versionStatus': 'historical'}, new['documentId'], new['sourceId'],
+        )
+        reporter.resolve(historical_item['id'], assignment)
+        self.pc.execute('SELECT id,link_status FROM document WHERE product_id=%s', (self.product_id,))
+        self.assertEqual({row['id']: row['link_status'] for row in self.pc.fetchall()}, {
+            current['documentId']: 'historical', new['documentId']: 'current',
+        })
+        self.cc.execute('SELECT id FROM document_snapshot WHERE document_id=%s AND download_url=%s ORDER BY id', (current['documentId'], candidate['downloadUrl']))
+        copies = self.cc.fetchall()
+        self.assertEqual(len(copies), 2)
+        self.assertGreater(copies[0]['id'], new['sourceId'])
+
+    async def test_review_compares_legacy_current_document_without_snapshot(self):
+        from unittest.mock import AsyncMock
+        from baoxian_api.review_reporter import MySQLReviewReporter
+
+        reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())
+        assignment = {'action': 'assign', 'productId': self.product_id}
+        legacy = await self.service.ingest_candidate(self.company_id, self.candidate, product_id=self.product_id, task_id=self.task_id)
+        self.cc.execute('DELETE FROM document_snapshot WHERE id=%s', (legacy['sourceId'],))
+        self.pc.execute("UPDATE document SET created_at='2026-01-02 00:00:00' WHERE id=%s", (legacy['documentId'],))
+        self.service.download = AsyncMock(side_effect=[
+            {'ok': True, 'body': body, 'contentType': 'application/pdf'}
+            for body in (b'%PDF-old', b'%PDF-new', b'%PDF-independent')
+        ])
+        independent = {**self.candidate, 'downloadUrl': self.candidate['downloadUrl'] + '?independent=1'}
+        candidate = {**self.candidate, 'productIds': []}
+        for evidence, fetched_at, expected_current in (
+            (candidate, '2026-01-01 00:00:00', legacy['documentId']),
+            (candidate, '2026-01-03 00:00:00', None),
+            ({**independent, 'productIds': []}, '2026-01-04 00:00:00', None),
+        ):
+            receipt = await self.service.ingest_candidate(self.company_id, evidence, task_id=self.task_id)
+            self.cc.execute('UPDATE document_snapshot SET fetched_at=%s WHERE id=%s', (fetched_at, receipt['sourceId']))
+            item = reporter.record_document_attribution(self.task_id, evidence, receipt['documentId'], receipt['sourceId'])
+            reporter.resolve(item['id'], assignment)
+            self.pc.execute("SELECT id FROM document WHERE product_id=%s AND download_url=%s AND link_status='current'", (self.product_id, evidence['downloadUrl']))
+            self.assertEqual(self.pc.fetchall(), [{'id': expected_current or receipt['documentId']}])
+        self.pc.execute("SELECT COUNT(*) AS n FROM document WHERE product_id=%s AND link_status='current'", (self.product_id,))
+        self.assertEqual(self.pc.fetchone()['n'], 2)
 
     async def test_review_assigns_existing_document_to_another_product_as_historical(self):
         from baoxian_api.review_reporter import MySQLReviewReporter
@@ -320,9 +462,10 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
         historical = {**self.candidate, 'versionStatus': 'historical'}
         third = await self.service.ingest_candidate(self.company_id, historical, product_id=self.product_id, task_id=self.task_id)
         self.assertEqual(third['documentId'], second['documentId'])
+        self.assertEqual(third['versionStatus'], 'current')
         detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
-        self.assertEqual(detail['sources'], [])
-        self.assertEqual({source['documentId'] for source in detail['history']}, {first['documentId'], second['documentId']})
+        self.assertEqual([source['documentId'] for source in detail['sources']], [second['documentId']])
+        self.assertEqual([source['documentId'] for source in detail['history']], [first['documentId']])
 
     async def test_shared_document_reuses_object_and_links_each_product(self):
         self.pc.execute("INSERT INTO product (company_id,name,normalized_name,sales_status,status_fetched_at,source_url,category_code,category_name) VALUES (%s,%s,%s,'on_sale',UTC_TIMESTAMP(),'https://example.test','test','测试')", (self.company_id, self.name + '-2', self.name + '-2'))
@@ -345,13 +488,77 @@ class DocumentIngestionTests(unittest.IsolatedAsyncioTestCase):
             self.pc.execute('DELETE FROM document WHERE product_id=%s', (second_id,))
             self.pc.execute('DELETE FROM product WHERE id=%s', (second_id,))
 
-    async def test_downloaded_status_is_not_overwritten_by_later_missing_or_failure(self):
+    async def test_shared_link_uses_original_receipt_order_when_copying_to_an_existing_alias(self):
+        from unittest.mock import AsyncMock
+
+        alias = {**self.candidate, 'downloadUrl': self.candidate['downloadUrl'] + '?mirror=1'}
+        known = await self.service.ingest_candidate(self.company_id, alias, product_id=self.product_id, task_id=self.task_id)
+        old = {**self.candidate, 'shared': True, 'productIds': [], 'snapshotHtml': '<html>old shared page</html>',
+               'officialProductUrl': 'https://example.test/product/old'}
+        retained = await self.service.ingest_candidate(self.company_id, old, task_id=self.task_id)
+        self.assertNotEqual(retained['documentId'], known['documentId'])
+        self.service.download = AsyncMock(return_value={
+            'ok': True, 'body': b'%PDF-new', 'contentType': 'application/pdf',
+        })
+        new = {**self.candidate, 'officialProductUrl': 'https://example.test/product/new'}
+        current = await self.service.ingest_candidate(self.company_id, new, product_id=self.product_id, task_id=self.task_id)
+        self.cc.execute("""
+            UPDATE document_snapshot s JOIN document_snapshot n ON n.id=%s
+            SET s.fetched_at=n.fetched_at WHERE s.id=%s
+            """, (current['sourceId'], retained['sourceId']))
+        self.assertLess(retained['sourceId'], current['sourceId'])
+        for _ in range(2):
+            await self.service.link_to_product(
+                self.product_id, retained['documentId'], retained['sourceId'], old, task_id=self.task_id,
+            )
+        detail = MySQLProductService(test_database_url(), test_crawl_url()).get(self.product_id)
+        self.assertEqual([row['documentId'] for row in detail['sources']], [current['documentId']])
+        self.assertEqual([row['documentId'] for row in detail['history']], [known['documentId']])
+        self.assertEqual(detail['officialProductUrl'], new['officialProductUrl'])
+        copied_id = detail['history'][0]['id']
+        self.assertGreater(copied_id, current['sourceId'])
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.storage)
+        self.assertEqual(await documents.get_snapshot(copied_id), '<html>old shared page</html>')
+        self.assertEqual((await documents.get_file(known['documentId']))['body'], b'%PDF-example')
+
+    async def test_shared_link_rolls_back_version_and_copied_snapshot_on_failure(self):
+        existing = await self.service.ingest_candidate(
+            self.company_id, {**self.candidate, 'versionStatus': 'historical'},
+            product_id=self.product_id, task_id=self.task_id,
+        )
+        candidate = {**self.candidate, 'productIds': [], 'snapshotHtml': '<html>shared</html>'}
+        retained = await self.service.ingest_candidate(self.company_id, candidate, task_id=self.task_id)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        documents = DocumentService(test_database_url(), test_crawl_url(), self.storage)
+        with self.assertRaises(ValueError):
+            await self.service.link_to_product(
+                self.product_id, retained['documentId'], retained['sourceId'],
+                {**candidate, 'officialProductUrl': 'https://['}, task_id=self.task_id,
+            )
+        self.assertEqual(products.get(self.product_id)['sources'], [])
+        sources = await documents.list_sources(existing['documentId'])
+        self.assertEqual([row['id'] for row in sources], [existing['sourceId']])
+        self.assertEqual(await documents.get_snapshot(retained['sourceId']), '<html>shared</html>')
+
+        await self.service.link_to_product(
+            self.product_id, retained['documentId'], retained['sourceId'], candidate, task_id=self.task_id,
+        )
+        detail = products.get(self.product_id)
+        self.assertEqual([row['documentId'] for row in detail['sources']], [existing['documentId']])
+        self.assertEqual(detail['materials'][0]['status'], 'downloaded')
+        self.assertEqual(await documents.get_snapshot(detail['sources'][0]['id']), '<html>shared</html>')
+
+    async def test_latest_official_result_is_independent_of_the_current_document(self):
         await self.service.ingest_candidate(self.company_id, self.candidate, product_id=self.product_id, task_id=self.task_id)
+        products = MySQLProductService(test_database_url(), test_crawl_url())
+        original = products.get(self.product_id)['sources']
         await self.service.mark_not_found(self.product_id, 'clause', self.task_id + 1)
         await self.service.mark_download_failed(self.product_id, 'clause', self.task_id + 1, '读取失败')
         await self.service.mark_attribution_pending(self.product_id, 'clause', self.task_id + 1)
-        self.cc.execute('SELECT status,task_id FROM product_document_status WHERE product_id=%s AND type=%s', (self.product_id, 'clause'))
-        self.assertEqual(self.cc.fetchone(), {'status': 'downloaded', 'task_id': self.task_id})
+        detail = products.get(self.product_id)
+        self.assertEqual(detail['materials'][0]['officialResult']['status'], 'attribution_pending')
+        self.assertEqual(detail['materials'][0]['officialResult']['taskId'], self.task_id + 1)
+        self.assertEqual(detail['sources'], original)
 
     async def test_product_integration_is_partial_until_four_current_types_exist(self):
         await self.service.ingest_candidate(self.company_id, self.candidate, product_id=self.product_id, task_id=self.task_id)

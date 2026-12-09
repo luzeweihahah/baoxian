@@ -1,0 +1,425 @@
+{
+  "schema": "association-ocr-run-v1",
+  "kind": "replay",
+  "manifest_sha256": "bff2446a67ba5aea8a348b2c1a8b9dffc7966379aab36d1130f08a816b5eebfe",
+  "engine": {
+    "name": "synthesized replay",
+    "version": null,
+    "model": null,
+    "weights": {},
+    "device": null
+  },
+  "run_id": "controlled-layout-replay",
+  "track": "end_to_end",
+  "pages": [
+    {
+      "page_id": "enumerated-rate-p001",
+      "image_sha256": "f6811c9cd8c8ff166cb365020e379786613dfbeb2a402845e7ea1ee32b6851f6",
+      "status": "ok",
+      "result": {
+        "text_blocks": [
+          {
+            "bbox": [
+              48,
+              50,
+              620,
+              140
+            ],
+            "text": "Sum assured per CNY 10000 annual premium\nAge 35: Male / Age 35: Female"
+          }
+        ],
+        "tables": [
+          {
+            "table_id": "rate-enum",
+            "bbox": [
+              60,
+              160,
+              600,
+              352
+            ],
+            "rows": 4,
+            "columns": 4,
+            "header_rows": [
+              0
+            ],
+            "headers": [
+              [
+                "Age",
+                "Sex",
+                "Pay years",
+                "Sum assured"
+              ]
+            ],
+            "merges": [],
+            "continuation_of": null
+          }
+        ],
+        "cells": [
+          {
+            "table_id": "rate-enum",
+            "row": 1,
+            "column": 0,
+            "bbox": [
+              60,
+              208,
+              150,
+              256
+            ],
+            "raw": "34"
+          },
+          {
+            "table_id": "rate-enum",
+            "row": 1,
+            "column": 2,
+            "bbox": [
+              290,
+              208,
+              420,
+              256
+            ],
+            "raw": "3"
+          },
+          {
+            "table_id": "rate-enum",
+            "row": 1,
+            "column": 3,
+            "bbox": [
+              420,
+              208,
+              600,
+              256
+            ],
+            "raw": "7542.5"
+          },
+          {
+            "table_id": "rate-enum",
+            "row": 2,
+            "column": 0,
+            "bbox": [
+              60,
+              256,
+              150,
+              304
+            ],
+            "raw": "35"
+          },
+          {
+            "table_id": "rate-enum",
+            "row": 2,
+            "column": 2,
+            "bbox": [
+              290,
+              256,
+              420,
+              304
+            ],
+            "raw": "3"
+          },
+          {
+            "table_id": "rate-enum",
+            "row": 2,
+            "column": 3,
+            "bbox": [
+              420,
+              256,
+              600,
+              304
+            ],
+            "raw": "7721"
+          },
+          {
+            "table_id": "rate-enum",
+            "row": 3,
+            "column": 0,
+            "bbox": [
+              60,
+              304,
+              150,
+              352
+            ],
+            "raw": "60"
+          },
+          {
+            "table_id": "rate-enum",
+            "row": 3,
+            "column": 2,
+            "bbox": [
+              290,
+              304,
+              420,
+              352
+            ],
+            "raw": "3"
+          },
+          {
+            "table_id": "rate-enum",
+            "row": 3,
+            "column": 3,
+            "bbox": [
+              420,
+              304,
+              600,
+              352
+            ],
+            "raw": "-"
+          }
+        ]
+      }
+    },
+    {
+      "page_id": "continuation-p001",
+      "image_sha256": "9d30b2d5716fc1653c0eec32c9606ed6b70cffb2eac9634ae77150265cfafb85",
+      "status": "ok",
+      "result": {
+        "text_blocks": [
+          {
+            "bbox": [
+              48,
+              50,
+              620,
+              140
+            ],
+            "text": "Cash value per CNY 10000 annual premium\nMale / Pay 3 years / Term 10 years"
+          }
+        ],
+        "tables": [
+          {
+            "table_id": "cash-p1",
+            "bbox": [
+              60,
+              160,
+              460,
+              304
+            ],
+            "rows": 3,
+            "columns": 2,
+            "header_rows": [
+              0
+            ],
+            "headers": [
+              [
+                "Year",
+                "Age 30"
+              ]
+            ],
+            "merges": [],
+            "continuation_of": null
+          }
+        ],
+        "cells": [
+          {
+            "table_id": "cash-p1",
+            "row": 1,
+            "column": 0,
+            "bbox": [
+              60,
+              208,
+              270,
+              256
+            ],
+            "raw": "0"
+          },
+          {
+            "table_id": "cash-p1",
+            "row": 1,
+            "column": 1,
+            "bbox": [
+              270,
+              208,
+              460,
+              256
+            ],
+            "raw": "0"
+          },
+          {
+            "table_id": "cash-p1",
+            "row": 2,
+            "column": 0,
+            "bbox": [
+              60,
+              256,
+              270,
+              304
+            ],
+            "raw": "1"
+          },
+          {
+            "table_id": "cash-p1",
+            "row": 2,
+            "column": 1,
+            "bbox": [
+              270,
+              256,
+              460,
+              304
+            ],
+            "raw": ""
+          }
+        ]
+      }
+    },
+    {
+      "page_id": "continuation-p002",
+      "image_sha256": "710f4ba4b9ad6cbbc62be5af7861ae34b00bbf3e8af4ef16637f068a2d853231",
+      "status": "ok",
+      "result": {
+        "text_blocks": [],
+        "tables": [
+          {
+            "table_id": "cash-p2",
+            "bbox": [
+              60,
+              160,
+              460,
+              256
+            ],
+            "rows": 2,
+            "columns": 2,
+            "header_rows": [],
+            "headers": [],
+            "merges": [],
+            "continuation_of": [
+              "continuation-p001",
+              "cash-p1"
+            ]
+          }
+        ],
+        "cells": [
+          {
+            "table_id": "cash-p2",
+            "row": 0,
+            "column": 0,
+            "bbox": [
+              60,
+              160,
+              270,
+              208
+            ],
+            "raw": "2"
+          },
+          {
+            "table_id": "cash-p2",
+            "row": 0,
+            "column": 1,
+            "bbox": [
+              270,
+              160,
+              460,
+              208
+            ],
+            "raw": "312.5"
+          },
+          {
+            "table_id": "cash-p2",
+            "row": 1,
+            "column": 0,
+            "bbox": [
+              60,
+              208,
+              270,
+              256
+            ],
+            "raw": "3"
+          },
+          {
+            "table_id": "cash-p2",
+            "row": 1,
+            "column": 1,
+            "bbox": [
+              270,
+              208,
+              460,
+              256
+            ],
+            "raw": "315"
+          }
+        ]
+      }
+    },
+    {
+      "page_id": "continuation-p003",
+      "image_sha256": "4836ee4f1916e06ad18eb045514ce33038b60a73cf0b06b02b84195b98343aba",
+      "status": "ok",
+      "result": {
+        "text_blocks": [],
+        "tables": [
+          {
+            "table_id": "cash-p3",
+            "bbox": [
+              60,
+              160,
+              460,
+              304
+            ],
+            "rows": 3,
+            "columns": 2,
+            "header_rows": [
+              0
+            ],
+            "headers": [
+              [
+                "Year",
+                "Age 30"
+              ]
+            ],
+            "merges": [],
+            "continuation_of": [
+              "continuation-p002",
+              "cash-p2"
+            ]
+          }
+        ],
+        "cells": [
+          {
+            "table_id": "cash-p3",
+            "row": 1,
+            "column": 0,
+            "bbox": [
+              60,
+              208,
+              270,
+              256
+            ],
+            "raw": "4"
+          },
+          {
+            "table_id": "cash-p3",
+            "row": 1,
+            "column": 1,
+            "bbox": [
+              270,
+              208,
+              460,
+              256
+            ],
+            "raw": "424"
+          },
+          {
+            "table_id": "cash-p3",
+            "row": 2,
+            "column": 0,
+            "bbox": [
+              60,
+              256,
+              270,
+              304
+            ],
+            "raw": "5"
+          },
+          {
+            "table_id": "cash-p3",
+            "row": 2,
+            "column": 1,
+            "bbox": [
+              270,
+              256,
+              460,
+              304
+            ],
+            "raw": ""
+          }
+        ]
+      }
+    }
+  ]
+}

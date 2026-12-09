@@ -1,4 +1,5 @@
 import unittest
+import warnings
 
 from fastapi.testclient import TestClient
 
@@ -35,6 +36,30 @@ class ApiTests(unittest.TestCase):
         for env in ({}, {"INTERNAL_API_TOKEN": "token"}, {"DATABASE_URL": "mysql://example/db"}, {"INTERNAL_API_TOKEN": "token", "DATABASE_URL": "mysql://example/db"}, {"INTERNAL_API_TOKEN": "token", "DATABASE_URL": "mysql://example/db", "CRAWL_DATABASE_URL": "mysql://example/crawl"}):
             with self.subTest(env=env), self.assertRaises(ValueError):
                 build_from_env(env)
+
+    def test_configured_insurance_conversations_use_gateway_by_default(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from baoxian_api.agent_runtime.gateway_client import GatewayClient
+        from baoxian_api.main import build_from_env
+
+        with TemporaryDirectory() as directory:
+            config = {'INTERNAL_API_TOKEN': 'token', 'DATABASE_URL': 'mysql://localhost/product',
+                      'CRAWL_DATABASE_URL': 'mysql://localhost/crawl', 'REDIS_URL': 'redis://localhost',
+                      'INSURANCE_CONVERSATION_DIR': directory}
+            with self.assertRaisesRegex(ValueError, 'INSURANCE_GATEWAY_API_KEY'):
+                build_from_env(config)
+            with (
+                patch('baoxian_api.agent_runtime.gateway_client.GatewayClient', wraps=GatewayClient) as gateway,
+                patch('baoxian_api.schedules.MySQLScheduleService.sync_schedulers'),
+            ):
+                app = build_from_env({**config, 'INSURANCE_GATEWAY_API_KEY': 'gateway-key'})
+                gateway.assert_called_once_with('http://127.0.0.1:8642', 'gateway-key', timeout=10)
+                with TestClient(app) as client:
+                    response = client.get('/api/insurance/conversations', headers={'Authorization': 'Bearer token'})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {'items': []})
 
     def test_categories_return_association_codes(self):
         with TestClient(create_app(internal_api_token="test-token")) as client:
@@ -83,6 +108,12 @@ class ApiTests(unittest.TestCase):
         from baoxian_api.main import build_from_env
         app = build_from_env({'INTERNAL_API_TOKEN': 'token', 'DATABASE_URL': 'mysql://localhost/product', 'CRAWL_DATABASE_URL': 'mysql://localhost/crawl', 'REDIS_URL': 'redis://localhost'})
         self.assertIn(('/api/index-refresh/check', 'POST'), {(route.path, method) for route in app.routes for method in getattr(route, 'methods', set())})
+
+    def test_conversation_routes_are_registered_once_with_or_without_tenants(self):
+        for tenant_lookup in (None, lambda principal: None):
+            with self.subTest(tenants_enabled=tenant_lookup is not None), warnings.catch_warnings():
+                warnings.filterwarnings('error', message='Duplicate Operation ID')
+                create_app(internal_api_token='local-fixture', tenant_conversations=tenant_lookup).openapi()
 
     def test_running_factory_matches_documented_http_contract(self):
         import re

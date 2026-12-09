@@ -1,0 +1,356 @@
+{
+  "schema": "association-ocr-report-v1",
+  "manifest_sha256": "bff2446a67ba5aea8a348b2c1a8b9dffc7966379aab36d1130f08a816b5eebfe",
+  "split": "all",
+  "source_unretained_pages": 18,
+  "runs": [
+    {
+      "run_id": "controlled-layout-replay",
+      "kind": "replay",
+      "track": "end_to_end",
+      "engine": {
+        "name": "synthesized replay",
+        "version": null,
+        "model": null,
+        "weights": {},
+        "device": null
+      },
+      "summary": {
+        "scheduled_pages": 14,
+        "page_status": {
+          "ok": 4,
+          "missing_record": 10
+        },
+        "text": {
+          "characters": 427,
+          "edits": 311,
+          "cer": 0.7283372365339579
+        },
+        "numeric": {
+          "expected_values": 52,
+          "detected_values": 18,
+          "exact_values": 18,
+          "expected_nonvalues": 9,
+          "exact_nonvalues": 3,
+          "extra_values": 0,
+          "reviewed_slots": 0,
+          "exact_rate": 1.0,
+          "coverage": 0.34615384615384615,
+          "exact_over_expected": 0.34615384615384615,
+          "precision_with_extras": 1.0,
+          "nonvalue_accuracy": 0.3333333333333333,
+          "reviewed_slot_rate": 0.0
+        },
+        "structure": {
+          "supported": true,
+          "passed": 28,
+          "expected_checks": 44,
+          "extra_tables": 0,
+          "accuracy": 0.6363636363636364
+        },
+        "review": {
+          "reported_pages": 0,
+          "flagged_pages": 0,
+          "flagged_over_reported": null,
+          "flagged_over_scheduled": 0.0
+        },
+        "performance": {
+          "cold": {
+            "samples": 0,
+            "p50_ms": null,
+            "p95_ms": null
+          },
+          "warm": {
+            "samples": 0,
+            "p50_ms": null,
+            "p95_ms": null
+          },
+          "peak_rss_bytes": null,
+          "rss_samples": 0
+        }
+      },
+      "groups": {
+        "controlled": {
+          "scheduled_pages": 4,
+          "page_status": {
+            "ok": 4
+          },
+          "text": {
+            "characters": 116,
+            "edits": 0,
+            "cer": 0.0
+          },
+          "numeric": {
+            "expected_values": 18,
+            "detected_values": 18,
+            "exact_values": 18,
+            "expected_nonvalues": 3,
+            "exact_nonvalues": 3,
+            "extra_values": 0,
+            "reviewed_slots": 0,
+            "exact_rate": 1.0,
+            "coverage": 1.0,
+            "exact_over_expected": 1.0,
+            "precision_with_extras": 1.0,
+            "nonvalue_accuracy": 1.0,
+            "reviewed_slot_rate": 0.0
+          },
+          "structure": {
+            "supported": true,
+            "passed": 28,
+            "expected_checks": 28,
+            "extra_tables": 0,
+            "accuracy": 1.0
+          },
+          "review": {
+            "reported_pages": 0,
+            "flagged_pages": 0,
+            "flagged_over_reported": null,
+            "flagged_over_scheduled": 0.0
+          },
+          "performance": {
+            "cold": {
+              "samples": 0,
+              "p50_ms": null,
+              "p95_ms": null
+            },
+            "warm": {
+              "samples": 0,
+              "p50_ms": null,
+              "p95_ms": null
+            },
+            "peak_rss_bytes": null,
+            "rss_samples": 0
+          }
+        },
+        "retained": {
+          "scheduled_pages": 10,
+          "page_status": {
+            "missing_record": 10
+          },
+          "text": {
+            "characters": 311,
+            "edits": 311,
+            "cer": 1.0
+          },
+          "numeric": {
+            "expected_values": 34,
+            "detected_values": 0,
+            "exact_values": 0,
+            "expected_nonvalues": 6,
+            "exact_nonvalues": 0,
+            "extra_values": 0,
+            "reviewed_slots": 0,
+            "exact_rate": null,
+            "coverage": 0.0,
+            "exact_over_expected": 0.0,
+            "precision_with_extras": null,
+            "nonvalue_accuracy": 0.0,
+            "reviewed_slot_rate": 0.0
+          },
+          "structure": {
+            "supported": true,
+            "passed": 0,
+            "expected_checks": 16,
+            "extra_tables": 0,
+            "accuracy": 0.0
+          },
+          "review": {
+            "reported_pages": 0,
+            "flagged_pages": 0,
+            "flagged_over_reported": null,
+            "flagged_over_scheduled": 0.0
+          },
+          "performance": {
+            "cold": {
+              "samples": 0,
+              "p50_ms": null,
+              "p95_ms": null
+            },
+            "warm": {
+              "samples": 0,
+              "p50_ms": null,
+              "p95_ms": null
+            },
+            "peak_rss_bytes": null,
+            "rss_samples": 0
+          }
+        }
+      }
+    },
+    {
+      "run_id": "controlled-engine-replay",
+      "kind": "replay",
+      "track": "engine",
+      "engine": {
+        "name": "synthesized replay",
+        "version": null,
+        "model": null,
+        "weights": {},
+        "device": null
+      },
+      "summary": {
+        "scheduled_pages": 14,
+        "page_status": {
+          "ok": 4,
+          "missing_record": 10
+        },
+        "text": {
+          "characters": 427,
+          "edits": 311,
+          "cer": 0.7283372365339579
+        },
+        "numeric": {
+          "expected_values": 52,
+          "detected_values": 18,
+          "exact_values": 18,
+          "expected_nonvalues": 9,
+          "exact_nonvalues": 3,
+          "extra_values": 0,
+          "reviewed_slots": 0,
+          "exact_rate": 1.0,
+          "coverage": 0.34615384615384615,
+          "exact_over_expected": 0.34615384615384615,
+          "precision_with_extras": 1.0,
+          "nonvalue_accuracy": 0.3333333333333333,
+          "reviewed_slot_rate": 0.0
+        },
+        "structure": {
+          "supported": false,
+          "passed": 0,
+          "expected_checks": 44,
+          "extra_tables": 0,
+          "accuracy": 0.0
+        },
+        "review": {
+          "reported_pages": 0,
+          "flagged_pages": 0,
+          "flagged_over_reported": null,
+          "flagged_over_scheduled": 0.0
+        },
+        "performance": {
+          "cold": {
+            "samples": 0,
+            "p50_ms": null,
+            "p95_ms": null
+          },
+          "warm": {
+            "samples": 0,
+            "p50_ms": null,
+            "p95_ms": null
+          },
+          "peak_rss_bytes": null,
+          "rss_samples": 0
+        }
+      },
+      "groups": {
+        "controlled": {
+          "scheduled_pages": 4,
+          "page_status": {
+            "ok": 4
+          },
+          "text": {
+            "characters": 116,
+            "edits": 0,
+            "cer": 0.0
+          },
+          "numeric": {
+            "expected_values": 18,
+            "detected_values": 18,
+            "exact_values": 18,
+            "expected_nonvalues": 3,
+            "exact_nonvalues": 3,
+            "extra_values": 0,
+            "reviewed_slots": 0,
+            "exact_rate": 1.0,
+            "coverage": 1.0,
+            "exact_over_expected": 1.0,
+            "precision_with_extras": 1.0,
+            "nonvalue_accuracy": 1.0,
+            "reviewed_slot_rate": 0.0
+          },
+          "structure": {
+            "supported": false,
+            "passed": 0,
+            "expected_checks": 28,
+            "extra_tables": 0,
+            "accuracy": 0.0
+          },
+          "review": {
+            "reported_pages": 0,
+            "flagged_pages": 0,
+            "flagged_over_reported": null,
+            "flagged_over_scheduled": 0.0
+          },
+          "performance": {
+            "cold": {
+              "samples": 0,
+              "p50_ms": null,
+              "p95_ms": null
+            },
+            "warm": {
+              "samples": 0,
+              "p50_ms": null,
+              "p95_ms": null
+            },
+            "peak_rss_bytes": null,
+            "rss_samples": 0
+          }
+        },
+        "retained": {
+          "scheduled_pages": 10,
+          "page_status": {
+            "missing_record": 10
+          },
+          "text": {
+            "characters": 311,
+            "edits": 311,
+            "cer": 1.0
+          },
+          "numeric": {
+            "expected_values": 34,
+            "detected_values": 0,
+            "exact_values": 0,
+            "expected_nonvalues": 6,
+            "exact_nonvalues": 0,
+            "extra_values": 0,
+            "reviewed_slots": 0,
+            "exact_rate": null,
+            "coverage": 0.0,
+            "exact_over_expected": 0.0,
+            "precision_with_extras": null,
+            "nonvalue_accuracy": 0.0,
+            "reviewed_slot_rate": 0.0
+          },
+          "structure": {
+            "supported": false,
+            "passed": 0,
+            "expected_checks": 16,
+            "extra_tables": 0,
+            "accuracy": 0.0
+          },
+          "review": {
+            "reported_pages": 0,
+            "flagged_pages": 0,
+            "flagged_over_reported": null,
+            "flagged_over_scheduled": 0.0
+          },
+          "performance": {
+            "cold": {
+              "samples": 0,
+              "p50_ms": null,
+              "p95_ms": null
+            },
+            "warm": {
+              "samples": 0,
+              "p50_ms": null,
+              "p95_ms": null
+            },
+            "peak_rss_bytes": null,
+            "rss_samples": 0
+          }
+        }
+      }
+    }
+  ]
+}

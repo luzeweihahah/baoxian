@@ -1,0 +1,162 @@
+{
+  "schema": "mapping-input-v1",
+  "document_version_id": "continuation-base",
+  "document_type": "cash_value",
+  "layout_sha256": null,
+  "source_sha256": "991f99ddc86c0dd5e31eee173f680420b55267953d2bd22b4566716417e8e3ab",
+  "pages": [
+    {
+      "page": 1,
+      "width": 320,
+      "height": 190,
+      "rotation": 0
+    },
+    {
+      "page": 2,
+      "width": 320,
+      "height": 190,
+      "rotation": 0
+    },
+    {
+      "page": 3,
+      "width": 320,
+      "height": 190,
+      "rotation": 0
+    }
+  ],
+  "contexts": [
+    {
+      "context_id": "cash-p1-c0",
+      "page": 1,
+      "text": "Cash value per CNY 10000 annual premium",
+      "bbox": [
+        35,
+        16,
+        305,
+        27
+      ],
+      "document_position": "body",
+      "relations": [
+        {
+          "table_id": "cash-p1",
+          "position": "before"
+        }
+      ]
+    },
+    {
+      "context_id": "cash-p1-c1",
+      "page": 1,
+      "text": "Male / Pay 3 years / Term 10 years",
+      "bbox": [
+        35,
+        36,
+        305,
+        47
+      ],
+      "document_position": "body",
+      "relations": [
+        {
+          "table_id": "cash-p1",
+          "position": "before"
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "table_id": "cash-p1",
+      "page": 1,
+      "bbox": [
+        30,
+        80,
+        230,
+        152
+      ],
+      "row_count": 3,
+      "column_count": 2,
+      "x_edges": [
+        30,
+        135,
+        230
+      ],
+      "y_edges": [
+        80,
+        104,
+        128,
+        152
+      ],
+      "header_rows": [
+        0
+      ],
+      "continuation_of": null,
+      "structure_status": "complete",
+      "grid": [
+        [["Year",1,1],["Age 30",1,1]],
+        [["0",1,1],["0",1,1]],
+        [["1",1,1],["",1,1]]
+      ]
+    },
+    {
+      "table_id": "cash-p2",
+      "page": 2,
+      "bbox": [
+        30,
+        80,
+        230,
+        128
+      ],
+      "row_count": 2,
+      "column_count": 2,
+      "x_edges": [
+        30,
+        135,
+        230
+      ],
+      "y_edges": [
+        80,
+        104,
+        128
+      ],
+      "header_rows": [],
+      "continuation_of": "cash-p1",
+      "structure_status": "complete",
+      "grid": [
+        [["2",1,1],["312.5",1,1]],
+        [["3",1,1],["315",1,1]]
+      ]
+    },
+    {
+      "table_id": "cash-p3",
+      "page": 3,
+      "bbox": [
+        30,
+        80,
+        230,
+        152
+      ],
+      "row_count": 3,
+      "column_count": 2,
+      "x_edges": [
+        30,
+        135,
+        230
+      ],
+      "y_edges": [
+        80,
+        104,
+        128,
+        152
+      ],
+      "header_rows": [
+        0
+      ],
+      "continuation_of": "cash-p2",
+      "structure_status": "partial",
+      "grid": [
+        [["Year",1,1],["Age 30",1,1]],
+        [["4",1,1],null],
+        [["5",1,1],null]
+      ]
+    }
+  ]
+}

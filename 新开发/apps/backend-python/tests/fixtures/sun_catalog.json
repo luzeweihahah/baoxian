@@ -1,0 +1,279 @@
+{
+  "main": {
+    "code": 200,
+    "bizNo": 0,
+    "msg": "成功",
+    "data": {
+      "records": [
+        {
+          "productCode": "AWLV04-1",
+          "productName": "阳光人寿阳光芯壹号终身寿险（分红型）",
+          "riskId": 8,
+          "riskName": "人寿保险",
+          "saleStatus": 1,
+          "infoListName": [
+            {
+              "infoName": "条款",
+              "notUpload": true
+            },
+            {
+              "infoName": "费率表",
+              "notUpload": true
+            },
+            {
+              "infoName": "现价全表",
+              "notUpload": true
+            },
+            {
+              "infoName": "产品说明书",
+              "notUpload": true
+            }
+          ],
+          "infoList": [
+            {
+              "infoName": "条款",
+              "fileList": [
+                {
+                  "url": "https://static.sinosig.com/c/lifeProduct/1796018496622066198.pdf",
+                  "name": "02 阳光人寿阳光芯壹号终身寿险（分红型）条款"
+                }
+              ]
+            },
+            {
+              "infoName": "费率表",
+              "fileList": [
+                {
+                  "url": "https://static.sinosig.com/c/lifeProduct/1796018504637002974.pdf",
+                  "name": "03 阳光人寿阳光芯壹号终身寿险（分红型）费率表"
+                }
+              ]
+            },
+            {
+              "infoName": "现价全表",
+              "fileList": [
+                {
+                  "url": "https://static.sinosig.com/c/lifeProduct/1796018513658008493.pdf",
+                  "name": "12-1 阳光人寿阳光芯壹号终身寿险（分红型）现金价值表全表"
+                }
+              ]
+            },
+            {
+              "infoName": "产品说明书",
+              "fileList": [
+                {
+                  "url": "https://static.sinosig.com/c/lifeProduct/1796018522888096242.pdf",
+                  "name": "10-2 阳光人寿阳光芯壹号终身寿险（分红型）产品说明书"
+                }
+              ]
+            }
+          ],
+          "releaseTime": "2026-11-30",
+          "previousTermsResult": {
+            "previousTerms": []
+          },
+          "productLvl": "P3"
+        },
+        {
+          "productCode": "AWLV-1",
+          "productName": "阳光人寿阳光玺C款（智选版）终身寿险（分红型）",
+          "riskId": 8,
+          "riskName": "人寿保险",
+          "saleStatus": 2,
+          "infoListName": [
+            {
+              "infoName": "条款",
+              "notUpload": true
+            },
+            {
+              "infoName": "费率表",
+              "notUpload": true
+            },
+            {
+              "infoName": "现价全表",
+              "notUpload": true
+            },
+            {
+              "infoName": "产品说明书",
+              "notUpload": true
+            },
+            {
+              "infoName": "往期版本",
+              "notUpload": true
+            }
+          ],
+          "infoList": [
+            {
+              "infoName": "条款",
+              "fileList": [
+                {
+                  "url": "https://static.sinosig.com/c/companyOutline/1758797556744053463.pdf",
+                  "name": "阳光人寿阳光玺C款（智选版）终身寿险（分红型）条款"
+                }
+              ]
+            },
+            {
+              "infoName": "费率表",
+              "fileList": [
+                {
+                  "url": "https://static.sinosig.com/c/lifeProduct/1749117135136073399.pdf",
+                  "name": "阳光人寿阳光玺C款（智选版）终身寿险（分红型）费率表"
+                }
+              ]
+            },
+            {
+              "infoName": "现价全表",
+              "fileList": [
+                {
+                  "url": "https://static.sinosig.com/c/lifeProduct/1749117141398013676.pdf",
+                  "name": "阳光人寿阳光玺C款（智选版）终身寿险（分红型）现金价值表全表"
+                }
+              ]
+            },
+            {
+              "infoName": "产品说明书",
+              "fileList": [
+                {
+                  "url": "https://static.sinosig.com/c/companyOutline/1758797564979017072.pdf",
+                  "name": "阳光人寿阳光玺C款（智选版）终身寿险（分红型）产品说明书"
+                }
+              ]
+            },
+            {
+              "infoName": "往期版本",
+              "fileList": [
+                {
+                  "url": "https://static.sinosig.com/c/companyOutline/1758797719725074830.pdf",
+                  "name": "阳光人寿阳光玺C款（智选版）终身寿险（分红型）条款"
+                },
+                {
+                  "url": "https://static.sinosig.com/c/companyOutline/1758797719865014612.pdf",
+                  "name": "阳光人寿阳光玺C款（智选版）终身寿险（分红型）产品说明书"
+                }
+              ]
+            }
+          ],
+          "releaseTime": "2025-09-25",
+          "previousTermsResult": {
+            "previousTerms": [
+              {
+                "stopTime": "2025-09-26",
+                "previousTerms": [
+                  {
+                    "productId": 820,
+                    "infoName": "往期版本",
+                    "fileUrl": "https://static.sinosig.com/c/companyOutline/1758797719725074830.pdf",
+                    "fileName": "阳光人寿阳光玺C款（智选版）终身寿险（分红型）条款",
+                    "stopTime": "2025-09-26"
+                  },
+                  {
+                    "productId": 820,
+                    "infoName": "往期版本",
+                    "fileUrl": "https://static.sinosig.com/c/companyOutline/1758797719865014612.pdf",
+                    "fileName": "阳光人寿阳光玺C款（智选版）终身寿险（分红型）产品说明书",
+                    "stopTime": "2025-09-26"
+                  }
+                ]
+              }
+            ]
+          },
+          "productLvl": null
+        }
+      ],
+      "total": 2,
+      "size": 1,
+      "current": 1,
+      "orders": [],
+      "optimizeCountSql": true,
+      "hitCount": false,
+      "countId": null,
+      "maxLimit": null,
+      "searchCount": true,
+      "pages": 2
+    },
+    "success": true
+  },
+  "internet": {
+    "code": 200,
+    "bizNo": 0,
+    "msg": "成功",
+    "data": {
+      "records": [
+        {
+          "id": 44,
+          "salesName": null,
+          "articleName": "阳光人寿附加互联网恶性肿瘤（重度）疾病保险",
+          "productType": "人身险产品",
+          "approvalNo": "阳光人寿[2024]疾病保险002号",
+          "filingDocumentNumber": "阳光人寿[2024]42号",
+          "url": "https://static.sinosig.com/c/upload/cate/40/107/1706511229983057593.pdf"
+        },
+        {
+          "id": 45,
+          "salesName": null,
+          "articleName": "阳光人寿附加互联网特定药品费用医疗保险",
+          "productType": "人身险产品",
+          "approvalNo": "阳光人寿[2024]医疗保险003号",
+          "filingDocumentNumber": "阳光人寿[2024]42号",
+          "url": "https://static.sinosig.com/c/upload/cate/40/107/1706511313951098450.pdf"
+        }
+      ],
+      "total": 69,
+      "size": 2,
+      "current": 1,
+      "orders": [],
+      "optimizeCountSql": true,
+      "hitCount": false,
+      "countId": null,
+      "maxLimit": null,
+      "searchCount": true,
+      "pages": 35
+    },
+    "success": true
+  },
+  "terms": {
+    "termsData": [
+      {
+        "fileName": "阳光人寿e享安康重大疾病保险[停售]",
+        "fileUrl": "https://static.sinosig.com/c/upload/cate/73/75/1689845258336068845.pdf",
+        "name": "阳光人寿e享安康重大疾病保险[停售]",
+        "reportNumber": "阳光人寿[2014]486号",
+        "type": 1
+      },
+      {
+        "fileName": "阳光人寿i保B款终身重大疾病保险[停售]",
+        "fileUrl": "https://static.sinosig.com/c/upload/cate/73/75/1689845258783088759.pdf",
+        "name": "阳光人寿i保B款终身重大疾病保险[停售]",
+        "reportNumber": "阳光人寿[2017]2245号",
+        "type": 1
+      }
+    ]
+  },
+  "telephone": {
+    "contentData": [
+      {
+        "fileList": [
+          {
+            "disclosureTime": "2026-10-10",
+            "name": "电销平台在售产品清单",
+            "url": "https://static.sinosig.com/c/upload/cate/44/97/1791612992158026908.pdf"
+          },
+          {
+            "disclosureTime": "2026-10-10",
+            "name": "电销平台停售产品清单",
+            "url": "https://static.sinosig.com/c/upload/cate/44/97/1791613019638075255.pdf"
+          },
+          {
+            "disclosureTime": "2021-10-08",
+            "name": "赠险产品清单",
+            "url": "https://static.sinosig.com/c/upload/cate/44/97/1689849517321058449.pdf"
+          }
+        ],
+        "name": "电话销售产品"
+      }
+    ]
+  },
+  "service_empty_vector": {
+    "nonce": "T77ay8QDZYBybZhs",
+    "body": "\"IeoZFKNl65aKcW4egYpzjshjHNtlHCKPGq3pBM0JXNwP1jjBgxhKfcI0nOhC6rpT06TW+zDoonts9LPRJcWjjrs3uTH+YqEZEFlTQou0HBgfVDWSec2QW1R/k+7QTyzwuGxdSPJi4gpt07GTLqGsFFqSThCGtSXGEnYBwuSREq3ipU0+5GHywLZBgZq7ANZsZeP/RWrikhDht/OUGEFmw5lzCp+NkqH97uncNc7Jh/Ba8IlooEm1zoJJ79Mct8Qav1UvVdLUevhEpZ1vEErv8pgWw3je4Po7M4FtHv6EWIY=\""
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "sale": {"count": "2", "list": [
+    {"id": "sale-1", "productname": "国寿示例保险", "issell": "1", "clause": "/upload/current.pdf", "ratestable": "/", "cashvalue": null, "productdescription": "javascript:alert(1)", "othermessage": "/upload/other.pdf", "historyflag": "1", "remark": null, "category": "普通型", "hasmorelevel": "1", "hasriskinfo": "1"}
+  ]},
+  "sale_next": {"count": "2", "list": [
+    {"id": "sale-2", "productname": "新增产品", "issell": "1", "clause": "/upload/new.pdf"}
+  ]},
+  "stopped": {"count": "1", "list": [
+    {"id": "stop-1", "productname": "国寿示例保险", "issell": "2", "stopsellmessage": "/upload/notice.pdf", "stop_sell_time": "2026年06月30日"}
+  ]},
+  "history": {"count": "2", "list": [
+    {"id": "history-1", "productname": "国寿示例保险", "clause": "/upload/old.pdf", "productdescription": "", "othermessage": "", "stop_sell_time": "2026年03月01日"}
+  ]},
+  "history_next": {"count": "2", "list": [
+    {"id": "history-2", "productname": "国寿示例保险", "clause": "/upload/older.pdf", "productdescription": "", "othermessage": "", "stop_sell_time": null}
+  ]},
+  "category": [{"c_order": "1", "c_category": "历史分类", "c_stop_time": "2026-03-01"}],
+  "risk": [{"c_order": "1", "c_risk_level": "R2", "c_stop_time": null}],
+  "observed_history": {"count": "1", "list": [
+    {"id": "0e5a18ac-7ed2-409b-aed4-da8ba9b8e167", "productname": "国寿鸿泽人生年金保险（分红型）", "clause": "/upload/resources/file/productBasicInfo/fed281e782ce41549dd89e3a56a998cf/100_国寿鸿泽人生年金保险(分红型)条款.pdf", "productdescription": "", "othermessage": "", "stop_sell_time": null, "remark": null}
+  ]},
+  "observed_standard_table": {"count": "1", "list": [
+    {
+      "id": "8bd5e4f5-8919-4cc9-8f6f-a355c0f0108c",
+      "productname": "国寿鑫享宝专属商业养老保险（2024版）",
+      "clause": "/upload/resources/file/productBasicInfo/b3641b751e8549ddabf43b83345715ca/100_国寿鑫享宝专属商业养老保险(2024版)条款.pdf",
+      "productdescription": "/upload/resources/file/productBasicInfo/b3641b751e8549ddabf43b83345715ca/300_国寿鑫享宝专属商业养老保险(2024版)产品说明书.pdf",
+      "othermessage": "/upload/resources/file/productBasicInfo/b3641b751e8549ddabf43b83345715ca/110_国寿鑫享宝专属商业养老保险(2024版)养老年金领取标准表和失能护理保险金领取标准表.pdf",
+      "stop_sell_time": "2024年09月30日"
+    }
+  ]}
+}

@@ -10,6 +10,7 @@ dependencies = [
   "httpx==0.28.1",
   "minio==7.2.20",
   "beautifulsoup4==4.14.3",
+  "gmssl==3.2.2",
   "pdfplumber==0.11.9",
   "pypdf==6.10.0",
   "pypdfium2==5.13.0",
@@ -17,11 +18,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp==1.29.1"]
 ocr = [
-  "rapidocr-onnxruntime==1.4.4",
-  "onnxruntime==1.23.2",
-  "opencv-python==4.11.0.86",
-  "Shapely==2.1.2",
+  "rapidocr==3.10.0",
+  "onnxruntime==1.32.0",
+  "opencv-python-headless==5.1.0.95",
+  "numpy==2.4.6; python_version < '3.12'",
+  "numpy==2.5.5; python_version >= '3.12'",
+  "Shapely==2.2.0",
   "pyclipper==1.4.0",
 ]
 
@@ -31,3 +35,11 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["baoxian_api", "baoxian_api.*"]
+
+[tool.setuptools.package-data]
+"baoxian_api" = ["illustration_rules.json", "benefit_bindings.json"]
+"baoxian_api.dividend" = ["evidence.json"]
+"baoxian_api.agent_runtime" = [
+  "skills/*/SKILL.md",
+  "skills/*/references/templates/*.md",
+]

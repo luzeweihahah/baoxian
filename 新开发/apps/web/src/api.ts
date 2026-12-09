@@ -1,3 +1,32 @@
+import type { Inputs, Result } from './IllustrationPanel';
+
+export type CaseRevision = {
+  case_id: string;
+  revision: number;
+  product_id: number;
+  conditions: Inputs;
+};
+
+export type ConversationSummary = {
+  conversation_id: string;
+  product_id: number | null;
+  case_id?: string | null;
+  revision?: number | null;
+};
+
+export const yearMetrics = {
+  premium: '当年保费', cumulative_premium: '累计保费', benefit: '当年保证领取',
+  cumulative_benefit: '累计领取', cash_value: '退保现价', death_benefit: '身故给付',
+};
+
+type YearMetric = keyof typeof yearMetrics;
+type SavedOutput = {status: 'ok' | 'partial' | 'needs_conditions' | 'unavailable'; missing: string[]};
+export type SavedResult = CaseRevision & (
+  | {result: Result & SavedOutput & {display: 'full'}}
+  | {result: SavedOutput & {metrics: YearMetric[]; rows: ({year: number} & Partial<Record<YearMetric, string | null>>)[]}}
+  | {result: SavedOutput & {annual_premium: string | null; basic_amount: string | null; total_premium: string | null}}
+);
+
 export function authHeaders(token: string): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }

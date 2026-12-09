@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "保险项目本地归一数值表",
+  "type": "object",
+  "required": ["schema", "source_sha256", "base_version_id", "version_id", "status", "observations", "unresolved"],
+  "properties": {
+    "schema": {"const": "numeric-table-v1"},
+    "source_sha256": {"$ref": "#/$defs/hash"},
+    "document_type": {"type": ["string", "null"]},
+    "document_version_id": {"type": ["string", "null"]},
+    "base_version_id": {"$ref": "#/$defs/hash"},
+    "version_id": {"$ref": "#/$defs/hash"},
+    "status": {"enum": ["complete", "partial"]},
+    "physical_tables": {"type": "array", "items": {"$ref": "#/$defs/physical_table"}},
+    "contexts": {"type": "array", "items": {"$ref": "#/$defs/context"}},
+    "segments": {"type": "array", "items": {"$ref": "#/$defs/segment"}},
+    "observations": {"type": "array", "items": {"$ref": "#/$defs/observation"}},
+    "unresolved": {"type": "array", "items": {"$ref": "#/$defs/issue"}}
+  },
+  "if": {"properties": {"status": {"const": "complete"}}},
+  "then": {"properties": {"unresolved": {"maxItems": 0}}},
+  "else": {"properties": {"unresolved": {"minItems": 1}}},
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "name": {"type": "string", "minLength": 1},
+    "names": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+    "page": {"type": "integer", "minimum": 1},
+    "index": {"type": "integer", "minimum": 0},
+    "range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/index"}},
+    "bbox": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
+    "scalar": {"type": ["string", "number", "boolean", "null"]},
+    "conditions": {"type": "object", "additionalProperties": {"$ref": "#/$defs/scalar"}},
+    "measure": {
+      "type": "object",
+      "required": ["quantity", "denominator", "basis", "unit"],
+      "properties": {
+        "quantity": {"$ref": "#/$defs/name"},
+        "unit": {"$ref": "#/$defs/name"},
+        "denominator": {"type": ["string", "null"], "minLength": 1},
+        "basis": {"type": ["number", "string", "null"], "exclusiveMinimum": 0, "pattern": "^(?=.*[1-9])[0-9]+(\\.[0-9]+)?$"}
+      },
+      "if": {"properties": {"denominator": {"type": "null"}}},
+      "then": {"properties": {"basis": {"type": "null"}}},
+      "else": {"properties": {"basis": {"type": ["number", "string"]}}}
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["page"],
+        "properties": {
+          "page": {"$ref": "#/$defs/page"}, "bbox": {"$ref": "#/$defs/bbox"},
+          "table_id": {"$ref": "#/$defs/name"}, "context_id": {"$ref": "#/$defs/name"},
+          "source_sha256": {"$ref": "#/$defs/hash"}
+        }
+      }
+    },
+    "physical_table": {
+      "type": "object",
+      "required": ["table_id", "page", "bbox", "row_count", "column_count"],
+      "properties": {
+        "table_id": {"$ref": "#/$defs/name"}, "page": {"$ref": "#/$defs/page"}, "bbox": {"$ref": "#/$defs/bbox"},
+        "row_count": {"$ref": "#/$defs/index"}, "column_count": {"$ref": "#/$defs/index"},
+        "structure_status": {"type": "string"}, "continuation_of": {"type": ["string", "null"]},
+        "continuation_status": {"type": "string"}, "continuation_candidates": {"type": "array"}
+      }
+    },
+    "context": {
+      "type": "object",
+      "required": ["context_id", "page", "bbox", "text"],
+      "properties": {
+        "context_id": {"$ref": "#/$defs/name"}, "page": {"$ref": "#/$defs/page"},
+        "bbox": {"$ref": "#/$defs/bbox"}, "text": {"type": "string"}
+      }
+    },
+    "segment": {
+      "type": "object",
+      "required": ["id", "conditions", "measure", "evidence", "regions", "not_applicable"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"}, "conditions": {"$ref": "#/$defs/conditions"},
+        "measure": {"$ref": "#/$defs/measure"}, "evidence": {"$ref": "#/$defs/evidence"},
+        "regions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/region"}},
+        "not_applicable": {"$ref": "#/$defs/names"}
+      }
+    },
+    "region": {
+      "type": "object",
+      "required": ["table_id", "mode", "rows", "columns", "exclude_rows", "row_axes", "column_axes", "column_conditions", "evidence"],
+      "properties": {
+        "table_id": {"$ref": "#/$defs/name"}, "mode": {"enum": ["cross", "enumerated"]},
+        "rows": {"$ref": "#/$defs/range"}, "columns": {"$ref": "#/$defs/range"},
+        "exclude_rows": {"type": "array", "items": {"$ref": "#/$defs/index"}},
+        "row_axes": {"$ref": "#/$defs/names"}, "column_axes": {"$ref": "#/$defs/names"},
+        "column_conditions": {"type": "object", "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/scalar"}}},
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "header": {
+          "type": "object", "required": ["table_id", "column_start"],
+          "properties": {"table_id": {"$ref": "#/$defs/name"}, "column_start": {"$ref": "#/$defs/index"}}
+        }
+      }
+    },
+    "cell_source": {
+      "type": "object",
+      "required": ["table_id", "page", "row", "column"],
+      "properties": {
+        "table_id": {"$ref": "#/$defs/name"}, "page": {"$ref": "#/$defs/page"},
+        "row": {"$ref": "#/$defs/index"}, "column": {"$ref": "#/$defs/index"}, "bbox": {"$ref": "#/$defs/bbox"},
+        "raw": {"type": ["string", "null"]}, "covered_cell": {"$ref": "#/$defs/cell_source"}
+      }
+    },
+    "observation": {
+      "type": "object",
+      "required": ["segment", "source", "axis_sources", "conditions", "measure", "direction", "raw", "value", "status", "evidence"],
+      "properties": {
+        "segment": {"$ref": "#/$defs/name"}, "region_index": {"$ref": "#/$defs/index"},
+        "conditions": {"$ref": "#/$defs/conditions"}, "measure": {"$ref": "#/$defs/measure"},
+        "direction": {
+          "type": "object", "required": ["from", "to"],
+          "properties": {"from": {"type": ["string", "null"]}, "to": {"$ref": "#/$defs/name"}}
+        },
+        "source": {"$ref": "#/$defs/cell_source"},
+        "axis_sources": {"type": "object", "additionalProperties": {"$ref": "#/$defs/cell_source"}},
+        "raw": {"type": ["string", "null"]}, "value": {"type": ["string", "null"]},
+        "status": {"enum": ["value", "blank", "missing", "not_applicable", "unresolved"]},
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "unknown_conditions": {"$ref": "#/$defs/names"}, "candidates": {"type": "array"},
+        "empty_cell_inference": {"type": "object"}
+      },
+      "if": {"properties": {"status": {"const": "value"}}},
+      "then": {"properties": {"value": {"type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$"}, "raw": {"type": "string"}}},
+      "else": {"properties": {"value": {"type": "null"}}}
+    },
+    "issue": {
+      "type": "object",
+      "required": ["reason", "candidates", "evidence"],
+      "properties": {
+        "reason": {"$ref": "#/$defs/name"}, "candidates": {"type": "array"}, "evidence": {"$ref": "#/$defs/evidence"},
+        "source": {"$ref": "#/$defs/cell_source"}, "segment": {"$ref": "#/$defs/name"}, "raw": {"type": ["string", "null"]},
+        "table_id": {"$ref": "#/$defs/name"}, "page": {"$ref": "#/$defs/page"},
+        "rows": {"$ref": "#/$defs/range"}, "columns": {"$ref": "#/$defs/range"},
+        "unknown_conditions": {"$ref": "#/$defs/names"}
+      },
+      "oneOf": [{"required": ["source", "segment", "raw"]}, {"required": ["table_id", "page", "rows", "columns"]}]
+    }
+  }
+}

@@ -18,7 +18,13 @@ class BullMQTaskQueue:
             if state in ACTIVE_JOB_STATES:
                 return
             await existing.remove()
-        await self.queue.add('association_index', {'taskId': task_id}, {'jobId': job_id, 'removeOnComplete': 1000, 'removeOnFail': 1000})
+        await self.enqueue_once(task_id)
+
+    async def enqueue_once(self, task_id):
+        # Add with the original job ID so replays retain active and terminal jobs.
+        await self.queue.add('association_index', {'taskId': task_id}, {
+            'jobId': f'crawl-{task_id}', 'removeOnComplete': 1000, 'removeOnFail': 1000,
+        })
 
     async def contains_task(self, task_id):
         job = await self.queue.getJob(f'crawl-{task_id}')
@@ -66,6 +72,9 @@ class OnDemandBullMQTaskQueue:
 
     async def enqueue(self, task_id):
         await self._run('enqueue', task_id)
+
+    async def enqueue_once(self, task_id):
+        await self._run('enqueue_once', task_id)
 
     async def contains_task(self, task_id):
         return await self._run('contains_task', task_id)

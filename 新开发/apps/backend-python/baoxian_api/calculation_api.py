@@ -1,6 +1,6 @@
 """计算能力 HTTP 接口：规则产品清单与按客户参数测算。
 
-公式优先从数据库读取（product_calculation / product_formula / product_parameter_table）；
+公式优先从数据库读取（product_calculation / calculation_formula / calculation_parameter_table）；
 数据库不可用或未登记时，回退到 rules/ 目录下的规则文件。
 """
 

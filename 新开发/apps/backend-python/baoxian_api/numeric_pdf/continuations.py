@@ -24,11 +24,16 @@ def _axis(table):
     return edges if len(edges) == table.get('column_count', 0) + 1 else []
 
 
-def _row_head(table, last=False):
+def _row_head_cell(table, last=False):
     cells = [c for c in table.get('cells', []) if c.get('column_index') == 0 and str(c.get('raw_text', '')).strip()]
-    if cells:
-        c = max(cells, key=lambda c: c['row_index']) if last else min(cells, key=lambda c: c['row_index'])
-        return str(c['raw_text']).strip()
+    select = max if last else min
+    return select(cells, key=lambda c: c['row_index'], default=None)
+
+
+def _row_head(table, last=False):
+    cell = _row_head_cell(table, last)
+    if cell:
+        return str(cell['raw_text']).strip()
     tokens = table.get('tokens', [])
     if tokens:
         row = max(t['row_index'] for t in tokens) if last else min(t['row_index'] for t in tokens)
@@ -63,8 +68,25 @@ def _has_header_or_context(table):
 
 def _match(parent, child, scale):
     edges = _axis(parent)
-    if not edges or not _progresses(_row_head(parent, True), _row_head(child)):
+    before, after = _row_head(parent, True), _row_head(child)
+    if not edges or not _progresses(before, after):
         return None
+    if 'ocr_min_confidence' in parent or 'ocr_min_confidence' in child:
+        # OCR continuations require an observed numeric row axis on both sides.
+        # An empty or weak endpoint cannot establish a page-boundary link.
+        if not all(re.fullmatch(r'\d+(?:\.\d+)?', head) for head in (before, after)):
+            return None
+        if float(after) <= float(before):
+            return None
+        for table, last in ((parent, True), (child, False)):
+            if 'ocr_min_confidence' in table:
+                cell = _row_head_cell(table, last)
+                confidence = (cell or {}).get('extraction_confidence')
+                endpoint = table['row_count'] - 1 if last else 0
+                if not cell or cell['row_index'] != endpoint:
+                    return None
+                if cell.get('source_method') != 'native' and (confidence is None or confidence < table['ocr_min_confidence']):
+                    return None
     edges = [x * scale for x in edges]
     if child.get('tokens') and not child.get('cells'):
         locations = [_box(t) for t in child['tokens']]
@@ -149,6 +171,9 @@ def bind_continuations(layout, *, temporary=False):
         for child in children:
             matches = []
             for parent in parents:
+                if ('ocr_min_confidence' in parent or 'ocr_min_confidence' in child) and (
+                        pages[number - 1].get('rotation') != pages[number].get('rotation')):
+                    continue
                 match = _match(parent, child, scale)
                 if match is not None:
                     matches.append((match[0], parent, match[1]))
@@ -169,6 +194,8 @@ def bind_continuations(layout, *, temporary=False):
                 recovered = _recover(child, edges, pages[number].get('native_to_standard', [1, 0, 0, 1, 0, 0]), temporary=temporary)
                 child.clear(); child.update(recovered)
             child['continuation_of'] = parent['table_id']
+            if 'ocr_min_confidence' in child:
+                child['header_rows_candidate'] = []
             child['continuation_status'] = 'linked'
             child['continuation_evidence'] = {'policy': POLICY, 'parent_page': number-1,
                 'previous_row_head': _row_head(parent, True), 'current_row_head': _row_head(child),

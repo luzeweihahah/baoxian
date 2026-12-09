@@ -1,11 +1,16 @@
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import unittest
 from pathlib import Path
 
 import httpx
-from baoxian_api.association import AssociationAdapter, AssociationGateway
+from fastapi.testclient import TestClient
+from baoxian_api.app import create_app
+from baoxian_api.association import AssociationAdapter, AssociationGateway, encrypt_payload
+from baoxian_api.products import MySQLProductService
 from uuid import uuid4
 
 from test_company_api import test_database_url
@@ -16,6 +21,7 @@ from baoxian_api.review_reporter import MySQLReviewReporter
 from baoxian_api.tasks import MySQLTaskService
 from baoxian_api.index_worker import IndexTaskProcessor, create_index_worker
 from test_queue import test_redis_url
+from test_association_detail import DAJIA, PNG, TAIPING, recorded
 from bullmq import Queue
 
 
@@ -51,6 +57,144 @@ class IndexWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     def record(self, name, ident):
         return {'companyName': self.marker, 'productName': name, 'salesStatus': 'on_sale', 'salesStatusRaw': '在售', 'sourceUrl': 'https://example.test', 'sourceRecordId': ident, 'fetchedAt': '2026-11-07T05:00:00.000Z'}
+
+    async def test_detail_failure_is_local_and_record_refresh_preserves_previous_evidence(self):
+        taiping = self.record('同名样本', TAIPING)
+        dajia = {**self.record('同名样本', DAJIA), 'salesStatus': 'disabled', 'salesStatusRaw': '停用'}
+        self.cc.execute('UPDATE crawl_task SET config=%s WHERE id=%s',
+                        (json.dumps({'retryAttempts': 2, 'requestTimeoutMs': 3000}), self.task_id))
+        page_calls = []
+        detail_calls = []
+        detail_phase = 'initial'
+
+        async def handler(request):
+            path = request.url.path.rsplit('/', 1)[-1]
+            if path == 'selectDetail':
+                return httpx.Response(200, json={'code': 200})
+            if path == 'getHtmlData':
+                termsno = request.url.params['termsno']
+                detail_calls.append(termsno)
+                if (termsno == DAJIA and detail_phase == 'initial') or detail_phase == 'network_error':
+                    raise httpx.ConnectError('controlled failure')
+                detail = recorded('taiping' if termsno == TAIPING else 'dajia')
+                for field in detail['prodVo']['base']:
+                    if field.get('name', '').rstrip('：:') == '公司名称':
+                        field['value'] = self.marker
+                if detail_phase == 'partial':
+                    detail['termsVo'].pop('file')
+                    detail['prodVo'].pop('base')
+                if detail_phase == 'invalid':
+                    detail['termsno'] = 'other-record'
+                return httpx.Response(200, json={'code': 200, 'data': encrypt_payload(json.dumps(detail))})
+            self.assertEqual(path, 'getPdfPage')
+            if detail_phase == 'homepage_timeout':
+                raise httpx.ReadTimeout('controlled homepage timeout')
+            return httpx.Response(200, json={'code': 200, 'pdf': encrypt_payload(base64.b64encode(PNG).decode('ascii'))})
+
+        class Adapter:
+            async def read_page(self, category, cursor=None):
+                page_calls.append(cursor)
+                return {'products': [dajia, taiping], 'reportedTotal': 2}
+
+        verification = {'uuid': 'test-challenge', 'code': 'test-answer', 'captchaType': 'math'}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            association = AssociationAdapter(AssociationGateway(client, authorization_factory=lambda: 'fixed'))
+
+            async def read_detail(termsno, *, verification=None, request_timeout=None):
+                return await association.read_detail(termsno, verification=verification or operator_answer,
+                                                     request_timeout=request_timeout)
+
+            operator_answer = verification
+            processor = IndexTaskProcessor(test_crawl_url(), Adapter(), self.ingestion, self.review,
+                                           detail_reader=read_detail)
+            await processor.process(self.task_id)
+            task = self.tasks.get(self.task_id)
+            self.assertEqual((task['status'], task['readCount'], task['uniqueCount']), ('completed', 2, 2))
+            self.assertEqual(detail_calls, [DAJIA, DAJIA, TAIPING])
+            self.pc.execute('SELECT association_record_id, product_id FROM product_index_record WHERE company_id=(SELECT id FROM company WHERE name=%s)', (self.marker,))
+            ids = {row['association_record_id']: row['product_id'] for row in self.pc.fetchall()}
+            self.assertNotEqual(ids[TAIPING], ids[DAJIA])
+            product_service = MySQLProductService(test_database_url(), test_crawl_url())
+            with TestClient(create_app(internal_api_token='token', product_service=product_service)) as api:
+                def read(termsno):
+                    response = api.get(f'/api/products/{ids[termsno]}', headers={'Authorization': 'Bearer token'})
+                    self.assertEqual(response.status_code, 200)
+                    return response.json()['associationRecords'][0]['detailEvidence']
+
+                original = read(TAIPING)
+                self.assertEqual(original['latestAttempt']['status'], 'complete')
+                self.assertEqual(original['filing']['raw'], '太平人寿[2026]终身寿险100号')
+                self.assertEqual(original['filing']['homepage']['page'], 1)
+                self.assertEqual(original['filing']['homepage']['sha256'], hashlib.sha256(PNG).hexdigest())
+                self.assertEqual({value['status'] for value in original['disclosures'].values()}, {'disclosed'})
+                failed = read(DAJIA)
+                self.assertEqual((failed['latestAttempt']['status'], failed['latestAttempt']['reason'],
+                                  failed['latestAttempt']['attempts']), ('failed', 'network', 2))
+
+                for phase, expected in (('network_error', 'failed'), ('partial', 'partial'), ('invalid', 'invalid')):
+                    detail_phase = phase
+                    await processor.refresh_detail(TAIPING, verification=verification)
+                    refreshed = read(TAIPING)
+                    self.assertEqual(refreshed['latestAttempt']['status'], expected)
+                    self.assertEqual(refreshed['filing'], original['filing'])
+                    self.assertEqual(refreshed['disclosures']['rate_table'], original['disclosures']['rate_table'])
+
+                detail_phase = 'homepage_timeout'
+                await processor.refresh_detail(TAIPING, verification=verification)
+                refreshed = read(TAIPING)
+                self.assertEqual(refreshed['latestAttempt']['filing']['homepage']['reason'], 'timeout')
+                if original['filing']['status'] == 'verified':
+                    self.assertEqual(refreshed['filing'], original['filing'])
+                operator_answer = None
+                await processor.refresh_detail(TAIPING)
+                self.assertEqual(read(TAIPING)['latestAttempt']['status'], 'manual_required')
+                detail_phase = 'recovery'
+                await processor.refresh_detail(DAJIA, verification=verification)
+                recovered = read(DAJIA)
+                self.assertEqual(recovered['latestAttempt']['status'], 'complete')
+                self.assertEqual(recovered['disclosures']['cash_value_table']['status'], 'unknown')
+                self.assertNotIn('test-answer', json.dumps(recovered))
+                self.assertEqual(page_calls, [None])
+
+    async def test_runtime_real_mode_consumes_queue_and_records_manual_verification(self):
+        from baoxian_api.worker_runtime import create_runtime
+
+        queue_name = 'python-tdd-' + uuid4().hex
+        queue = Queue(queue_name, {'connection': test_redis_url()})
+        calls = []
+
+        def handler(request):
+            calls.append(request.url.path.rsplit('/', 1)[-1])
+            self.assertEqual(calls, ['selectConsumerList'])
+            records = [{'inscomname': self.marker, 'prodname': '示例详情', 'salestatus': '在售', 'termsno': self.marker}]
+            return httpx.Response(200, json={'code': 200, 'data': encrypt_payload(json.dumps({'records': records, 'total': 1}))})
+
+        try:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                runtime = await create_runtime({'DATABASE_URL': test_database_url(), 'CRAWL_DATABASE_URL': test_crawl_url(),
+                                                'REDIS_URL': test_redis_url(), 'CRAWL_QUEUE_NAME': queue_name},
+                                               client=client, enable_refresh=False, enable_recovery=False)
+                try:
+                    await queue.add('association_index', {'taskId': self.task_id})
+
+                    async def wait_done():
+                        while True:
+                            task = await asyncio.to_thread(self.tasks.get, self.task_id)
+                            if task['status'] in ('completed', 'failed', 'partial_failed', 'cancelled'):
+                                return task
+                            await asyncio.sleep(.05)
+
+                    task = await asyncio.wait_for(wait_done(), 10)
+                    self.assertEqual(task['status'], 'completed')
+                    product_id, = self.tasks.list_task_products(self.task_id)
+                    evidence = MySQLProductService(test_database_url(), test_crawl_url()).get(product_id)['associationRecords'][0]['detailEvidence']
+                    self.assertEqual((evidence['latestAttempt']['status'], evidence['latestAttempt']['attempts']), ('manual_required', 1))
+                    self.assertEqual(calls, ['selectConsumerList'])
+                finally:
+                    await runtime.close()
+        finally:
+            await queue.obliterate(force=True)
+            await queue.close()
 
     async def test_runtime_fixture_mode_consumes_queue_and_persists_product(self):
         from unittest.mock import patch

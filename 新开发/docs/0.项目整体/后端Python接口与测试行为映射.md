@@ -8,10 +8,36 @@
 
 ## 公共契约
 
-- 除 `GET /health` 外，所有路由（包括未登记路径）要求 `Authorization: Bearer <INTERNAL_API_TOKEN>`。缺失或错误返回 `401 {code: "unauthorized", message}`；认证在路由分发前执行。
+独立网页与 WorkBuddy 共用的对话、历史、回合错误及持久化见[保险 Agent 对话 HTTP 契约](保险Agent对话HTTP契约.md)。
+
+- `GET /health` 免认证。其他请求使用 `Authorization: Bearer <凭证>`。内部访问令牌 `INTERNAL_API_TOKEN` 支持中台管理和现有业务调用。租户客户端凭证允许身份自查、查询公开产品、读取归属原件正文及直接试算。配置租户运行表后，租户凭证可访问本主体的会话。凭证缺失、无效、过期或已撤销返回 `401 unauthorized`。有效租户凭证访问管理或未向租户开放的入口时返回 `403 forbidden`。
+- 租户主体由凭证绑定决定。租户请求的查询参数或身份标头不能指定租户、主体或客户端。试算请求体沿用现有字段校验，包含额外身份字段返回 `400 validation_error`。
 - FastAPI/Pydantic 参数错误统一为 `400 {code: "validation_error", message: "请求参数无效", details: [{path, message}]}`。业务错误的专用状态码见路由表。未捕获的数据库、Redis、MinIO 异常保持 HTTP 500，不伪装成业务错误码。
 - `not_found` 为统一 404 code；以下使用 `400 code` 等简写表示 HTTP 状态及 JSON `code`。所有数据库时间序列化为 UTC ISO 字符串（毫秒、`Z`）。
 - `DATABASE_URL` 是产品库；`CRAWL_DATABASE_URL` 是任务、设置、调度、快照、失败和待确认运行库；队列固定沿用 BullMQ/Redis，默认队列名 `crawl`；文件与 HTML 快照对象沿用 MinIO。接口不改 schema。
+
+### 初始化和管理本机客户端
+
+从后端目录运行以下命令，将 `INSURANCE_IDENTITY_DB` 配置为同一凭证库的绝对路径。数据库的父目录应已存在。首次签发会建立凭证表。未配置时，内部访问令牌仍可调用现有 HTTP 入口。
+
+```powershell
+python -m baoxian_api.client_credentials --db PATH issue tenant-a workbuddy --principal person-a
+python -m baoxian_api.client_credentials --db PATH issue tenant-a web --principal person-a
+python -m baoxian_api.client_credentials --db PATH rotate tenant-a workbuddy
+python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
+```
+
+`issue` 和 `rotate` 可传 `--expires-in SECONDS`。签发和轮换仅在命令输出中交付新凭证，库内保存摘要及绑定。轮换保留三个主体标识并停用旧凭证。撤销只影响指定租户的指定客户端。API 以只读模式查凭证，管理命令负责写入独立凭证库。
+
+### 协会索引详情证据
+
+`GET /api/products/{id}` 的 `associationRecords[].detailEvidence` 为 `null` 或按 `termsno` 保存的 JSON。`latestAttempt` 含本次详情状态、原因、来源、取证时间、原始详情与尝试次数，以及本次的公司、备案和四类披露结果。`company`、`filing` 和 `disclosures` 供下游读取已有证据；`disclosures` 按类保留最近可证实条目。采集失败和字段未知保留已有证据，新的备案冲突或低可信识别保留其状态，供归属逻辑复核。
+
+产品详情对条款、费率表、现金价值表、说明书分别返回 `materials[].associationDisclosure` 和 `materials[].officialResult`。协会字段给出逐记录状态及原因，状态为 `disclosed`、`not_disclosed` 或 `unknown`，原始披露证据见 `associationRecords[].detailEvidence`。多条记录状态不一致时，汇总为未知。
+
+官网字段提供最近一次逐类查证的 `status`、`reason` 和采集任务 `taskId`，独立的 Hermes 调用可返回空任务 ID。查全未见时按协会证据给出 `disclosed_not_found`（已披露未找到）、`not_provided`（明确未提供）或 `not_found`（协会披露未知）。`not_run` 表示没有查证结果，`search_failed` 表示官网读取失败，`attribution_pending` 表示身份未确认，`download_failed` 表示文件下载失败，`downloaded` 表示成功获取原件。协会明确未披露但官网已获取原件时提供差异说明。当前原件及来源由 `sources[]` 提供，有当前原件时 `materials[].status` 为 `downloaded`。同一任务重试产生的新结果会更新 `officialResult`，下载失败明细仍可在任务报告中核查。
+
+真实模式 Worker 为选中的有 `termsno` 的记录取证。网络、超时和 HTTP 失败按记录使用任务的重试配置；详情失败原因留在 `latestAttempt`，列表分页进度继续计算。协会要求人工验证时记录 `manual_required`。调用 `IndexTaskProcessor.refresh_detail(termsno, verification=...)` 可对已索引记录使用本次人工验证信息，直接刷新产品库该条记录的证据；该入口不存验证输入，不读取索引列表或调整共享游标。操作员提供的验证信息每次调用只使用一次。
 
 ## HTTP 路由逐项核对
 
@@ -20,13 +46,32 @@
 | 方法与路径 | 请求字段及校验 | 成功响应 | 错误响应 | 数据库 / 队列 / 对象存储副作用 | 行为测试 |
 | --- | --- | --- | --- | --- | --- |
 | `GET /health` | 无；唯一免认证路由 | `200`：`status, service, version, timestamp` | 无业务错误；不受令牌约束 | 无；仅进程内生成 UTC 时间 | `test_api.py::test_health_is_public`; `test_api_process.py` |
+| `GET /api/insurance/identity` | Bearer 凭证 | `200`：`kind, tenant_id, principal_id, client_id, scopes` | `401 unauthorized`；`403 forbidden` | 只读凭证库；不返回凭证及摘要 | `test_tenant_identity.py` |
+| `GET /api/insurance/products` | 关键字 `query`，可选 `limit`、`offset`、`company_id`、`status` | `200` 返回候选产品 ID、名称、公司、备案号及销售状态 | `400 validation_error`，`401 unauthorized`，`403 forbidden` | 只读产品索引 | `test_insurance_mcp.py` |
+| `GET /api/insurance/products/:id` | 产品 ID | `200` 返回产品身份、分类、公司及资料接入状态 | `400 validation_error`，`404 not_found` | 只读产品资料 | `test_insurance_mcp.py` |
+| `GET /api/insurance/products/:id/materials` | 产品 ID | `200` 返回披露与获取状态、当前及历史原件引用 | `400 validation_error`，`404 not_found` | 只读已记录的资料信息 | `test_insurance_mcp.py` |
+| `POST /api/insurance/products/:id/materials/read` | 产品 ID 和正文 JSON 参数 `document_id`、可选 `page`、`section`、`offset` | `200` 返回原件版本与摘要、解析状态、正文引用或章节目录及游标 | `400 validation_error` 或页码/章节无效，`404` 为产品不存在或文档不可读或越出归属，`422 document_parse_failed`，`503 document_storage_unavailable` | 校验产品及文档归属，复用正式解析布局或按需解析，无持久写入 | `test_insurance_mcp.py`、`test_conversation_materials.py` |
 | `GET /api/system` | 无 | `200`：`service, version, python, uptimeSeconds` | 无业务错误 | 无 | `test_api.py::test_system_is_accessible_with_valid_token` |
 | `GET /api/categories` | 无 | `200 {source, items:[{code,name}]}`；5 个协会类别编码 | 无业务错误 | 无 | `test_api.py::test_categories_return_association_codes` |
 | `GET /api/companies` | 无 | `200 {items}`；公司含 `id,name,officialSiteUrl,documentEntryUrl,notes,createdAt,updatedAt` | 数据库异常为 500 | 产品库 `company` 只读，按 `id` 升序 | `test_company_api.py` 列表断言 |
 | `POST /api/companies` | JSON：`name` 必填 1–255 且非空白；`officialSiteUrl`、`documentEntryUrl` 可空、各≤1024、非空值须以 http(s) 开头；`notes` 可空且≤2000 | `201`：完整公司行 | `400 validation_error`; `409 duplicate_company` | 产品库插入 `company`；不碰队列 | `test_company_api.py::test_create_company_then_list_it`, `test_duplicate_company_is_rejected_after_whitespace_cleanup`, `test_invalid_company_inputs_are_rejected` |
 | `PATCH /api/companies/:id` | 路径 `id>0`；body 与创建相同且 `name` 仍必填。省略 `documentEntryUrl` 保留原值；省略 `officialSiteUrl`/`notes` 会清空 | `200`：更新后的完整公司行 | `400 validation_error`; `404 not_found`; `409 duplicate_company` | 产品库更新 `company`；无队列副作用 | `test_company_api.py::test_update_preserves_document_entry_when_omitted`, `test_update_missing_company_returns_not_found`, `test_update_to_existing_name_keeps_original_company` |
 | `POST /api/companies/:id/document-tasks` | 路径 `id>0`；无 body | `202`：新 `company_documents` 任务与 units | `400 company_site_missing`; `404 not_found`; `503 company_service_unavailable` / `queue_unavailable` | 校验公司及产品库官网、读取其所有产品；任务 scope 快照保留每个产品的有效名称和销售状态；运行库事务写 `crawl_task`/`crawl_task_unit`，再以确定 task ID 入 BullMQ | `test_task_api.py::test_create_company_document_task_and_convenience_route`, `test_company_task_scope_keeps_effective_product_status`, `test_company_worker.py::test_api_to_worker_company_document_flow_for_aia_and_chinalife` |
-| `GET /api/products` | Query：`companyId>0`；`status∈{on_sale,off_sale,disabled,unknown}`；`q≤255`；`integrationStatus∈{not_started,running,completed,partial_failed,failed,not_found}`；`limit 1..200`；`offset≥0`；`materialType∈{clause,rate_table,cash_value_table,prospectus}`；`materialStatus∈{not_run,not_found,downloaded,download_failed,attribution_pending}` | `200 {items:[产品行完整字段]}`；不返回 total | 无效参数 `400 validation_error` | 读取产品库公司/产品/当前资料，并按需读取运行库资料状态；无写入、无入队 | `test_product_api.py::test_filters_use_confirmed_values_and_pagination`, `test_material_status_filter_reads_crawl_database` |
+| `GET /api/products` | Query：`companyId>0`；`status∈{on_sale,off_sale,disabled,unknown}`；`q≤255`；`integrationStatus∈{not_started,running,completed,partial_failed,failed,not_found}`；`limit 1..200`；`offset≥0`；`materialType∈{clause,rate_table,cash_value_table,prospectus}`；`materialStatus∈{not_run,not_found,downloaded,search_failed,download_failed,attribution_pending}` | `200 {items:[产品行完整字段]}`；不返回 total | 无效参数 `400 validation_error` | 读取产品库公司/产品/当前资料，并按需读取运行库资料状态；无写入、无入队 | `test_product_api.py::test_filters_use_confirmed_values_and_pagination`, `test_material_status_filter_reads_crawl_database` |
+| `POST /api/products/:id/illustration` | 年龄、性别、交费年数、预算或保额、可选现价表及退出条件 | `200` 返回补问、可算年度行、证据、容差与缺口 | 无效条件 400，产品不存在 404 | 读 MySQL、MinIO | `test_illustration.py`、`test_illustration_live.py` |
+| `POST /api/products/:id/illustration/premium` | 投保年龄、性别、交费年数、保额或保费、有发布费率依据时的最长护理给付期 `care_max_years` | `200` 返回保费、计划总保费、基本保额、适用费率及状态 | `400 validation_error`、`404 not_found` | 读产品及归一费率，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
+| `POST /api/products/:id/illustration/years` | 试算条件（含适用的 care_max_years）、必填年度数组、可选指标数组 | `200` 返回指定年度的指标、适用退出给付和相关换算 | `400 validation_error`、`404 not_found` | 读产品及试算资料，按指定年度计算，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
+| `POST /api/products/:id/illustration/full` | 试算条件与可选退出时点 | `200` 返回逐年演示、演示假设与适用退出给付 | `400 validation_error`、`404 not_found` | 读产品及试算资料，生成完整年度表，无写入 | `test_insurance_mcp.py` |
+| `POST /api/products/:id/illustration/benefits` | 责任组及已核实的保单事实 | `200` 返回正式公式、命中分支、给付金额或缺项及其证据 | 请求校验错误 400，产品不存在 404 | 读产品及同版试算资料，无写入 | `test_benefits.py` |
+| `POST /api/products/:id/illustration/chat` | 问题及当前条件 | `200` 返回 Hermes 答复及此次试算 | 未配置提供方 503 | 读取同一资料快照，调用配置的模型服务 | `test_illustration_hermes.py` |
+| `GET /api/dividends/disclosures` | 内部令牌 | `200 {items}` 返回本批官网公告键、来源、公司和报告期类型 | `401 unauthorized`，`403 forbidden` | 读取随应用发布的来源目录 | `test_api.py`、`test_dividends.py` |
+| `GET /api/dividends/disclosures/{key}` | 来源键，可选 `source_mode=auto/live/snapshot` 和精确的 `product_name` | `200` 返回公告行、批次、周年日区间、分类实现率和来源哈希 | `404 disclosure_source_unknown`，`503` 附原站或快照不可读原因 | 只读登记官网或本机已留存的 HTML | `test_api.py`、`test_dividends.py` |
+| `POST /api/products/:id/dividends/preview` | 单个正式产品、保单年度、红利类别，按需指定同版说明书案例、原件、公告组、账户、日期和已确认分母 | `200` 返回说明书情景、历史公告和独立的历史情景金额或缺项 | `400 validation_error`、`400 disclosure_source_unknown`、`404 not_found` | 只读产品、MinIO 原件/解析结果、官网或本机快照，无持久写入和入队 | `test_api.py`、`test_dividends.py` |
+| `POST /api/insurance/chat` | 消息、请求键、可选会话 ID，以及可选的产品 ID 或方案 ID 与修订。可用 `Accept: text/event-stream` 请求流式响应 | `200` 完成回执，`202` 执行中回执。流式响应包含回合结果 | 400、404、409、503，见对话 HTTP 契约 | 保存本地 Hermes 历史和应用回执，按需读取目录、公式、费率与证据 | `test_insurance_conversation.py`、`test_insurance_conversation_hermes.py` |
+| `GET /api/insurance/conversations` | `limit`、`offset` | `200` 本主体的会话列表 | 400、503 | 读取已归属会话，租户会话使用对应运行目录 | `test_insurance_conversation.py`、`test_insurance_gateway.py` |
+| `GET /api/insurance/conversations/:id` | 会话 ID | `200` 会话与回合历史 | 404 会话不存在或不归属当前主体，503 | 读取本地回执及原生历史。同步 Gateway 回合状态或恢复已中断的嵌入式回合 | `test_insurance_conversation.py`、`test_insurance_conversation_hermes.py`、`test_insurance_gateway.py` |
+| `GET /api/insurance/conversations/{conversation_id}/turns/{turn_id}/events` | 会话 ID、应用回执中的回合 ID、可选 `Last-Event-ID` | `200 text/event-stream` 转发原生回合事件，可按序号续订 | `400 validation_error`、`404 turn_not_found`、尚未绑定原生回合时 `409 events_unavailable`、`503 conversation_unavailable` | 校验会话和回合归属，订阅对应 Gateway 的原生事件 | `test_insurance_gateway_native.py`、`test_insurance_gateway.py` |
+| `POST /api/insurance/conversations/{conversation_id}/turns/{turn_id}/cancel` | 会话 ID、应用回执中的回合 ID | `200` 回合已结算，`202` 等待结算。返回 `turn_id` 与当前 `status` | `404 turn_not_found`、`503 conversation_unavailable` | 校验会话和回合归属，为执行中的回合保存取消请求并转发至对应 Gateway | `test_insurance_gateway_native.py`、`test_insurance_gateway.py` |
 | `GET /api/products/:id` | 路径 `id>0` | `200`：产品完整字段及四类 `materials`、当前 `sources`、历史 `history` | `400 validation_error`; `404 not_found` | 读取产品库产品/文档和运行库资料状态/快照；无写入 | `test_product_api.py::test_product_detail_combines_materials_and_missing_returns_404`, `test_detail_exposes_current_and_historical_sources_with_snapshot` |
 | `PATCH /api/products/:id` | 路径 `id>0`；body 至少一个非 null：`name`（trim 后 1–255）、`salesStatus`（同列表枚举）、`correctionNote`（trim 后≤2000） | `200`：更新后的产品详情 | `400 validation_error`; `404 not_found` | 仅写产品库确认字段 `confirmed_name/confirmed_sales_status/correction_note/confirmed_*`；不改采集来源值，不入队 | `test_product_api.py::test_correction_preserves_collected_values_and_filters_confirmed_values`, `test_correction_rejects_invalid_or_empty_input` |
 | `GET /api/index-overview` | 无 | `200 {items}`；5 类的 `code,name,status,productCount,cycle,nextPage,completedPages,completedAt,updatedAt,latestCompletedAt,reportedTotal,latestTask` | 产品服务未装配时 `503`（生产工厂会装配） | 读运行库进度/任务和产品库分类计数；无写入 | `test_api.py::test_index_overview_combines_progress_tasks_and_counts`, `test_product_api.py::test_index_overview_reads_actual_product_and_progress_tables` |

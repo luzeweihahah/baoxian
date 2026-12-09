@@ -1,0 +1,1583 @@
+{
+  "schema": "association-ocr-manifest-v1",
+  "source_documents": [
+    {
+      "document_id": "enumerated-rate",
+      "group": "controlled",
+      "document_type": "premium_rate",
+      "original_page_count": 1,
+      "retained_pages": [
+        1
+      ],
+      "pdf": "../numeric_agent_eval/enumerated-rate.pdf",
+      "pdf_sha256": "2e3b20877bfbdaa6f32031c35779ec4b16a24b206730ea59a305bf80ace6cca3",
+      "layout": "../numeric_agent_eval/enumerated-rate.layout.json",
+      "layout_sha256": "aa18680bd659bfbd869cf41efcf7af58d8c780a89927aa10307f266ed0a0475d",
+      "raster": {
+        "renderer": "PyMuPDF",
+        "version": "2.2",
+        "dpi": 144,
+        "color": "RGB",
+        "alpha": false
+      }
+    },
+    {
+      "document_id": "continuation",
+      "group": "controlled",
+      "document_type": "cash_value",
+      "original_page_count": 3,
+      "retained_pages": [
+        1,
+        2,
+        3
+      ],
+      "pdf": "../numeric_agent_eval/continuation.pdf",
+      "pdf_sha256": "991f99ddc86c0dd5e31eee173f680420b55267953d2bd22b4566716417e8e3ab",
+      "layout": "../numeric_agent_eval/continuation.layout.json",
+      "layout_sha256": "d1cc61bacb43dd861b47ff5f9e3f3f9ea59986a9a2465af19ab4f72e3b97d4fe",
+      "raster": {
+        "renderer": "PyMuPDF",
+        "version": "2.2",
+        "dpi": 144,
+        "color": "RGB",
+        "alpha": false
+      }
+    },
+    {
+      "document_id": "taiping-03",
+      "group": "retained",
+      "termsno": "34004360-654b-47b9-9bd1-214ace46b491",
+      "attachment_id": "d1666640-ac26-495d-b6f5-19e5f532edb1_TERMS.PDF",
+      "document_type": "terms",
+      "original_page_count": 11,
+      "retained_pages": [
+        1,
+        2,
+        3
+      ],
+      "unretained_pages": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ]
+    },
+    {
+      "document_id": "taiping-04",
+      "group": "retained",
+      "termsno": "34004360-654b-47b9-9bd1-214ace46b491",
+      "attachment_id": "9fc54daa-65e0-4277-ad34-508a6090d26e_RATE.PDF",
+      "document_type": "premium_rate",
+      "original_page_count": 1,
+      "retained_pages": [
+        1
+      ],
+      "unretained_pages": []
+    },
+    {
+      "document_id": "taiping-05",
+      "group": "retained",
+      "termsno": "34004360-654b-47b9-9bd1-214ace46b491",
+      "attachment_id": "19d8f877-6333-4513-be02-e904d246db93_VALUE.PDF",
+      "document_type": "cash_value",
+      "original_page_count": 8,
+      "retained_pages": [
+        1,
+        2,
+        3
+      ],
+      "unretained_pages": [
+        4,
+        5,
+        6,
+        7,
+        8
+      ]
+    },
+    {
+      "document_id": "taiping-06",
+      "group": "retained",
+      "termsno": "34004360-654b-47b9-9bd1-214ace46b491",
+      "attachment_id": "8023551a-4c5a-4622-aefb-4410a5b9e9ca_EXPLAIN.PDF",
+      "document_type": "brochure",
+      "original_page_count": 8,
+      "retained_pages": [
+        1,
+        2,
+        3
+      ],
+      "unretained_pages": [
+        4,
+        5,
+        6,
+        7,
+        8
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "page_id": "enumerated-rate-p001",
+      "document_id": "enumerated-rate",
+      "source_page": 1,
+      "group": "controlled",
+      "split": "development",
+      "image": "controlled-pages/enumerated-rate-p001.png",
+      "image_sha256": "f6811c9cd8c8ff166cb365020e379786613dfbeb2a402845e7ea1ee32b6851f6",
+      "size": [
+        640,
+        380
+      ],
+      "readability": "readable",
+      "uncovered": [],
+      "text": [
+        {
+          "region_id": "context",
+          "bbox": [
+            48,
+            50,
+            620,
+            140
+          ],
+          "text": "Sum assured per CNY 10000 annual premium\nAge 35: Male / Age 35: Female"
+        }
+      ],
+      "cells": [
+        {
+          "table_id": "rate-enum",
+          "row": 1,
+          "column": 0,
+          "bbox": [
+            60,
+            208,
+            150,
+            256
+          ],
+          "raw": "34",
+          "status": "value"
+        },
+        {
+          "table_id": "rate-enum",
+          "row": 1,
+          "column": 2,
+          "bbox": [
+            290,
+            208,
+            420,
+            256
+          ],
+          "raw": "3",
+          "status": "value"
+        },
+        {
+          "table_id": "rate-enum",
+          "row": 1,
+          "column": 3,
+          "bbox": [
+            420,
+            208,
+            600,
+            256
+          ],
+          "raw": "7542.5",
+          "status": "value"
+        },
+        {
+          "table_id": "rate-enum",
+          "row": 2,
+          "column": 0,
+          "bbox": [
+            60,
+            256,
+            150,
+            304
+          ],
+          "raw": "35",
+          "status": "value"
+        },
+        {
+          "table_id": "rate-enum",
+          "row": 2,
+          "column": 2,
+          "bbox": [
+            290,
+            256,
+            420,
+            304
+          ],
+          "raw": "3",
+          "status": "value"
+        },
+        {
+          "table_id": "rate-enum",
+          "row": 2,
+          "column": 3,
+          "bbox": [
+            420,
+            256,
+            600,
+            304
+          ],
+          "raw": "7721",
+          "status": "value"
+        },
+        {
+          "table_id": "rate-enum",
+          "row": 3,
+          "column": 0,
+          "bbox": [
+            60,
+            304,
+            150,
+            352
+          ],
+          "raw": "60",
+          "status": "value"
+        },
+        {
+          "table_id": "rate-enum",
+          "row": 3,
+          "column": 2,
+          "bbox": [
+            290,
+            304,
+            420,
+            352
+          ],
+          "raw": "3",
+          "status": "value"
+        },
+        {
+          "table_id": "rate-enum",
+          "row": 3,
+          "column": 3,
+          "bbox": [
+            420,
+            304,
+            600,
+            352
+          ],
+          "raw": "-",
+          "status": "not_applicable"
+        }
+      ],
+      "numeric_scopes": [
+        [
+          60,
+          208,
+          600,
+          256
+        ],
+        [
+          60,
+          256,
+          600,
+          304
+        ],
+        [
+          60,
+          304,
+          600,
+          352
+        ]
+      ],
+      "tables": [
+        {
+          "table_id": "rate-enum",
+          "bbox": [
+            60,
+            160,
+            600,
+            352
+          ],
+          "rows": 4,
+          "columns": 4,
+          "header_rows": [
+            0
+          ],
+          "headers": [
+            [
+              "Age",
+              "Sex",
+              "Pay years",
+              "Sum assured"
+            ]
+          ],
+          "merges": [],
+          "continuation_of": null
+        }
+      ],
+      "tables_complete": true
+    },
+    {
+      "page_id": "continuation-p001",
+      "document_id": "continuation",
+      "source_page": 1,
+      "group": "controlled",
+      "split": "holdout",
+      "image": "controlled-pages/continuation-p001.png",
+      "image_sha256": "9d30b2d5716fc1653c0eec32c9606ed6b70cffb2eac9634ae77150265cfafb85",
+      "size": [
+        640,
+        380
+      ],
+      "readability": "readable",
+      "uncovered": [],
+      "text": [
+        {
+          "region_id": "context",
+          "bbox": [
+            48,
+            50,
+            620,
+            140
+          ],
+          "text": "Cash value per CNY 10000 annual premium\nMale / Pay 3 years / Term 10 years"
+        }
+      ],
+      "cells": [
+        {
+          "table_id": "cash-p1",
+          "row": 1,
+          "column": 0,
+          "bbox": [
+            60,
+            208,
+            270,
+            256
+          ],
+          "raw": "0",
+          "status": "value"
+        },
+        {
+          "table_id": "cash-p1",
+          "row": 1,
+          "column": 1,
+          "bbox": [
+            270,
+            208,
+            460,
+            256
+          ],
+          "raw": "0",
+          "status": "value"
+        },
+        {
+          "table_id": "cash-p1",
+          "row": 2,
+          "column": 0,
+          "bbox": [
+            60,
+            256,
+            270,
+            304
+          ],
+          "raw": "1",
+          "status": "value"
+        },
+        {
+          "table_id": "cash-p1",
+          "row": 2,
+          "column": 1,
+          "bbox": [
+            270,
+            256,
+            460,
+            304
+          ],
+          "raw": "",
+          "status": "blank"
+        }
+      ],
+      "numeric_scopes": [
+        [
+          60,
+          208,
+          460,
+          256
+        ],
+        [
+          60,
+          256,
+          460,
+          304
+        ]
+      ],
+      "tables": [
+        {
+          "table_id": "cash-p1",
+          "bbox": [
+            60,
+            160,
+            460,
+            304
+          ],
+          "rows": 3,
+          "columns": 2,
+          "header_rows": [
+            0
+          ],
+          "headers": [
+            [
+              "Year",
+              "Age 30"
+            ]
+          ],
+          "merges": [],
+          "continuation_of": null
+        }
+      ],
+      "tables_complete": true
+    },
+    {
+      "page_id": "continuation-p002",
+      "document_id": "continuation",
+      "source_page": 2,
+      "group": "controlled",
+      "split": "holdout",
+      "image": "controlled-pages/continuation-p002.png",
+      "image_sha256": "710f4ba4b9ad6cbbc62be5af7861ae34b00bbf3e8af4ef16637f068a2d853231",
+      "size": [
+        640,
+        380
+      ],
+      "readability": "readable",
+      "uncovered": [
+        "本页无表外正文。"
+      ],
+      "text": [],
+      "cells": [
+        {
+          "table_id": "cash-p2",
+          "row": 0,
+          "column": 0,
+          "bbox": [
+            60,
+            160,
+            270,
+            208
+          ],
+          "raw": "2",
+          "status": "value"
+        },
+        {
+          "table_id": "cash-p2",
+          "row": 0,
+          "column": 1,
+          "bbox": [
+            270,
+            160,
+            460,
+            208
+          ],
+          "raw": "312.5",
+          "status": "value"
+        },
+        {
+          "table_id": "cash-p2",
+          "row": 1,
+          "column": 0,
+          "bbox": [
+            60,
+            208,
+            270,
+            256
+          ],
+          "raw": "3",
+          "status": "value"
+        },
+        {
+          "table_id": "cash-p2",
+          "row": 1,
+          "column": 1,
+          "bbox": [
+            270,
+            208,
+            460,
+            256
+          ],
+          "raw": "315",
+          "status": "value"
+        }
+      ],
+      "numeric_scopes": [
+        [
+          60,
+          160,
+          460,
+          208
+        ],
+        [
+          60,
+          208,
+          460,
+          256
+        ]
+      ],
+      "tables": [
+        {
+          "table_id": "cash-p2",
+          "bbox": [
+            60,
+            160,
+            460,
+            256
+          ],
+          "rows": 2,
+          "columns": 2,
+          "header_rows": [],
+          "headers": [],
+          "merges": [],
+          "continuation_of": [
+            "continuation-p001",
+            "cash-p1"
+          ]
+        }
+      ],
+      "tables_complete": true
+    },
+    {
+      "page_id": "continuation-p003",
+      "document_id": "continuation",
+      "source_page": 3,
+      "group": "controlled",
+      "split": "holdout",
+      "image": "controlled-pages/continuation-p003.png",
+      "image_sha256": "4836ee4f1916e06ad18eb045514ce33038b60a73cf0b06b02b84195b98343aba",
+      "size": [
+        640,
+        380
+      ],
+      "readability": "readable",
+      "uncovered": [
+        "本页无表外正文。"
+      ],
+      "text": [],
+      "cells": [
+        {
+          "table_id": "cash-p3",
+          "row": 1,
+          "column": 0,
+          "bbox": [
+            60,
+            208,
+            270,
+            256
+          ],
+          "raw": "4",
+          "status": "value"
+        },
+        {
+          "table_id": "cash-p3",
+          "row": 1,
+          "column": 1,
+          "bbox": [
+            270,
+            208,
+            460,
+            256
+          ],
+          "raw": "424",
+          "status": "value"
+        },
+        {
+          "table_id": "cash-p3",
+          "row": 2,
+          "column": 0,
+          "bbox": [
+            60,
+            256,
+            270,
+            304
+          ],
+          "raw": "5",
+          "status": "value"
+        },
+        {
+          "table_id": "cash-p3",
+          "row": 2,
+          "column": 1,
+          "bbox": [
+            270,
+            256,
+            460,
+            304
+          ],
+          "raw": "",
+          "status": "blank"
+        }
+      ],
+      "numeric_scopes": [
+        [
+          60,
+          208,
+          460,
+          256
+        ],
+        [
+          60,
+          256,
+          460,
+          304
+        ]
+      ],
+      "tables": [
+        {
+          "table_id": "cash-p3",
+          "bbox": [
+            60,
+            160,
+            460,
+            304
+          ],
+          "rows": 3,
+          "columns": 2,
+          "header_rows": [
+            0
+          ],
+          "headers": [
+            [
+              "Year",
+              "Age 30"
+            ]
+          ],
+          "merges": [],
+          "continuation_of": [
+            "continuation-p002",
+            "cash-p2"
+          ]
+        }
+      ],
+      "tables_complete": true
+    },
+    {
+      "page_id": "taiping-03-p001",
+      "document_id": "taiping-03",
+      "source_page": 1,
+      "group": "retained",
+      "split": "development",
+      "image": "03-d1666640-ac26-495d-b6f5-19e5f532edb1/p001.png",
+      "image_sha256": "4451caba488404e30ac7578e4d2510acadb7f9b1af7e0badca8681b0eb8eb9ce",
+      "size": [
+        1241,
+        1684
+      ],
+      "readability": "sampled",
+      "uncovered": [
+        "仅核对指定正文区域；页内其他正文、页眉页脚、二维码与斜水印等未覆盖。"
+      ],
+      "text": [
+        {
+          "region_id": "opening",
+          "bbox": [
+            155,
+            470,
+            1179,
+            547
+          ],
+          "text": "感谢您选择了太平人寿保险有限公司。\n为了方便您更好地理解保险条款，我们提供了以下常用的基本名词释义。"
+        }
+      ],
+      "cells": [],
+      "numeric_scopes": [],
+      "tables": [],
+      "tables_complete": false
+    },
+    {
+      "page_id": "taiping-03-p002",
+      "document_id": "taiping-03",
+      "source_page": 2,
+      "group": "retained",
+      "split": "development",
+      "image": "03-d1666640-ac26-495d-b6f5-19e5f532edb1/p002.png",
+      "image_sha256": "2247ba818308e1073c280c60af227697710aa69d1e387ee2cd045927e66d64ad",
+      "size": [
+        1241,
+        1684
+      ],
+      "readability": "sampled",
+      "uncovered": [
+        "仅目录标题可计分；目录项和引导点、页脚与水印未标注。"
+      ],
+      "text": [
+        {
+          "region_id": "contents",
+          "bbox": [
+            564,
+            141,
+            697,
+            185
+          ],
+          "text": "目 录"
+        }
+      ],
+      "cells": [],
+      "numeric_scopes": [],
+      "tables": [],
+      "tables_complete": false
+    },
+    {
+      "page_id": "taiping-03-p003",
+      "document_id": "taiping-03",
+      "source_page": 3,
+      "group": "retained",
+      "split": "holdout",
+      "image": "03-d1666640-ac26-495d-b6f5-19e5f532edb1/p003.png",
+      "image_sha256": "c432f792a99e2fb9830475236f81c4ec3fcdcdf0520482e7981923491fe84477",
+      "size": [
+        1241,
+        1684
+      ],
+      "readability": "sampled",
+      "uncovered": [
+        "仅核对指定正文区域；页内其他正文、页眉页脚、二维码与斜水印等未覆盖。"
+      ],
+      "text": [
+        {
+          "region_id": "formation",
+          "bbox": [
+            148,
+            529,
+            1175,
+            633
+          ],
+          "text": "您提出保险申请且我们同意承保，本合同成立。本合同成立日期在保险单上载明。\n本合同生效日期在保险单上载明。保单周年日³、保单年度⁴、保险费约定支付日⁵均以该日期计算。\n除另有约定外，我们自本合同生效日零时开始承担保险责任。"
+        }
+      ],
+      "cells": [],
+      "numeric_scopes": [],
+      "tables": [],
+      "tables_complete": false
+    },
+    {
+      "page_id": "taiping-04-p001",
+      "document_id": "taiping-04",
+      "source_page": 1,
+      "group": "retained",
+      "split": "holdout",
+      "image": "04-9fc54daa-65e0-4277-ad34-508a6090d26e/p001.png",
+      "image_sha256": "86290433c1b180812e150af4fbe64bd2cc6e951ee188a9ffb14a324532461ca1",
+      "size": [
+        1241,
+        1754
+      ],
+      "readability": "sampled",
+      "uncovered": [
+        "只核对男、女表前三个年龄行和男表末两个年龄行的所有格，以及两表的行列、表头、合并、单位和无续表；其他格未覆盖。"
+      ],
+      "text": [],
+      "cells": [
+        {
+          "table_id": "male",
+          "row": 2,
+          "column": 0,
+          "bbox": [
+            235,
+            273,
+            325,
+            290
+          ],
+          "raw": "0",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 2,
+          "column": 1,
+          "bbox": [
+            325,
+            273,
+            391,
+            290
+          ],
+          "raw": "957.6",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 2,
+          "column": 2,
+          "bbox": [
+            391,
+            273,
+            458,
+            290
+          ],
+          "raw": "2781.4",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 2,
+          "column": 3,
+          "bbox": [
+            458,
+            273,
+            525,
+            290
+          ],
+          "raw": "4572.9",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 2,
+          "column": 4,
+          "bbox": [
+            525,
+            273,
+            592,
+            290
+          ],
+          "raw": "8797.7",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 3,
+          "column": 0,
+          "bbox": [
+            235,
+            290,
+            325,
+            307
+          ],
+          "raw": "1",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 3,
+          "column": 1,
+          "bbox": [
+            325,
+            290,
+            391,
+            307
+          ],
+          "raw": "957.5",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 3,
+          "column": 2,
+          "bbox": [
+            391,
+            290,
+            458,
+            307
+          ],
+          "raw": "2781.2",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 3,
+          "column": 3,
+          "bbox": [
+            458,
+            290,
+            525,
+            307
+          ],
+          "raw": "4572.5",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 3,
+          "column": 4,
+          "bbox": [
+            525,
+            290,
+            592,
+            307
+          ],
+          "raw": "8796.8",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 4,
+          "column": 0,
+          "bbox": [
+            235,
+            307,
+            325,
+            324
+          ],
+          "raw": "2",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 4,
+          "column": 1,
+          "bbox": [
+            325,
+            307,
+            391,
+            324
+          ],
+          "raw": "957.4",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 4,
+          "column": 2,
+          "bbox": [
+            391,
+            307,
+            458,
+            324
+          ],
+          "raw": "2780.9",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 4,
+          "column": 3,
+          "bbox": [
+            458,
+            307,
+            525,
+            324
+          ],
+          "raw": "4572.0",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 4,
+          "column": 4,
+          "bbox": [
+            525,
+            307,
+            592,
+            324
+          ],
+          "raw": "8795.7",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 2,
+          "column": 0,
+          "bbox": [
+            643,
+            273,
+            733,
+            290
+          ],
+          "raw": "0",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 2,
+          "column": 1,
+          "bbox": [
+            733,
+            273,
+            800,
+            290
+          ],
+          "raw": "957.8",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 2,
+          "column": 2,
+          "bbox": [
+            800,
+            273,
+            867,
+            290
+          ],
+          "raw": "2782.1",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 2,
+          "column": 3,
+          "bbox": [
+            867,
+            273,
+            935,
+            290
+          ],
+          "raw": "4574.3",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 2,
+          "column": 4,
+          "bbox": [
+            935,
+            273,
+            1003,
+            290
+          ],
+          "raw": "8801.4",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 3,
+          "column": 0,
+          "bbox": [
+            643,
+            290,
+            733,
+            307
+          ],
+          "raw": "1",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 3,
+          "column": 1,
+          "bbox": [
+            733,
+            290,
+            800,
+            307
+          ],
+          "raw": "957.7",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 3,
+          "column": 2,
+          "bbox": [
+            800,
+            290,
+            867,
+            307
+          ],
+          "raw": "2782.0",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 3,
+          "column": 3,
+          "bbox": [
+            867,
+            290,
+            935,
+            307
+          ],
+          "raw": "4574.1",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 3,
+          "column": 4,
+          "bbox": [
+            935,
+            290,
+            1003,
+            307
+          ],
+          "raw": "8801.0",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 4,
+          "column": 0,
+          "bbox": [
+            643,
+            307,
+            733,
+            324
+          ],
+          "raw": "2",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 4,
+          "column": 1,
+          "bbox": [
+            733,
+            307,
+            800,
+            324
+          ],
+          "raw": "957.7",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 4,
+          "column": 2,
+          "bbox": [
+            800,
+            307,
+            867,
+            324
+          ],
+          "raw": "2781.9",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 4,
+          "column": 3,
+          "bbox": [
+            867,
+            307,
+            935,
+            324
+          ],
+          "raw": "4573.9",
+          "status": "value"
+        },
+        {
+          "table_id": "female",
+          "row": 4,
+          "column": 4,
+          "bbox": [
+            935,
+            307,
+            1003,
+            324
+          ],
+          "raw": "8800.5",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 74,
+          "column": 0,
+          "bbox": [
+            235,
+            1497,
+            325,
+            1514
+          ],
+          "raw": "72",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 74,
+          "column": 1,
+          "bbox": [
+            325,
+            1497,
+            391,
+            1514
+          ],
+          "raw": "877.5",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 74,
+          "column": 2,
+          "bbox": [
+            391,
+            1497,
+            458,
+            1514
+          ],
+          "raw": "",
+          "status": "blank"
+        },
+        {
+          "table_id": "male",
+          "row": 74,
+          "column": 3,
+          "bbox": [
+            458,
+            1497,
+            525,
+            1514
+          ],
+          "raw": "",
+          "status": "blank"
+        },
+        {
+          "table_id": "male",
+          "row": 74,
+          "column": 4,
+          "bbox": [
+            525,
+            1497,
+            592,
+            1514
+          ],
+          "raw": "",
+          "status": "blank"
+        },
+        {
+          "table_id": "male",
+          "row": 75,
+          "column": 0,
+          "bbox": [
+            235,
+            1514,
+            325,
+            1531
+          ],
+          "raw": "73",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 75,
+          "column": 1,
+          "bbox": [
+            325,
+            1514,
+            391,
+            1531
+          ],
+          "raw": "845.5",
+          "status": "value"
+        },
+        {
+          "table_id": "male",
+          "row": 75,
+          "column": 2,
+          "bbox": [
+            391,
+            1514,
+            458,
+            1531
+          ],
+          "raw": "",
+          "status": "blank"
+        },
+        {
+          "table_id": "male",
+          "row": 75,
+          "column": 3,
+          "bbox": [
+            458,
+            1514,
+            525,
+            1531
+          ],
+          "raw": "",
+          "status": "blank"
+        },
+        {
+          "table_id": "male",
+          "row": 75,
+          "column": 4,
+          "bbox": [
+            525,
+            1514,
+            592,
+            1531
+          ],
+          "raw": "",
+          "status": "blank"
+        }
+      ],
+      "numeric_scopes": [
+        [
+          235,
+          273,
+          592,
+          290
+        ],
+        [
+          235,
+          290,
+          592,
+          307
+        ],
+        [
+          235,
+          307,
+          592,
+          324
+        ],
+        [
+          643,
+          273,
+          1003,
+          290
+        ],
+        [
+          643,
+          290,
+          1003,
+          307
+        ],
+        [
+          643,
+          307,
+          1003,
+          324
+        ],
+        [
+          235,
+          1497,
+          592,
+          1514
+        ],
+        [
+          235,
+          1514,
+          592,
+          1531
+        ]
+      ],
+      "tables": [
+        {
+          "table_id": "male",
+          "bbox": [
+            235,
+            239,
+            592,
+            1532
+          ],
+          "rows": 76,
+          "columns": 5,
+          "header_rows": [
+            0,
+            1
+          ],
+          "headers": [
+            [
+              "交费期间",
+              "趸交",
+              "3年交",
+              "5年交",
+              "10年交"
+            ],
+            [
+              "投保年龄",
+              "",
+              "",
+              "",
+              ""
+            ]
+          ],
+          "merges": [],
+          "continuation_of": null,
+          "unit": "人民币元"
+        },
+        {
+          "table_id": "female",
+          "bbox": [
+            643,
+            239,
+            1003,
+            1566
+          ],
+          "rows": 78,
+          "columns": 5,
+          "header_rows": [
+            0,
+            1
+          ],
+          "headers": [
+            [
+              "交费期间",
+              "趸交",
+              "3年交",
+              "5年交",
+              "10年交"
+            ],
+            [
+              "投保年龄",
+              "",
+              "",
+              "",
+              ""
+            ]
+          ],
+          "merges": [],
+          "continuation_of": null,
+          "unit": "人民币元"
+        }
+      ],
+      "tables_complete": true
+    },
+    {
+      "page_id": "taiping-05-p001",
+      "document_id": "taiping-05",
+      "source_page": 1,
+      "group": "retained",
+      "split": "holdout",
+      "image": "05-19d8f877-6333-4513-be02-e904d246db93/p001.png",
+      "image_sha256": "481ef4b5ff2c4a476d85a25bf54bda03e26d83005be3dd4d7336e39ab2d4771c",
+      "size": [
+        1754,
+        1241
+      ],
+      "readability": "unreadable_values",
+      "uncovered": [
+        "原图两个宽密数值区。放大原图仍无法稳定区分小数位与部分字形；未纳入正文、数值格、行列、合并或跨页归属分母。该页仍纳入运行状态及性能分母。"
+      ],
+      "text": [],
+      "cells": [],
+      "numeric_scopes": [],
+      "tables": [],
+      "tables_complete": false
+    },
+    {
+      "page_id": "taiping-05-p002",
+      "document_id": "taiping-05",
+      "source_page": 2,
+      "group": "retained",
+      "split": "holdout",
+      "image": "05-19d8f877-6333-4513-be02-e904d246db93/p002.png",
+      "image_sha256": "00574bbc77acda7dc7b9ab1fe9fd3fc7a2f53aa1fb1c34e1749b738ae6b2ad7d",
+      "size": [
+        1754,
+        1241
+      ],
+      "readability": "unreadable_values",
+      "uncovered": [
+        "原图两个宽密数值区。放大原图仍无法稳定区分小数位与部分字形；未纳入正文、数值格、行列、合并或跨页归属分母。该页仍纳入运行状态及性能分母。"
+      ],
+      "text": [],
+      "cells": [],
+      "numeric_scopes": [],
+      "tables": [],
+      "tables_complete": false
+    },
+    {
+      "page_id": "taiping-05-p003",
+      "document_id": "taiping-05",
+      "source_page": 3,
+      "group": "retained",
+      "split": "holdout",
+      "image": "05-19d8f877-6333-4513-be02-e904d246db93/p003.png",
+      "image_sha256": "d54d29d453d5f70ce5181c2254e715d70072818e98305b59fb96c498b2a180eb",
+      "size": [
+        1754,
+        1241
+      ],
+      "readability": "unreadable_values",
+      "uncovered": [
+        "原图两个宽密数值区。放大原图仍无法稳定区分小数位与部分字形；未纳入正文、数值格、行列、合并或跨页归属分母。该页仍纳入运行状态及性能分母。"
+      ],
+      "text": [],
+      "cells": [],
+      "numeric_scopes": [],
+      "tables": [],
+      "tables_complete": false
+    },
+    {
+      "page_id": "taiping-06-p001",
+      "document_id": "taiping-06",
+      "source_page": 1,
+      "group": "retained",
+      "split": "development",
+      "image": "06-8023551a-4c5a-4622-aefb-4410a5b9e9ca/p001.png",
+      "image_sha256": "808023586bf671e72f8b1293fb7cafb77dd5dbd904a1221cd1970f2f37dff578",
+      "size": [
+        1241,
+        1754
+      ],
+      "readability": "sampled",
+      "uncovered": [
+        "仅核对指定正文区域；页内其他正文、页眉页脚、二维码与斜水印等未覆盖。"
+      ],
+      "text": [
+        {
+          "region_id": "intro",
+          "bbox": [
+            181,
+            324,
+            1060,
+            517
+          ],
+          "text": "重要提示：本产品为增额分红保险产品，保单持有人可以保单红利的形式享有\n保险公司分红型保险产品的盈余分配权。未来的保单红利为非保证利益，其红\n利分配是不确定的，在某些年度红利可能为零。红利分配方式为增额红利，以\n增加累积红利保险金额的方式实现。"
+        }
+      ],
+      "cells": [],
+      "numeric_scopes": [],
+      "tables": [],
+      "tables_complete": false
+    },
+    {
+      "page_id": "taiping-06-p002",
+      "document_id": "taiping-06",
+      "source_page": 2,
+      "group": "retained",
+      "split": "development",
+      "image": "06-8023551a-4c5a-4622-aefb-4410a5b9e9ca/p002.png",
+      "image_sha256": "5c1ecff16d109340df7b2b0519e64bb0e0051f47f656fb603960e207d4b1f0ca",
+      "size": [
+        1241,
+        1754
+      ],
+      "readability": "sampled",
+      "uncovered": [
+        "仅核对指定正文区域；页内其他正文、页眉页脚、二维码与斜水印等未覆盖。"
+      ],
+      "text": [
+        {
+          "region_id": "payments",
+          "bbox": [
+            179,
+            316,
+            522,
+            374
+          ],
+          "text": "交费方式：趸交、分期支付\n交费期间：趸交、3/5/10 年交"
+        }
+      ],
+      "cells": [],
+      "numeric_scopes": [],
+      "tables": [],
+      "tables_complete": false
+    },
+    {
+      "page_id": "taiping-06-p003",
+      "document_id": "taiping-06",
+      "source_page": 3,
+      "group": "retained",
+      "split": "holdout",
+      "image": "06-8023551a-4c5a-4622-aefb-4410a5b9e9ca/p003.png",
+      "image_sha256": "a6e12362307f47c6c4e47a7d77effb9e049172c22030fce65695db0781c55b08",
+      "size": [
+        1241,
+        1754
+      ],
+      "readability": "sampled",
+      "uncovered": [
+        "仅核对指定正文区域；页内其他正文、页眉页脚、二维码与斜水印等未覆盖。"
+      ],
+      "text": [
+        {
+          "region_id": "bonus",
+          "bbox": [
+            224,
+            1277,
+            514,
+            1310
+          ],
+          "text": "1. 红利来源"
+        }
+      ],
+      "cells": [],
+      "numeric_scopes": [],
+      "tables": [],
+      "tables_complete": false
+    }
+  ]
+}

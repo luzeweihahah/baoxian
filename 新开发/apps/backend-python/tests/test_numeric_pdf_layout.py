@@ -1,10 +1,12 @@
 import hashlib
+from importlib.util import find_spec
 from io import BytesIO
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from pypdf import PdfWriter
+from PIL import Image, ImageDraw
+from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from baoxian_api.app import create_app
@@ -45,6 +47,52 @@ def table_pdf():
 
 def text_at(x, y, text):
     return f'BT /F1 8 Tf {x} {y} Td ({text}) Tj ET'
+
+
+def scanned_tables(*, mixed=False, count=1, grid=True, vector_grid=False):
+    image = Image.new('RGB', (750, 500), 'white')
+    if grid:
+        draw = ImageDraw.Draw(image)
+        for x in (75, 325, 575):
+            draw.line((x, 200, x, 425), fill='black', width=3)
+        for y in (200, 275, 350, 425):
+            draw.line((75, y, 575, y), fill='black', width=3)
+    raster = BytesIO()
+    image.save(raster, format='PDF', resolution=180)
+    source = PdfReader(raster).pages[0]
+    writer = PdfWriter()
+    commands = [text_at(35, 140, 'Native title')]
+    if vector_grid:
+        commands += [f'{x} 30 m {x} 120 l S' for x in (30, 130, 230)]
+        commands += [f'30 {y} m 230 {y} l S' for y in (30, 60, 90, 120)]
+        commands.append(text_at(42, 105, 'Year'))
+    overlay = PdfReader(BytesIO(pdf_with_content('\n'.join(commands).encode()))).pages[0] if mixed else None
+    for _ in range(count):
+        page = writer.add_page(source)
+        if overlay is not None:
+            page.merge_page(overlay)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def table_predictions(heads, *, score=.99):
+    predictions = []
+    for row, head in enumerate(heads):
+        for x, value in ((105, head), (360, '12.50')):
+            y = 218 + 75 * row
+            predictions.append(([[x, y], [x + 40, y], [x + 40, y + 17], [x, y + 17]], value, score))
+    return predictions
+
+
+class FixedOcr:
+    evidence = {'name': 'test engine'}
+
+    def __init__(self, *pages):
+        self.pages = iter(pages)
+
+    def __call__(self, image):
+        return next(self.pages), []
 
 
 class NumericPdfLayoutTests(unittest.TestCase):
@@ -91,6 +139,79 @@ class NumericPdfLayoutTests(unittest.TestCase):
                 with patch.object(self.service.storage, 'get', side_effect=AssertionError('unexpected download')):
                     response = self.get_layout(kind)
                 self.assertEqual(response.status_code, 415)
+
+    @unittest.skipUnless(find_spec('cv2'), 'requires the OCR extra for raster grids')
+    def test_mixed_numeric_page_retains_native_context_and_ocr_grid_evidence(self):
+        self.body = scanned_tables(mixed=True)
+        labels = table_predictions(['1', '2', '3'], score=.65)
+        labels.append(([[105, 175], [150, 175], [150, 187], [105, 187]], 'OCR caption', .99))
+        engine = FixedOcr(labels)
+        with patch('baoxian_api.numeric_pdf.ocr.get_engine', return_value=engine):
+            response = self.get_layout('rate_table')
+        self.assertEqual(response.status_code, 200, response.text)
+        layout = response.json()
+        self.assertEqual(layout['schema'], 'mapping-input-v1')
+        self.assertEqual(layout['source_sha256'], hashlib.sha256(self.body).hexdigest())
+        self.assertEqual(layout['status'], 'completed_with_warnings')
+        page, = layout['pages']
+        self.assertEqual(page['content_type'], 'mixed')
+        self.assertIn('ocr_low_confidence', page['review_reasons'])
+        self.assertEqual(page['ocr']['engine_evidence'], engine.evidence)
+        table, = layout['tables']
+        self.assertEqual(table['grid'][0], [['1', 1, 1], ['12.50', 1, 1]])
+        self.assertEqual(table['ocr_evidence']['observed_cells'][0]['confidence'], .65)
+        self.assertEqual(page['ocr']['blocks'][0]['original_reference']['render_pixel_bbox'], [105, 218, 145, 235])
+        self.assertEqual([c['text'] for c in layout['contexts']], ['Native title', 'OCR caption'])
+        self.assertEqual(layout['contexts'][1]['source_block_ids'], [page['ocr']['blocks'][-1]['block_id']])
+
+    @unittest.skipUnless(find_spec('cv2'), 'requires the OCR extra for raster grids')
+    def test_mixed_table_uses_ocr_observations_inside_native_grid(self):
+        self.body = scanned_tables(mixed=True, grid=False, vector_grid=True)
+        predictions = table_predictions(['unused', '2', '3'])[1:-1]
+        engine = FixedOcr(predictions)
+        with patch('baoxian_api.numeric_pdf.ocr.get_engine', return_value=engine):
+            response = self.get_layout('cash_value_table')
+        self.assertEqual(response.status_code, 200, response.text)
+        table, = response.json()['tables']
+        self.assertEqual(table['grid'], [
+            [['Year', 1, 1], ['12.50', 1, 1]],
+            [['2', 1, 1], ['12.50', 1, 1]],
+            [['3', 1, 1], None],
+        ])
+        cells = table['ocr_evidence']['observed_cells']
+        self.assertEqual([c['source_method'] for c in cells], ['native', 'ocr', 'ocr', 'ocr', 'ocr'])
+
+    @unittest.skipUnless(find_spec('cv2'), 'requires the OCR extra for raster grids')
+    def test_scan_continuation_requires_aligned_confident_row_evidence(self):
+        self.body = scanned_tables(count=3)
+        engine = FixedOcr(table_predictions(['1', '2', '3']), table_predictions(['4', '5', '6']),
+                         table_predictions(['7', '8', '9'], score=.50))
+        with patch('baoxian_api.numeric_pdf.ocr.get_engine', return_value=engine):
+            response = self.get_layout('cash_value_table')
+        self.assertEqual(response.status_code, 200, response.text)
+        first, second, third = response.json()['tables']
+        self.assertEqual(second['continuation_of'], first['table_id'])
+        self.assertEqual(second['continuation_evidence']['current_row_head'], '4')
+        self.assertEqual(second['header_rows'], [])
+        self.assertIsNone(third['continuation_of'])
+
+    @unittest.skipUnless(find_spec('cv2'), 'requires the OCR extra for raster grids')
+    def test_numeric_ocr_distinguishes_no_text_missing_grid_and_missing_model(self):
+        self.body = scanned_tables(grid=False)
+        for engine, failure, reason, status in (
+            (FixedOcr([]), None, 'ocr_no_text_detected', 'needs_ocr'),
+            (FixedOcr(table_predictions(['1'])), None, 'ocr_grid_missing', 'needs_review'),
+            (None, RuntimeError('ocr_model_missing: model.onnx'), 'ocr_model_missing', 'needs_ocr'),
+        ):
+            with self.subTest(reason=reason):
+                with patch('baoxian_api.numeric_pdf.ocr.get_engine', return_value=engine, side_effect=failure):
+                    response = self.get_layout('cash_value_table')
+                self.assertEqual(response.status_code, 200, response.text)
+                layout = response.json()
+                self.assertEqual(layout['status'], 'failed')
+                self.assertEqual(layout['tables'], [])
+                self.assertEqual(layout['pages'][0]['status'], status)
+                self.assertIn(reason, layout['pages'][0]['review_reasons'])
 
     def test_invalid_pdf_and_source_hash_mismatch_are_reported(self):
         response = self.get_layout('rate_table', digest='0' * 64)

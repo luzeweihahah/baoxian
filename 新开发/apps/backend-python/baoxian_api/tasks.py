@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
 from .companies import MySQLCompanyService
@@ -22,6 +23,17 @@ class TaskNotControllableError(Exception):
 
 class TaskNotFoundError(Exception):
     pass
+
+
+class TaskSubmissionConflictError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class CompanySubmission:
+    owner_key: str
+    request_key: str
+    fingerprint: str
 
 
 def public_row(row):
@@ -54,9 +66,10 @@ class MySQLTaskService(MySQLCompanyService):
         self.queue = queue
         self.product = MySQLCompanyService(product_database_url) if product_database_url else None
 
-    async def _enqueue_task(self, task_id):
+    async def _enqueue_task(self, task_id, *, owned_submission=False):
         try:
-            await self.queue.enqueue(task_id)
+            enqueue = self.queue.enqueue_once if owned_submission else self.queue.enqueue
+            await enqueue(task_id)
         except Exception as error:
             probe = getattr(self.queue, 'contains_task', None)
             uncertain = False
@@ -66,7 +79,8 @@ class MySQLTaskService(MySQLCompanyService):
                         return
                 except Exception:
                     uncertain = True
-            if not uncertain:
+            # An owned submission keeps its queued task ID for a same-key retry.
+            if not uncertain and not owned_submission:
                 def mark_failed_if_queued():
                     with self._connect() as connection:
                         with connection.cursor() as cursor:
@@ -192,10 +206,15 @@ class MySQLTaskService(MySQLCompanyService):
                 cursor.execute(query + ' ORDER BY id DESC', args)
                 return [public_row(row) for row in cursor.fetchall()]
 
-    def get(self, task_id):
+    def get(self, task_id, *, owner_key=None):
         with self._connect() as connection:
             with connection.cursor() as cursor:
-                cursor.execute('SELECT * FROM crawl_task WHERE id = %s', (task_id,))
+                if owner_key is None:
+                    cursor.execute('SELECT * FROM crawl_task WHERE id = %s', (task_id,))
+                else:
+                    cursor.execute("""SELECT * FROM crawl_task WHERE id=%s AND type='company_documents'
+                        AND JSON_UNQUOTE(JSON_EXTRACT(scope, '$._insuranceSubmission.owner_key'))=%s""",
+                                   (task_id, owner_key))
                 row = cursor.fetchone()
                 if row is None:
                     raise TaskNotFoundError(task_id)
@@ -275,7 +294,36 @@ class MySQLTaskService(MySQLCompanyService):
         await self._enqueue_task(task_id)
         return await asyncio.to_thread(self.get, task_id)
 
-    async def create_company_task(self, company, products):
+    @staticmethod
+    def _find_company_submission(cursor, submission):
+        cursor.execute("""SELECT id, JSON_UNQUOTE(JSON_EXTRACT(
+                scope, '$._insuranceSubmission.fingerprint')) AS fingerprint
+            FROM crawl_task WHERE type='company_documents'
+                AND JSON_UNQUOTE(JSON_EXTRACT(scope, '$._insuranceSubmission.request_key'))=%s""",
+                       (submission.request_key,))
+        found = cursor.fetchone()
+        if found is None:
+            return None
+        if found['fingerprint'] != submission.fingerprint:
+            raise TaskSubmissionConflictError()
+        return found['id']
+
+    async def _company_submission_receipt(self, task_id):
+        task = await asyncio.to_thread(self.get, task_id)
+        if task['status'] == 'queued':
+            await self._enqueue_task(task_id, owned_submission=True)
+            task = await asyncio.to_thread(self.get, task_id)
+        return task
+
+    async def replay_company_submission(self, submission):
+        def find():
+            with self._connect() as connection, connection.cursor() as cursor:
+                return self._find_company_submission(cursor, submission)
+
+        task_id = await asyncio.to_thread(find)
+        return None if task_id is None else await self._company_submission_receipt(task_id)
+
+    async def create_company_task(self, company, products, *, submission=None):
         settings = await asyncio.to_thread(self.settings.get)
         config = {key: settings[key] for key in ('globalConcurrency', 'domainIntervalMs', 'requestTimeoutMs', 'retryAttempts', 'associationCrawlEnabled')}
         task_products = []
@@ -288,11 +336,23 @@ class MySQLTaskService(MySQLCompanyService):
                 'salesStatus': confirmed_status if confirmed_status is not None else product.get('salesStatus') or 'unknown',
             })
         scope = {'category': {'code': f"company:{company['id']}", 'name': company['name']}, 'company': {'id': company['id'], 'name': company['name'], 'officialSiteUrl': company.get('officialSiteUrl'), 'documentEntryUrl': company.get('documentEntryUrl')}, 'products': task_products}
+        if submission is not None:
+            # The worker already preserves private scope fields on the original task row.
+            scope['_insuranceSubmission'] = asdict(submission)
+
         def create():
             with self._connect() as connection:
                 try:
-                    connection.begin()
                     with connection.cursor() as cursor:
+                        if submission is not None:
+                            # The connection owns this lock until close, including the commit.
+                            cursor.execute('SELECT GET_LOCK(%s, 5) AS acquired', (submission.request_key,))
+                            if cursor.fetchone()['acquired'] != 1:
+                                raise QueueUnavailableError()
+                            existing = self._find_company_submission(cursor, submission)
+                            if existing is not None:
+                                return existing
+                        connection.begin()
                         cursor.execute("INSERT INTO crawl_task (type,status,scope,config) VALUES ('company_documents','queued',%s,%s)", (json.dumps(scope, ensure_ascii=False), json.dumps(config)))
                         task_id = cursor.lastrowid
                         keys = [f"company:{company['id']}:product:{product['id']}" for product in products] or [f"company:{company['id']}:1"]
@@ -303,6 +363,8 @@ class MySQLTaskService(MySQLCompanyService):
                     connection.rollback()
                     raise
         task_id = await asyncio.to_thread(create)
+        if submission is not None:
+            return await self._company_submission_receipt(task_id)
         await self._enqueue_task(task_id)
         return await asyncio.to_thread(self.get, task_id)
 

@@ -1,0 +1,146 @@
+{
+  "32f42a28b2f0e229f93a731a44175faa61d249066e711c5e0c2782c1f7b6b182": {
+    "events": [
+      {
+        "basis": "sum_assured",
+        "every_months": 1,
+        "exclude_last": true,
+        "ratio": "0.01",
+        "start_year": 5
+      }
+    ],
+    "evidence_sha256": "dd73f6ebc1cd3313286ae7fa0d198a12d758aa3ce679fe3d33760d172a411624",
+    "term_age": 65,
+    "title": "月度年金给付金额与给付时点"
+  },
+  "60c7c1b4c6387850647b195ae7114440551ba09f82eab7fc53fe54473e3db148": {
+    "events": [
+      {
+        "at_maturity": true,
+        "basis": "sum_assured",
+        "ratio": "1"
+      }
+    ],
+    "evidence_sha256": "589b956fd7d051f97c7a663b891b97c75b6e038592964b921d9cf420ba940f7f",
+    "term_age": 105,
+    "title": "满期金"
+  },
+  "6cfd4cd8dc2b5d9ff33ab916858162e9e44874365ecf0d8250caa4694b4c9698": {
+    "events": [
+      {
+        "at_maturity": true,
+        "basis": "cumulative_premium",
+        "ratio_by_term": {
+          "1": "1.12",
+          "10": "1.06",
+          "15": "1.04",
+          "3": "1.19",
+          "6": "1.10"
+        }
+      }
+    ],
+    "evidence_sha256": "b434b2041ac78b1d14f2039915eef2d0c3e13813acad27ff5f0a3be1a60a5957",
+    "term_age": 65,
+    "title": "满期金给付金额"
+  },
+  "77dbafa5415e5070b8a6e909aa6d200eb8bc3b8b81f1abd8f764d8506ec61edc": {
+    "events": [
+      {
+        "basis": "cumulative_premium",
+        "ratio": "0.0125",
+        "start_by_term": {
+          "1": 5,
+          "3": 6,
+          "5": 7
+        }
+      }
+    ],
+    "evidence_sha256": "c8f0b44a508aa78c385d43c4b9ba074f0e72f9949e657bde104a9a3697d12e97",
+    "requires": "cumulative_premium",
+    "term_age": 105,
+    "title": "年金（保证生存年金）"
+  },
+  "aa7a1f46c099b576b0e1290ebe6a0ecc4ce133e1b636e6ff9731fea55f62f105": {
+    "events": [
+      {
+        "at_maturity": true,
+        "basis": "annual_premium",
+        "payment_term": 1,
+        "ratio": "1"
+      },
+      {
+        "at_maturity": true,
+        "installments": true,
+        "unresolved": "分期满期金的已付月数及原表运算符待核"
+      }
+    ],
+    "evidence_sha256": "8599dfe557ff8df4c90d188adea71321028e157124ee54ea005469eec58435b0",
+    "term_age": 105,
+    "title": "满期金给付（生存至保险期间届满）"
+  },
+  "ed5b76a31fd2eac9c41f191dce38f87e118648850c3f63957823f0f8d2ff0f1f": {
+    "events": [
+      {
+        "basis": "sum_assured",
+        "max_age": 64,
+        "ratio": "0.20",
+        "start_year": 5
+      },
+      {
+        "basis": "sum_assured",
+        "exclude_last": true,
+        "min_age": 65,
+        "ratio": "0.40",
+        "start_year": 5
+      },
+      {
+        "at_maturity": true,
+        "unresolved": "届满日是否另付一期年金待核"
+      }
+    ],
+    "evidence_sha256": "818d4b8ef61838c92c037446f7d57ebab4154638c8d22c2a895251b1f315eb48",
+    "term_age": 105,
+    "title": "保证生存年金给付（每期给付额）"
+  },
+  "ee140e6f8ceab4b64d9adefae30aeccce000d7d4ffef66c5056c4b56397c019a": {
+    "evidence_sha256": "4c279a83384d80bc3b52df1b08369a98c1c3241aaa34fda59bfdab998e493626",
+    "provides": "cumulative_premium",
+    "title": "累计保险费（年金与特别年金的计算基数）"
+  },
+  "f0b5240fb66d5cb85ae7a76e91040812ebdf194c128ab852bf7238a6ed8d74e6": {
+    "events": [
+      {
+        "basis": "cumulative_premium",
+        "every_months": 60,
+        "exclude_last": true,
+        "ratio": "0.026",
+        "start_year": 10
+      }
+    ],
+    "evidence_sha256": "ce40d556473a2e27382c474b84e666de4c664705c48d1d0f2b5d73484f810d44",
+    "requires": "cumulative_premium",
+    "term_age": 105,
+    "title": "特别年金"
+  },
+  "f3f939838cb0c08c1ae2d050b5c957c3430e53509b5f73fa4693c45776d8c628": {
+    "events": [
+      {
+        "basis": "sum_assured",
+        "max_age": 21,
+        "min_age": 18,
+        "ratio": "0.10",
+        "title": "大学教育金"
+      },
+      {
+        "basis": "sum_assured",
+        "max_age": 24,
+        "min_age": 22,
+        "ratio": "0.10",
+        "title": "深造教育金"
+      }
+    ],
+    "evidence_sha256": "6530407b0ca3c44122282cf2403ca29ebb114f5b1cf6249ca7b6f31bed321b5a",
+    "term_age": 24,
+    "title": "保证教育年金给付（大学教育金／深造教育金）"
+  }
+}

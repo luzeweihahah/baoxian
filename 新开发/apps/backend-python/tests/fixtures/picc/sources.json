@@ -1,0 +1,31 @@
+{
+  "observedAt": "2026-12-02T06:05:10.588188+00:00",
+  "fixtureKind": "HTML excerpts, retaining product table and public pagination; history also retains product heading",
+  "sources": [
+    {
+      "fixture": "on-sale.html",
+      "url": "https://www.picclife.com/picclifewebsite/webfile/productInformations/index.html",
+      "excerptSha256": "4f2e268e3dd125750deb74442625e1fcf722d25035e153c6703d312a0f7ec44a"
+    },
+    {
+      "fixture": "stopped.html",
+      "url": "https://www.picclife.com/picclifewebsite/webfile/stopProducts/index.html",
+      "excerptSha256": "fdca551fd156710667cd4cf7d16881e5fe2604621a4a8286bb161e49574833af"
+    },
+    {
+      "fixture": "page-two.html",
+      "url": "https://www.picclife.com/picclifewebsite/webfile/productInformations/index_2.html",
+      "excerptSha256": "4aeb06f36ef95af722e907f206064c564ca4b55cbd39677a9d52915b386327b1"
+    },
+    {
+      "fixture": "history-link.html",
+      "url": "https://www.picclife.com/picclifewebsite/webfile/productInformations/index_8.html",
+      "excerptSha256": "85dacb63993995e38c2ac8a18a242e0e57032a5dca47267f4225940b0b06b1c8"
+    },
+    {
+      "fixture": "history.html",
+      "url": "https://www.picclife.com/picclifewebsite/picclife/channel/history_productPayment.html?id=8a07e6956c83bb6f016c94f6548e09fe&contentId=ff8080819933941901993d9e3fc200ae",
+      "excerptSha256": "440fa7996e8675051cdec47ee611de3878c280464ed4959e1898fcd2ad0a4489"
+    }
+  ]
+}

@@ -4,8 +4,12 @@ import uvicorn
 
 
 def serve(env):
+    host = env.get('API_HOST', '').strip() or '127.0.0.1'
+    if ((env.get('INSURANCE_CONVERSATION_DIR', '').strip() or env.get('INSURANCE_HERMES_PROFILES', '').strip())
+            and host not in ('127.0.0.1', '::1', 'localhost')):
+        raise ValueError('保险对话服务仅支持本机回环地址')
     uvicorn.run('baoxian_api.main:create_application', factory=True,
-                host=env.get('API_HOST', '').strip() or '127.0.0.1',
+                host=host,
                 port=int(env.get('API_PORT', '').strip() or '3001'))
 
 

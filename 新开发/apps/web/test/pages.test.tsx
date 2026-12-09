@@ -201,6 +201,38 @@ describe('中台列表交互', () => {
     expect(await screen.findByText('第十一项')).toBeTruthy();
   });
 
+  it('产品详情并列显示当前原件和最近官网查证及任务', async () => {
+    const materials = [
+      { type: 'clause', label: '条款', status: 'downloaded', associationDisclosure: { status: 'not_disclosed' }, officialResult: { status: 'downloaded', reason: '协会详情未披露，官网已获取原件' } },
+      { type: 'rate_table', label: '费率表', status: 'not_found', associationDisclosure: { status: 'disclosed' }, officialResult: { status: 'disclosed_not_found', reason: '已查完官网范围，未见对应附件' } },
+      { type: 'cash_value_table', label: '现金价值表', status: 'not_found', associationDisclosure: { status: 'not_disclosed' }, officialResult: { status: 'not_provided', reason: '协会详情明确无附件，官网查全未见' } },
+      { type: 'prospectus', label: '说明书', status: 'downloaded', associationDisclosure: { status: 'unknown' }, officialResult: { status: 'download_failed', reason: 'HTTP 503', taskId: 71 } },
+    ];
+    const current = { id: 2, documentId: 3, type: 'prospectus', sourceUrl: 'https://example.test/official', downloadUrl: 'https://example.test/prospectus.pdf', fetchedAt: '2026-11-10T00:00:00Z' };
+    const product = { id: 1, name: '四类资料产品', companyName: '测试公司', salesStatus: 'on_sale', sameNameCount: 1, categoryName: '人寿', integrationStatus: 'partial_failed', sourceUrl: 'https://example.test', materials, sources: [current], history: [], associationRecords: [], statusFetchedAt: '2026-11-10T00:00:00Z' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url === '/api/products/1' ? product : { items: url.startsWith('/api/products?') ? [product] : [] },
+    })));
+    render(<ProductsPage token="test" />);
+    fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+    const table = (await screen.findByRole('columnheader', { name: '协会披露' })).closest('table')!;
+    const prospectus = within(table).getByRole('row', { name: /^说明书/ });
+    expect(within(prospectus).getByText('已留存')).toBeTruthy();
+    expect(within(prospectus).getByText('#71')).toBeTruthy();
+    for (const [name, disclosure, result, reason] of [
+      ['条款', '明确未披露', '已获取原件', '协会详情未披露，官网已获取原件'],
+      ['费率表', '已披露', '已披露未找到', '已查完官网范围，未见对应附件'],
+      ['现金价值表', '明确未披露', '明确未提供', '协会详情明确无附件，官网查全未见'],
+      ['说明书', '未知', '文件下载失败', 'HTTP 503'],
+    ]) {
+      const row = within(table).getByRole('row', { name: new RegExp('^' + name) });
+      expect(within(row).getByText(disclosure)).toBeTruthy();
+      expect(within(row).getByText(result)).toBeTruthy();
+      expect(within(row).getByText(reason)).toBeTruthy();
+    }
+  });
+
   it('官网发现详情显示公司结果与当前官网，不展示内部单元名', async () => {
     const task = { id: 91, type: 'company_site_discovery', status: 'completed', scope: { category: { code: 'company_site', name: '公司官网发现' }, companies: [{ id: 6, name: '测试人寿' }] }, createdAt: '2026-11-10T00:00:00Z' };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -229,6 +261,87 @@ describe('中台列表交互', () => {
     expect(fetchMock.mock.calls.find((call) => call[1]?.method === 'POST')?.[1]?.body).toBe(JSON.stringify({ action: 'select_site', siteUrl: 'https://candidate.example' }));
   });
 
+  it('法人冲突显示双方归属并仅提供保留原归属的操作', async () => {
+    const incoming = {
+      companyName: '来源保司', name: '测试产品', salesStatus: 'on_sale',
+      sourceUrl: 'https://association.example/terms-1', sourceRecordId: 'terms-1',
+      category: { name: '人寿保险' },
+    };
+    const candidates = [{ id: 10, name: '测试产品', salesStatus: 'on_sale', companyName: '原保司' }];
+    const items = [
+      { id: 8, type: 'product_identity', payload: { incoming: { ...incoming, identityConflict: 'company_conflict' }, candidates } },
+      { id: 9, type: 'product_identity', payload: { incoming: { ...incoming, name: '普通身份待确认' }, candidates } },
+    ];
+    let submitted = false;
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+      if (options?.method === 'POST') submitted = true;
+      return {
+        ok: true,
+        json: async () => ({ items: url.includes('?status=pending') ? items.slice(submitted ? 1 : 0) : [] }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ReviewPage token="test" />);
+
+    const conflict = within((await screen.findByText('来源保司 · 测试产品')).closest('article')!);
+    expect(conflict.getByText(/协会编号 terms-1/)).toBeTruthy();
+    expect(conflict.getByText(/原保司.*#10/)).toBeTruthy();
+    expect(conflict.queryByRole('radio')).toBeNull();
+    const keep = conflict.getByRole('button', { name: '保留原归属并关闭' });
+    expect(conflict.getAllByRole('button')).toEqual([keep]);
+
+    const ordinary = within(screen.getByText('来源保司 · 普通身份待确认').closest('article')!);
+    expect(ordinary.getByRole('button', { name: '合并到选中候选' })).toBeTruthy();
+    expect(ordinary.getByRole('button', { name: '作为新产品' })).toBeTruthy();
+
+    fireEvent.click(keep);
+    expect(await screen.findByText('已保留原归属并关闭本次冲突')).toBeTruthy();
+    expect(screen.queryByText('来源保司 · 测试产品')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith('/api/review-items/8/resolve', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ action: 'keep' }),
+    }));
+  });
+
+  it.each([
+    { identityIds: [17647, 17648], expectedIds: [17647, 17648], selectedId: 17648 },
+    { identityIds: undefined, expectedIds: [17647], selectedId: 17647 },
+  ])('资料归属候选 $expectedIds 可选并提交', async ({ identityIds, expectedIds, selectedId }) => {
+    const items = [{
+      id: 7,
+      type: 'document_attribution',
+      payload: {
+        candidate: { title: '同名条款', type: 'clause', productIds: [17647], identityCandidateProductIds: identityIds },
+      },
+    }];
+    const products = [
+      { id: 17647, name: '同名产品', companyName: '友邦人寿' },
+      { id: 17648, name: '协会原名', confirmedName: '同名产品', companyName: '友邦人寿' },
+    ];
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => ({
+      ok: true,
+      json: async () => ({ items: url === '/api/products' ? products : options?.method ? [] : items }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ReviewPage token="test" />);
+    const select = await screen.findByRole('combobox');
+    const confirm = screen.getByRole('button', { name: '指定到产品' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    for (const id of expectedIds) {
+      expect(await within(select).findByRole('option', { name: `#${id} 友邦人寿 · 同名产品` })).toBeTruthy();
+    }
+    expect(within(select).getAllByRole('option')).toHaveLength(expectedIds.length + 1);
+    if (identityIds) {
+      expect(screen.getByText(/这些产品名称相同/)).toBeTruthy();
+      expect(screen.getByText(/候选产品：.*#17647.*#17648/)).toBeTruthy();
+    }
+    fireEvent.change(select, { target: { value: String(selectedId) } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/review-items/7/resolve', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ action: 'assign', productId: selectedId }),
+    })));
+  });
 
   it('两种报告分别每页展示十条', async () => {
     const coverage = Array.from({ length: 11 }, (_, i) => ({ taskId: i + 1, categoryCode: '00', categoryName: '人寿', status: 'completed', pageFrom: 1, pageTo: 1, reportedTotal: 1, readCount: 1, uniqueCount: 1, duplicateCount: 0, failedUnits: 0, failures: [] }));

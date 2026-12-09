@@ -115,10 +115,30 @@ class DocumentService:
             raise UnsupportedNumericDocumentError(document_id)
         return await self._extract_layout(row, _parse_numeric_layout, NUMERIC_LAYOUT_TYPES[row['type']])
 
-    async def get_parsed_content(self, document_id):
+    async def get_parsed_content(self, document_id, *, prefer_saved=False):
         row = await self._layout_document(document_id)
         if row['type'] not in TEXT_LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
             raise UnsupportedTextDocumentError(document_id)
+        if prefer_saved:
+            from .numeric_pdf.common import stable_hash
+
+            key = _layout_key(row)
+            if await self._storage_call(self.storage.exists, key):
+                try:
+                    layout = await asyncio.to_thread(json.loads, await self._read_saved_layout(key))
+                except ValueError:
+                    layout = None
+                version = stable_hash(['document-version-v1', str(document_id), row['sha256']])
+                if (isinstance(layout, dict) and layout.get('schema') == 'document-content-v1'
+                        and layout.get('document_id') == document_id and layout.get('source_sha256') == row['sha256']
+                        and layout.get('document_version_id') == version
+                        and layout.get('document_type') == TEXT_LAYOUT_TYPES[row['type']]
+                        and type(layout.get('page_count')) is int and isinstance(layout.get('status'), str)
+                        and all(isinstance(layout.get(field), list) for field in ('pages', 'sections', 'chunks'))):
+                    return layout
+            original = await self._storage_call(self.storage.get, row['storage_key'])
+            return await asyncio.to_thread(_parse_text_layout, original['body'], document_id,
+                                           TEXT_LAYOUT_TYPES[row['type']], row['sha256'])
         return await self._extract_layout(row, _parse_text_layout, TEXT_LAYOUT_TYPES[row['type']])
 
     async def _current_layout_documents(self, product_id):
@@ -148,6 +168,14 @@ class DocumentService:
         obj = await self._storage_call(self.storage.get, key)
         return obj['body']
 
+    async def _reuse_saved_layout(self, key, summarize):
+        body = await self._read_saved_layout(key)
+        status = _layout_status(await asyncio.to_thread(json.loads, body)) if summarize else None
+        return 'reused', body, status
+
+    def _layout_lock(self, key):
+        return self._layout_locks.setdefault(key, asyncio.Lock())
+
     async def get_saved_layout(self, document_id):
         row = await self._layout_document(document_id)
         key = _layout_key(row)
@@ -155,33 +183,66 @@ class DocumentService:
             raise SavedLayoutNotFoundError(document_id)
         return await self._read_saved_layout(key)
 
+    async def _save_partial_or_failed_layout(self, key, body, kind, status):
+        while True:
+            existing = await self._storage_call(self.storage.get_if_present, key)
+            if existing is None:
+                if await self._storage_call(self.storage.put_if_absent, key, body, 'application/json'):
+                    return
+                continue
+
+            layout = await asyncio.to_thread(json.loads, existing['body'])
+            if layout.get('status') != 'failed':
+                if kind in NUMERIC_LAYOUT_TYPES:
+                    raise NumericLayoutError('numeric_ocr_partial_previous_layout_retained')
+                reason = ('本次未能解析任何页面' if status == 'failed' else '本次仅解析了部分页面')
+                raise TextLayoutError(f'{reason}，已保留之前的结果')
+            if await self._storage_call(self.storage.put_if_match, key, body, 'application/json', existing['etag']):
+                return
+
     async def _parse_and_save(self, row, force, summarize=False):
         kind = row['type']
         if kind not in LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
             raise UnsupportedLayoutDocumentError(row['id'])
         key = _layout_key(row)
-        lock = self._layout_locks.setdefault(key, asyncio.Lock())
-        async with lock:
+        async with self._layout_lock(key):
             if not force and await self._storage_call(self.storage.exists, key):
-                body = await self._read_saved_layout(key)
-                status = _layout_status(await asyncio.to_thread(json.loads, body)) if summarize else None
-                return 'reused', body, status
+                return await self._reuse_saved_layout(key, summarize)
             source = await self._storage_call(self.storage.get, row['storage_key'])
             parser = _parse_numeric_layout if kind in NUMERIC_LAYOUT_TYPES else _parse_text_layout
             layout = await asyncio.to_thread(parser, source['body'], row['id'], LAYOUT_TYPES[kind], row['sha256'])
+            if kind in NUMERIC_LAYOUT_TYPES and layout.get('status') == 'failed':
+                reason = next((page['ocr']['error'] for page in layout['pages']
+                               if page.get('ocr', {}).get('error')), None)
+                if reason is None:
+                    reason = next((reason for page in layout['pages'] for reason in page['review_reasons']
+                                   if reason in ('ocr_no_text_detected', 'ocr_no_additional_text', 'ocr_grid_missing')), None)
+                raise NumericLayoutError(reason or 'numeric_ocr_no_usable_grid')
+            status = layout.get('status')
             body = await asyncio.to_thread(lambda: json.dumps(layout, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
-            # Keep a readable result if a reparse cannot extract any pages.
-            if force and layout.get('status') == 'failed' and await self._storage_call(self.storage.exists, key):
-                existing = await self._read_saved_layout(key)
-                if (await asyncio.to_thread(json.loads, existing)).get('status') != 'failed':
-                    raise TextLayoutError('本次未能解析任何页面，已保留之前的结果')
-            await self._storage_call(self.storage.put, key, body, 'application/json')
+            if force and status in ('partial', 'failed'):
+                await self._save_partial_or_failed_layout(key, body, kind, status)
+            elif force:
+                await self._storage_call(self.storage.put, key, body, 'application/json')
+            elif not await self._storage_call(self.storage.put_if_absent, key, body, 'application/json'):
+                return await self._reuse_saved_layout(key, summarize)
             return 'saved', body, _layout_status(layout) if summarize else None
 
     async def parse_document(self, document_id, force=False):
         row = await self._layout_document(document_id)
         _, body, _ = await self._parse_and_save(row, force)
         return body
+
+    async def parse_association_attachments(self, attachments):
+        """Process trusted, already retained association attachments without collection."""
+        from .association_layouts import parse_attachments
+
+        return await parse_attachments(self, attachments)
+
+    async def get_association_layout(self, evidence_key):
+        from .association_layouts import read_layout
+
+        return await read_layout(self, evidence_key)
 
     async def parse_product_documents(self, product_id):
         items = []
@@ -255,7 +316,8 @@ class DocumentService:
             asyncio.to_thread(self._query, self.crawl, 'SELECT company_id,product_id,reason FROM document_failure WHERE company_id IN (' + cmarks + ')' + (' AND product_id=%s' if product_id is not None else ''), company_ids + ((product_id,) if product_id is not None else ())),
         )
         linked = {(row['product_id'], row['type']) for row in docs}
-        status_map = {(row['product_id'], row['type']): row['status'] for row in statuses}
+        status_map = {(row['product_id'], row['type']): row['status'] for row in statuses
+                      if row['status'] != 'downloaded'}
         reports = []
         for cid in sorted(company_ids):
             own = [row for row in products if row['company_id'] == cid]

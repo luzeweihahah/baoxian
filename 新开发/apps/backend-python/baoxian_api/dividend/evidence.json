@@ -1,0 +1,461 @@
+{
+  "brochures": [
+    {
+      "filing": "工银安盛人寿〔2026〕养老年金保险028号",
+      "sha256": "55943a4c5108cfe27a6f89f799d2d516397ce23b2959ce730df409126d588108",
+      "cases": [
+        {
+          "id": "example-1",
+          "method": "accumulate_interest",
+          "distribution": "cash",
+          "inputs": {
+            "age": 40,
+            "sex": "male",
+            "payment_term_years": 5,
+            "premium_payment": "annual",
+            "premium_amount": "100000",
+            "premium_basis": "annual_premium",
+            "basic_sum_assured": null,
+            "currency": "CNY",
+            "annuity_frequency": "annual",
+            "annuity_start_age": 63,
+            "coverage_end_age": 105
+          },
+          "scenario": {
+            "page": 5,
+            "bbox": [25, 52, 813, 124],
+            "contains": [
+              "示例1",
+              "40周岁男性",
+              "交费期5年",
+              "年交保险费10万元",
+              "按年领取",
+              "年满63周岁",
+              "年满105周岁",
+              "累积生息"
+            ]
+          },
+          "notes": [
+            {
+              "page": 4,
+              "contains": [
+                "分配方式为现金红利",
+                "无终了红利"
+              ]
+            },
+            {
+              "page": 6,
+              "contains": [
+                "四舍五入的方式保留到整数位",
+                "其余均在保单年度末发生",
+                "不包含当年度的养老年金"
+              ]
+            },
+            {
+              "page": 7,
+              "contains": [
+                "若客户选择现金领取",
+                "可参考“周年红利”列",
+                "已包含当年度的周年红利"
+              ]
+            }
+          ],
+          "display_decimals": 0,
+          "year_column": 0,
+          "year_match": "year_age",
+          "annual_premium_column": 1,
+          "tables": [
+            {
+              "page": 5,
+              "top": 131.9,
+              "columns": 16,
+              "headers": 2
+            }
+          ],
+          "fields": [
+            {
+              "key": "cash_current",
+              "column": 9,
+              "headers": [
+                [0, 8, "周年红利"],
+                [1, 9, "红利利益演示"]
+              ],
+              "unit": "currency_amount",
+              "kind": "cash"
+            },
+            {
+              "key": "cash_balance",
+              "column": 11,
+              "headers": [
+                [0, 10, "累积红利"],
+                [1, 11, "红利利益演示"]
+              ],
+              "unit": "currency_amount",
+              "kind": null
+            },
+            {
+              "key": "cash_current",
+              "column": 8,
+              "headers": [
+                [0, 8, "周年红利"],
+                [1, 8, "保证利益演示"]
+              ],
+              "unit": "currency_amount",
+              "kind": null
+            }
+          ],
+          "cash_reference": true
+        },
+        {
+          "id": "example-2",
+          "method": "paid_up",
+          "distribution": "cash",
+          "inputs": {
+            "age": 40,
+            "sex": "male",
+            "payment_term_years": 5,
+            "premium_payment": "annual",
+            "premium_amount": "100000",
+            "premium_basis": "annual_premium",
+            "basic_sum_assured": null,
+            "currency": "CNY",
+            "annuity_frequency": "annual",
+            "annuity_start_age": 63,
+            "coverage_end_age": 105
+          },
+          "scenario": {
+            "page": 5,
+            "bbox": [25, 453, 815, 528],
+            "contains": [
+              "示例2",
+              "40周岁男性",
+              "交费期5年",
+              "年交保险费10万元",
+              "按年领取",
+              "年满63周岁",
+              "年满105周岁",
+              "交清增额"
+            ]
+          },
+          "notes": [
+            {
+              "page": 4,
+              "contains": [
+                "分配方式为现金红利",
+                "无终了红利"
+              ]
+            },
+            {
+              "page": 6,
+              "contains": [
+                "四舍五入的方式保留到整数位",
+                "其余均在保单年度末发生",
+                "不包含当年度的养老年金"
+              ]
+            },
+            {
+              "page": 7,
+              "contains": [
+                "在以上交清增额的红利利益演示情况下",
+                "累积交清增额退保金（现金价值）"
+              ]
+            }
+          ],
+          "display_decimals": 0,
+          "year_column": 0,
+          "year_match": "year_age",
+          "annual_premium_column": 1,
+          "tables": [
+            {
+              "page": 6,
+              "top": 49.8,
+              "columns": 26,
+              "headers": 2
+            }
+          ],
+          "fields": [
+            {
+              "key": "paid_up_new_sum_assured",
+              "column": 9,
+              "headers": [
+                [0, 8, "当年交清增额保额"],
+                [1, 9, "红利利益演示"]
+              ],
+              "unit": "sum_assured",
+              "kind": null
+            },
+            {
+              "key": "paid_up_cumulative_sum_assured",
+              "column": 11,
+              "headers": [
+                [0, 10, "累积交清增额保额"],
+                [1, 11, "红利利益演示"]
+              ],
+              "unit": "sum_assured",
+              "kind": null
+            },
+            {
+              "key": "paid_up_surrender_cash_value",
+              "column": 21,
+              "headers": [
+                [0, 20, "累积交清增额退保金（现金价值）"],
+                [1, 21, "红利利益演示"]
+              ],
+              "unit": "currency_amount",
+              "kind": null
+            },
+            {
+              "key": "paid_up_annuity_current",
+              "column": 13,
+              "headers": [
+                [0, 12, "交清增额养老年金"],
+                [1, 13, "红利利益演示"]
+              ],
+              "unit": "currency_amount",
+              "kind": null
+            },
+            {
+              "key": "paid_up_annuity_cumulative",
+              "column": 15,
+              "headers": [
+                [0, 14, "累积交清增额养老年金"],
+                [1, 15, "红利利益演示"]
+              ],
+              "unit": "currency_amount",
+              "kind": null
+            },
+            {
+              "key": "paid_up_death_benefit",
+              "column": 19,
+              "headers": [
+                [0, 18, "累积交清增额身故保险金"],
+                [1, 19, "红利利益演示"]
+              ],
+              "unit": "currency_amount",
+              "kind": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "filing": "阳光人寿[2026]年金保险007号",
+      "sha256": "7cc53678326248765104510eb104299f8b7a394e55fc7a159e5c142e5ac32c3a",
+      "cases": [
+        {
+          "id": "example-1",
+          "method": "paid_up",
+          "distribution": "cash",
+          "inputs": {
+            "currency": "CNY",
+            "annuity_frequency": "annual",
+            "coverage_end_age": 105,
+            "age": 35,
+            "sex": "female",
+            "payment_term_years": 1,
+            "premium_payment": "single",
+            "premium_amount": "100000",
+            "premium_basis": "single_premium",
+            "basic_sum_assured": "1710"
+          },
+          "scenario": {
+            "page": 6,
+            "bbox": [45, 60, 795, 190],
+            "contains": [
+              "案例一",
+              "杨女士",
+              "35周岁",
+              "一次性交清保险费10万元",
+              "基本保险金额1710元",
+              "购买交清保额",
+              "人民币元"
+            ]
+          },
+          "notes": [
+            {
+              "page": 7,
+              "contains": [
+                "购买交清保额而累积",
+                "均为保单年度末数值"
+              ]
+            }
+          ],
+          "display_decimals": 0,
+          "year_column": 0,
+          "age_column": 1,
+          "year_match": "year",
+          "annual_premium_column": 2,
+          "tables": [
+            {
+              "page": 6,
+              "top": 192.24,
+              "columns": 18,
+              "headers": 2
+            },
+            {
+              "page": 7,
+              "top": 90.09,
+              "columns": 18,
+              "headers": 0
+            }
+          ],
+          "fields": [
+            {
+              "key": "paid_up_new_sum_assured",
+              "column": 5,
+              "headers": [
+                [0, 4, "当年度红利基本保险金额"],
+                [1, 5, "红利利益"]
+              ],
+              "unit": "sum_assured",
+              "kind": null
+            },
+            {
+              "key": "paid_up_cumulative_sum_assured",
+              "column": 7,
+              "headers": [
+                [0, 6, "累积红利基本保险金额"],
+                [1, 7, "红利利益"]
+              ],
+              "unit": "sum_assured",
+              "kind": null
+            },
+            {
+              "key": "surrender_cash_value_total",
+              "column": 17,
+              "headers": [
+                [0, 16, "现金价值（退保金）"],
+                [1, 17, "红利利益"]
+              ],
+              "unit": "currency_amount",
+              "kind": null
+            },
+            {
+              "key": "surrender_cash_value_total",
+              "column": 16,
+              "headers": [
+                [0, 16, "现金价值（退保金）"],
+                [1, 16, "保证利益"]
+              ],
+              "unit": "currency_amount",
+              "kind": null
+            }
+          ]
+        },
+        {
+          "id": "example-2",
+          "method": "accumulate_interest",
+          "distribution": "cash",
+          "inputs": {
+            "currency": "CNY",
+            "annuity_frequency": "annual",
+            "coverage_end_age": 105,
+            "age": 40,
+            "sex": "male",
+            "payment_term_years": 3,
+            "premium_payment": "annual",
+            "premium_amount": "100000",
+            "premium_basis": "annual_premium",
+            "basic_sum_assured": "4670"
+          },
+          "scenario": {
+            "page": 7,
+            "bbox": [45, 281, 795, 369],
+            "contains": [
+              "案例二",
+              "李先生",
+              "40周岁",
+              "交费期间3年",
+              "年交保险费10万元",
+              "基本保险金额4670元",
+              "累积生息",
+              "人民币元"
+            ]
+          },
+          "notes": [
+            {
+              "page": 8,
+              "contains": [
+                "按假定的累积利率复利计算",
+                "均为保单年度末数值"
+              ]
+            }
+          ],
+          "display_decimals": 0,
+          "year_column": 0,
+          "age_column": 1,
+          "year_match": "year",
+          "annual_premium_column": 2,
+          "tables": [
+            {
+              "page": 7,
+              "top": 371.74,
+              "columns": 13,
+              "headers": 2
+            },
+            {
+              "page": 8,
+              "top": 90.09,
+              "columns": 13,
+              "headers": 0
+            }
+          ],
+          "fields": [
+            {
+              "key": "cash_current",
+              "column": 5,
+              "headers": [
+                [0, 4, "当年度红利"],
+                [1, 5, "红利利益"]
+              ],
+              "unit": "currency_amount",
+              "kind": "cash"
+            },
+            {
+              "key": "cash_balance",
+              "column": 7,
+              "headers": [
+                [0, 6, "累积红利"],
+                [1, 7, "红利利益"]
+              ],
+              "unit": "currency_amount",
+              "kind": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notice_versions": [
+    {
+      "group_id": "axa-2026:202657",
+      "filing": "工银安盛人寿〔2025〕养老年金保险071号",
+      "label": "工银安盛人寿盛长红养老年金保险（分红型）【投保单签署日2026年6月30日（不含）前】",
+      "clause_url": "https://www.icbc-axa.com/attachmentDir/file/202601/071626482do2.pdf",
+      "clause_sha256": "28f7afbfba4a60bea5ee0e6052af542f253c9881f92879862c0821a380a9cbfc",
+      "cutoff": "2026-06-30",
+      "batch_operator": "lt"
+    },
+    {
+      "group_id": "axa-2026:202664",
+      "filing": "工银安盛人寿〔2026〕养老年金保险028号",
+      "label": "工银安盛人寿盛长红养老年金保险（分红型）【投保单签署日2026年6月30日（含）后】",
+      "clause_url": "https://www.icbc-axa.com/attachmentDir/file/202606/29172647m0xp.pdf",
+      "clause_sha256": "5ad9a4297aecd63318b1cb8219ff94a7ebef547658d6debbbe1eb665bdd978b3",
+      "cutoff": "2026-06-30",
+      "batch_operator": "ge"
+    }
+  ],
+  "version_evidence": [
+    {
+      "url": "https://www.icbc-axa.com/public/public_base/public_base_3/publicIndex.jsp",
+      "sha256": "5b3f5212032a5917c7a7899fec0f8334242df5ccc32523e698d476cebc9125cd",
+      "locator": "盛长红同目录行 2026-06-30 启用及停用条款与说明书"
+    },
+    {
+      "url": "https://www.icbc-axa.com/public/public_more/public_more2/publicIndex.jsp",
+      "sha256": "146c1930edc0341b752cf55e181db21ba3f3393391d135f088d283125362bb6f",
+      "locator": "同名非私银/个养备案行 028 及 071"
+    }
+  ]
+}

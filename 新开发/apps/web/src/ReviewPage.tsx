@@ -5,6 +5,7 @@ import { authHeaders, readError } from './api';
 interface ReviewCandidate {
   id: number;
   name: string;
+  companyName?: string;
   salesStatus: string;
   salesStatusRaw: string | null;
 }
@@ -31,6 +32,8 @@ interface ReviewItem {
     incoming?: {
       companyName: string;
       name: string;
+      sourceRecordId?: string;
+      identityConflict?: 'company_conflict';
       salesStatus: string;
       salesStatusRaw: string | null;
       sourceUrl: string;
@@ -44,6 +47,7 @@ interface ReviewItem {
       sourcePageUrl: string;
       officialProductUrl?: string;
       productIds: number[];
+      identityCandidateProductIds?: number[];
     };
     productId?: number;
     field?: string;
@@ -73,6 +77,7 @@ const typeLabels: Record<string, string> = {
 interface ProductLite {
   id: number;
   name: string;
+  confirmedName?: string | null;
   companyName: string;
 }
 
@@ -189,7 +194,9 @@ export default function ReviewPage({ token }: { token: string }) {
           : action === 'adopt'
             ? '已采用采集值'
             : action === 'keep'
-              ? '已保留人工确认值'
+              ? item.payload.incoming?.identityConflict === 'company_conflict'
+                ? '已保留原归属并关闭本次冲突'
+                : '已保留人工确认值'
               : action === 'assign'
                 ? `已指定到产品 #${productId}`
                 : action === 'merge'
@@ -332,24 +339,18 @@ export default function ReviewPage({ token }: { token: string }) {
 
           if (item.type === 'document_attribution') {
             const candidate = item.payload.candidate;
-            const candidateProducts = (candidate?.productIds ?? []).map(
-              (productId) => {
-                const product = products.find(
-                  (itemProduct) => itemProduct.id === productId,
-                );
-                return {
-                  id: productId,
-                  label: productLabel(productId),
-                  name: product?.name ?? null,
-                  companyName: product?.companyName ?? null,
-                };
-              },
-            );
-            const sameName =
-              candidateProducts.length > 1 &&
-              new Set(
-                candidateProducts.map((product) => product.name ?? ''),
-              ).size < candidateProducts.length;
+            const candidateIds = candidate?.identityCandidateProductIds ?? candidate?.productIds ?? [];
+            const candidateProducts = candidateIds.map((productId) => {
+              const product = products.find((itemProduct) => itemProduct.id === productId);
+              const name = product?.confirmedName ?? product?.name;
+              return {
+                id: productId,
+                label: product ? `#${productId} ${product.companyName} · ${name}` : `#${productId}`,
+                name,
+              };
+            });
+            const names = candidateProducts.flatMap(({ name }) => name ? [name] : []);
+            const sameName = new Set(names).size < names.length;
             const conflictText =
               candidateProducts.length > 1
                 ? `矛盾：同一份文件同时匹配到 ${candidateProducts.length} 个产品，系统无法自动判断归属${
@@ -480,7 +481,9 @@ export default function ReviewPage({ token }: { token: string }) {
             return null;
           }
 
-          const chosen = selected[item.id] ?? candidateList[0]?.id;
+          const companyConflict = incoming.identityConflict === 'company_conflict';
+          const owner = candidateList[0];
+          const chosen = selected[item.id] ?? owner?.id;
 
           return (
             <article className="review-item" key={item.id}>
@@ -507,46 +510,51 @@ export default function ReviewPage({ token }: { token: string }) {
                 </a>
               </p>
 
-              <p className="muted">
-                原因：新采集的产品与现有产品可能是同一产品，系统无法可靠区分。
-              </p>
-              <p className="muted">
-                候选产品（{candidateList.length}）
-              </p>
-              <div className="candidate-list">
-                {candidateList.map((candidate) => (
-                  <label className="candidate" key={candidate.id}>
-                    <input
-                      type="radio"
-                      name={`review-${item.id}`}
-                      checked={chosen === candidate.id}
-                      onChange={() => choose(item.id, candidate.id)}
-                    />
-                    #{candidate.id} {candidate.name} ·{' '}
-                    {statusLabels[candidate.salesStatus] ??
-                      candidate.salesStatus}
-                    （原始值：{candidate.salesStatusRaw ?? '空'}）
-                  </label>
-                ))}
-              </div>
-
-              <div className="actions">
-                <button
-                  type="button"
-                  disabled={busy || !chosen}
-                  onClick={() => void resolve(item, 'merge')}
-                >
-                  合并到选中候选
-                </button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => void resolve(item, 'new')}
-                >
-                  作为新产品
-                </button>
-              </div>
+              {companyConflict ? (
+                <>
+                  <p className="muted">
+                    协会编号 {incoming.sourceRecordId} 的采集保司与当前归属冲突。
+                  </p>
+                  {owner && <p>当前归属 {owner.companyName} · #{owner.id} {owner.name}</p>}
+                  <div className="actions">
+                    <button type="button" disabled={busy} onClick={() => void resolve(item, 'keep')}>
+                      保留原归属并关闭
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="muted">
+                    原因：新采集的产品与现有产品可能是同一产品，系统无法可靠区分。
+                  </p>
+                  <p className="muted">
+                    候选产品（{candidateList.length}）
+                  </p>
+                  <div className="candidate-list">
+                    {candidateList.map((candidate) => (
+                      <label className="candidate" key={candidate.id}>
+                        <input
+                          type="radio"
+                          name={`review-${item.id}`}
+                          checked={chosen === candidate.id}
+                          onChange={() => choose(item.id, candidate.id)}
+                        />
+                        #{candidate.id} {candidate.name} ·{' '}
+                        {statusLabels[candidate.salesStatus] ?? candidate.salesStatus}
+                        （原始值：{candidate.salesStatusRaw ?? '空'}）
+                      </label>
+                    ))}
+                  </div>
+                  <div className="actions">
+                    <button type="button" disabled={busy || !chosen} onClick={() => void resolve(item, 'merge')}>
+                      合并到选中候选
+                    </button>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => void resolve(item, 'new')}>
+                      作为新产品
+                    </button>
+                  </div>
+                </>
+              )}
             </article>
           );
         })

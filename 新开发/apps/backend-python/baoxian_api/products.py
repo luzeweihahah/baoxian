@@ -1,8 +1,9 @@
-from datetime import datetime, timezone
 import json
 from datetime import datetime, timezone
 
+from .association_detail import normalize_filing_number
 from .companies import MySQLCompanyService
+from .company_adapter import normalize_text
 
 
 FIELDS = {
@@ -22,15 +23,127 @@ FIELDS = {
     'integration_status_updated_at': 'integrationStatusUpdatedAt',
 }
 
+MATERIAL_LABELS = {
+    'clause': '条款', 'rate_table': '费率表', 'cash_value_table': '现金价值表', 'prospectus': '说明书',
+}
+
+
+def _material_detail(kind, label, current_types, statuses, association_records):
+    records = []
+    for record in association_records:
+        evidence = record['detailEvidence'] or {}
+        disclosure = evidence.get('disclosures', {}).get(kind, {})
+        records.append({
+            'associationRecordId': record['associationRecordId'],
+            'status': disclosure.get('status', 'unknown'),
+            'reason': disclosure.get('reason') or (
+                evidence.get('latestAttempt', {}).get('reason') if not disclosure else None
+            ),
+        })
+    states = {record['status'] for record in records}
+    disclosure_status = next(iter(states)) if len(states) == 1 else 'unknown'
+
+    check = statuses.get(kind, {})
+    status = check.get('status')
+    reason, task_id = check.get('reason'), check.get('task_id')
+    if status == 'downloaded':
+        result = status
+        if disclosure_status == 'not_disclosed' and not reason:
+            reason = '协会详情未披露，官网已获取原件'
+    elif status == 'not_found':
+        result, reason = {
+            'disclosed': ('disclosed_not_found', '已查完官网范围，未见对应附件'),
+            'not_disclosed': ('not_provided', '协会详情明确无附件，官网查全未见'),
+            'unknown': ('not_found', '官网查全未见，协会披露情况未知'),
+        }[disclosure_status]
+    elif status in ('search_failed', 'download_failed', 'attribution_pending'):
+        result = status
+        reason = reason or {
+            'search_failed': '官网目录未能查全',
+            'download_failed': '官网附件下载失败',
+            'attribution_pending': '官网候选资料归属待确认',
+        }[status]
+    else:
+        result = 'not_run'
+        reason, task_id = '待查证官网资料', None
+    return {
+        'type': kind, 'label': label,
+        'status': 'downloaded' if kind in current_types else 'not_run' if status == 'downloaded' else status or 'not_run',
+        'associationDisclosure': {'status': disclosure_status, 'records': records},
+        'officialResult': {'status': result, 'reason': reason, 'taskId': task_id},
+    }
+
 
 class ProductNotFoundError(Exception):
     pass
+
+
+def company_owned_product_ids(database, company_id, product_ids):
+    if not product_ids:
+        return set()
+    with database._connect() as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT id FROM product WHERE company_id=%s AND id IN %s',
+                       (company_id, tuple(product_ids)))
+        return {row['id'] for row in cursor.fetchall()}
+
+
+def _company_conflict(company, company_name):
+    if company.get('status') == 'conflict':
+        return True
+    names = [company.get('raw')]
+    for field in ('evidence', 'candidates'):
+        names.extend(entry.get('raw') if isinstance(entry, dict) else entry
+                     for entry in (company.get(field) or []))
+    return any(normalize_text(name) != normalize_text(company_name)
+               for name in names if isinstance(name, str) and name.strip())
+
+
+def list_company_catalog_products(database, company_id):
+    with database._connect() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT p.id, COALESCE(p.confirmed_name, p.name) AS name, '
+                'COALESCE(p.confirmed_sales_status, p.sales_status) AS salesStatus, c.name AS company_name, '
+                'r.id AS index_record_id, r.association_record_id, r.source_url, r.filing_number, r.detail_evidence '
+                'FROM product p JOIN company c ON c.id = p.company_id '
+                'LEFT JOIN product_index_record r ON r.product_id = p.id AND r.company_id = p.company_id '
+                'WHERE p.company_id = %s ORDER BY p.id, r.id',
+                (company_id,),
+            )
+            rows = cursor.fetchall()
+    products = {}
+    for row in rows:
+        product = products.setdefault(row['id'], {key: row[key] for key in ('id', 'name', 'salesStatus')})
+        if row['index_record_id'] is None:
+            continue
+        detail = json.loads(row['detail_evidence']) if row['detail_evidence'] else {}
+        filing = detail.get('filing') or {'status': 'missing'}
+        raw = row['filing_number']
+        index_code = normalize_filing_number(raw)
+        if index_code and filing['status'] == 'missing':
+            filing = {'status': 'structured_only', 'raw': raw, 'normalized': index_code,
+                      'source_url': row['source_url']}
+        elif index_code and filing.get('normalized') and index_code != filing['normalized']:
+            filing = {'status': 'conflict', 'detailFiling': filing, 'indexRaw': raw,
+                      'indexSourceUrl': row['source_url']}
+        company = detail.get('company') or {}
+        latest_company = (detail.get('latestAttempt') or {}).get('company') or {}
+        if any(_company_conflict(evidence, row['company_name']) for evidence in (company, latest_company)):
+            filing = {'status': 'company_conflict', 'detailFiling': filing}
+        product.setdefault('filingEvidence', []).append({
+            'termsno': row['association_record_id'], 'sourceUrl': row['source_url'],
+            'company': company, 'latestCompany': latest_company, 'filing': filing,
+        })
+    return list(products.values())
 
 
 class MySQLProductService(MySQLCompanyService):
     def __init__(self, database_url, crawl_database_url):
         super().__init__(database_url)
         self._crawl = MySQLCompanyService(crawl_database_url)
+
+    def list_catalog_products(self, company_id):
+        return list_company_catalog_products(self, company_id)
 
     def count_by_category(self):
         with self._connect() as connection:
@@ -64,8 +177,7 @@ class MySQLProductService(MySQLCompanyService):
             conditions.append('COALESCE(p.confirmed_name, p.name) LIKE %s')
             args.append('%' + q.strip() + '%')
         if material_status is not None:
-            types = ('clause', 'rate_table', 'cash_value_table', 'prospectus')
-            selected = (material_type,) if material_type else types
+            selected = (material_type,) if material_type else tuple(MATERIAL_LABELS)
             placeholders = ','.join(['%s'] * len(selected))
             with self._connect() as product_connection:
                 with product_connection.cursor() as cursor:
@@ -77,7 +189,8 @@ class MySQLProductService(MySQLCompanyService):
                     statuses = cursor.fetchall()
             if material_status == 'not_run':
                 covered = {}
-                for product_id, kind in links | {(row['product_id'], row['type']) for row in statuses}:
+                checked = {(row['product_id'], row['type']) for row in statuses if row['status'] != 'downloaded'}
+                for product_id, kind in links | checked:
                     covered.setdefault(product_id, set()).add(kind)
                 ids = {product_id for product_id, kinds in covered.items() if len(kinds) == len(selected)}
                 if ids:
@@ -119,13 +232,13 @@ class MySQLProductService(MySQLCompanyService):
             raise ProductNotFoundError(product_id)
         with self._crawl._connect() as connection:
             with connection.cursor() as cursor:
-                cursor.execute('SELECT type, status FROM product_document_status WHERE product_id = %s', (product_id,))
-                statuses = {row['type']: row['status'] for row in cursor.fetchall()}
+                cursor.execute('SELECT type, status, reason, task_id FROM product_document_status WHERE product_id = %s', (product_id,))
+                statuses = {row['type']: row for row in cursor.fetchall()}
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute('SELECT * FROM document WHERE product_id = %s ORDER BY updated_at DESC', (product_id,))
                 documents = cursor.fetchall()
-                cursor.execute('SELECT association_record_id,sales_status,sales_status_raw,sale_date_raw,status_fetched_at,source_url,category_code,category_name,official_product_code,filing_number FROM product_index_record WHERE product_id=%s ORDER BY status_fetched_at DESC,id', (product_id,))
+                cursor.execute('SELECT association_record_id,sales_status,sales_status_raw,sale_date_raw,status_fetched_at,source_url,category_code,category_name,official_product_code,filing_number,detail_evidence FROM product_index_record WHERE product_id=%s ORDER BY status_fetched_at DESC,id', (product_id,))
                 association_records = cursor.fetchall()
         snapshots = []
         if documents:
@@ -146,8 +259,6 @@ class MySQLProductService(MySQLCompanyService):
                 'linkStatus': doc['link_status'], 'mimeType': doc['mime_type'], 'size': doc['size'],
             })
         current_types = {row['type'] for row in sources if row['linkStatus'] == 'current'}
-        labels = [('clause', '条款'), ('rate_table', '费率表'), ('cash_value_table', '现金价值表'), ('prospectus', '说明书')]
-        items[0]['materials'] = [{'type': kind, 'label': label, 'status': 'downloaded' if kind in current_types else statuses.get(kind) if statuses.get(kind) in ('not_found', 'download_failed', 'attribution_pending') else 'not_run'} for kind, label in labels]
         items[0]['associationRecords'] = [{
             'associationRecordId': row['association_record_id'], 'salesStatus': row['sales_status'],
             'salesStatusRaw': row['sales_status_raw'], 'saleDateRaw': row['sale_date_raw'],
@@ -155,7 +266,12 @@ class MySQLProductService(MySQLCompanyService):
             'sourceUrl': row['source_url'], 'categoryCode': row['category_code'],
             'categoryName': row['category_name'], 'officialProductCode': row['official_product_code'],
             'filingNumber': row['filing_number'],
+            'detailEvidence': json.loads(row['detail_evidence']) if row['detail_evidence'] is not None else None,
         } for row in association_records]
+        items[0]['materials'] = [
+            _material_detail(kind, label, current_types, statuses, items[0]['associationRecords'])
+            for kind, label in MATERIAL_LABELS.items()
+        ]
         items[0]['sources'] = [source for source in sources if source['linkStatus'] == 'current']
         items[0]['history'] = [source for source in sources if source['linkStatus'] == 'historical']
         return items[0]

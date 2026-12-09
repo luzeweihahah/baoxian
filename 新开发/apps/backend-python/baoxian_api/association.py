@@ -2,7 +2,9 @@ import base64
 import json
 import secrets
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 import httpx
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -16,6 +18,13 @@ class AssociationGatewayError(Exception):
     def __init__(self, kind, message):
         super().__init__(message)
         self.kind = kind
+
+
+@dataclass(frozen=True)
+class AssociationChallenge:
+    uuid: str = field(repr=False)
+    kind: str
+    image: bytes = field(repr=False)
 
 
 def encrypt_payload(value):
@@ -99,6 +108,67 @@ class AssociationGateway:
             records.append(record)
         return {'records': records, 'total': decoded['total'], 'sourceUrl': self.site_url}
 
+    def product_detail_url(self, termsno):
+        return self.site_url.split('#', 1)[0] + '#/center?' + urlencode({'data': termsno})
+
+    async def request_challenge(self):
+        """Request one image for the operator to complete in this session."""
+        body = await self._request('GET', '/captcha', headers={'accept': 'application/json'})
+        if any(not isinstance(body.get(key), str) or not body[key].strip()
+               for key in ('uuid', 'captchaType', 'img')):
+            raise AssociationGatewayError('invalid_response', '协会验证码响应缺少必要字段')
+        try:
+            image = base64.b64decode(body['img'], validate=True)
+        except ValueError as error:
+            raise AssociationGatewayError('invalid_response', '协会验证码图片编码无效') from error
+        return AssociationChallenge(uuid=body['uuid'], kind=body['captchaType'], image=image)
+
+    async def product_detail(self, termsno, *, verification=None):
+        """Read the detail after the operator supplies the answer to the site's challenge."""
+        if not isinstance(termsno, str) or not termsno.strip():
+            raise AssociationGatewayError('invalid_parameter', 'termsno 不能为空')
+        if verification is None:
+            raise AssociationGatewayError('manual_required', '请在协会查询结果点击详细信息并人工验证')
+        required = ('uuid', 'code', 'captchaType')
+        if not isinstance(verification, dict) or any(
+                not isinstance(verification.get(key), str) or not verification[key].strip() for key in required):
+            raise AssociationGatewayError('invalid_parameter', '缺少人工验证所需字段')
+        challenge = {key: verification[key] for key in required}
+        challenge.update(termsno=termsno, checkCodeFlag=False, codeUrl='')
+        await self._request('POST', '/prodtermsinfo/selectDetail', json=challenge,
+                            headers={'accept': 'application/json', 'Authorization': self.authorization_factory()})
+        body = await self._request('GET', '/salemaintaapply/getHtmlData', params={'termsno': termsno},
+                                   headers={'accept': 'application/json', 'Authorization': self.authorization_factory()})
+        if not isinstance(body.get('data'), str):
+            raise AssociationGatewayError('invalid_response', '协会详情响应缺少加密 data')
+        try:
+            detail = json.loads(decrypt_payload(body['data']))
+        except (ValueError, UnicodeError, TypeError) as error:
+            raise AssociationGatewayError('decrypt', '协会详情解密失败') from error
+        if not isinstance(detail, dict):
+            raise AssociationGatewayError('invalid_response', '协会详情不是对象')
+        if 'termsno' in detail and detail['termsno'] != termsno:
+            raise AssociationGatewayError('termsno_mismatch', '协会详情的 termsno 与请求不符')
+        return detail
+
+    async def _terms_homepage(self, attachment_id):
+        """Read only page one of the terms selected from a verified detail."""
+        request = json.dumps({'fileType': '03', 'filePath': attachment_id, 'pageSize': 1,
+                              'fileName': '', 'fleBasePath': '/cncfds/folder'},
+                             separators=(',', ':'), ensure_ascii=False)
+        body = await self._request('POST', '/pdf/getPdfPage',
+                                   headers={'accept': 'application/json', 'Authorization': self.authorization_factory()},
+                                   json={'filename': encrypt_payload(request)})
+        if not isinstance(body.get('pdf'), str):
+            raise AssociationGatewayError('invalid_response', '协会条款首页响应缺少 pdf 字段')
+        try:
+            png = base64.b64decode(decrypt_payload(body['pdf']), validate=True)
+        except (ValueError, UnicodeError, TypeError) as error:
+            raise AssociationGatewayError('decrypt', '协会条款首页解密失败') from error
+        if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+            raise AssociationGatewayError('invalid_response', '协会条款首页不是 PNG')
+        return png
+
 
 class SourceUnavailableError(Exception):
     code = 'source_unavailable'
@@ -114,6 +184,12 @@ class AssociationAdapter:
             return await self.gateway.list_categories()
         except Exception as error:
             raise SourceUnavailableError('读取协会分类失败') from error
+
+    async def read_detail(self, termsno, *, verification=None, request_timeout=None):
+        from .association_detail import collect_association_detail
+
+        return await collect_association_detail(self.gateway, termsno, verification=verification,
+                                                request_timeout=request_timeout)
 
     async def read_page(self, category, cursor=None):
         page = int(cursor) if cursor is not None else 1
@@ -151,3 +227,23 @@ class RateLimitedAssociationGateway:
     async def list_product_page(self, category, page, page_size):
         await self.limiter.wait(self.host, self.interval_ms())
         return await self.gateway.list_product_page(category, page, page_size)
+
+    @property
+    def site_url(self):
+        return self.gateway.site_url
+
+    def product_detail_url(self, termsno):
+        return self.gateway.product_detail_url(termsno)
+
+    async def request_challenge(self):
+        await self.limiter.wait(self.host, self.interval_ms())
+        return await self.gateway.request_challenge()
+
+    async def product_detail(self, termsno, *, verification=None):
+        if verification is not None:
+            await self.limiter.wait(self.host, self.interval_ms())
+        return await self.gateway.product_detail(termsno, verification=verification)
+
+    async def _terms_homepage(self, attachment_id):
+        await self.limiter.wait(self.host, self.interval_ms())
+        return await self.gateway._terms_homepage(attachment_id)

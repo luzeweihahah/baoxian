@@ -2,8 +2,8 @@
 
 三张表：
   product_calculation    每个产品一行：输入项、约束、验算状态
-  product_formula        每个可计算指标一行：表达式 JSON
-  product_parameter_table 参数表元信息（数据仍在 CSV / 对象存储）
+  calculation_formula        每个可计算指标一行：表达式 JSON
+  calculation_parameter_table 参数表元信息（数据仍在 CSV / 对象存储）
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ class FormulaRepository:
                 """
                 SELECT c.product_id, p.name, p.official_product_code, co.name AS company,
                        c.version, c.status, c.verification, c.inputs,
-                       (SELECT COUNT(*) FROM product_formula f WHERE f.product_id = c.product_id) AS metric_count
+                       (SELECT COUNT(*) FROM calculation_formula f WHERE f.product_id = c.product_id) AS metric_count
                 FROM product_calculation c
                 JOIN product p ON p.id = c.product_id
                 JOIN company co ON co.id = p.company_id
@@ -130,7 +130,7 @@ class FormulaRepository:
                 raise FormulaNotFound(f"product_calculation_missing:{product_id}")
 
             cursor.execute(
-                "SELECT metric_code, title, unit, mode, expression FROM product_formula "
+                "SELECT metric_code, title, unit, mode, expression FROM calculation_formula "
                 "WHERE product_id = %s ORDER BY id",
                 (product_id,),
             )
@@ -139,7 +139,7 @@ class FormulaRepository:
             cursor.execute(
                 "SELECT table_code, axes, value_column, basis_amount, basis_kind, unit, "
                 "storage_kind, storage_key, row_count "
-                "FROM product_parameter_table WHERE product_id = %s ORDER BY table_code",
+                "FROM calculation_parameter_table WHERE product_id = %s ORDER BY table_code",
                 (product_id,),
             )
             table_rows = cursor.fetchall()
@@ -213,7 +213,7 @@ class FormulaRepository:
         """把规则字典写入三张表（按 metric_code 覆盖）。
 
         store_values=False（默认）时只写参数表元信息，明细继续读 CSV；
-        True 时额外把明细写入 product_parameter_value，运行时从数据库读表。
+        True 时额外把明细写入 calculation_parameter_value，运行时从数据库读表。
         rule_key 是跨库定位的自然键；公式会按类型关联到该产品的 PDF。
         """
         metrics = formulas["metrics"]
@@ -247,7 +247,7 @@ class FormulaRepository:
             for code, spec in metrics.items():
                 cursor.execute(
                     """
-                    INSERT INTO product_formula
+                    INSERT INTO calculation_formula
                         (product_id, metric_code, title, unit, mode, expression, version, status,
                          source_document_id)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -268,14 +268,14 @@ class FormulaRepository:
 
             placeholders = ",".join(["%s"] * len(metrics))
             cursor.execute(
-                f"DELETE FROM product_formula WHERE product_id=%s AND metric_code NOT IN ({placeholders})",
+                f"DELETE FROM calculation_formula WHERE product_id=%s AND metric_code NOT IN ({placeholders})",
                 (product_id, *metrics.keys()),
             )
 
             for code, spec in product["tables"].items():
                 cursor.execute(
                     """
-                    INSERT INTO product_parameter_table
+                    INSERT INTO calculation_parameter_table
                         (product_id, table_code, axes, value_column, basis_amount, basis_kind,
                          unit, storage_kind, storage_key, row_count)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -307,13 +307,13 @@ class FormulaRepository:
     def _clear_values(self, product_id: int) -> None:
         """切回 CSV 模式时清掉已入库的明细与缓存。"""
         with self._connect() as connection, connection.cursor() as cursor:
-            cursor.execute("DELETE FROM product_parameter_value WHERE product_id=%s", (product_id,))
+            cursor.execute("DELETE FROM calculation_parameter_value WHERE product_id=%s", (product_id,))
         database = self._options["database"]
         for key in [k for k in _TABLE_CACHE if k[0] == database and k[1] == product_id]:
             _TABLE_CACHE.pop(key, None)
 
     def _store_values(self, product_id: int, product: dict, formulas: dict) -> int:
-        """把参数表 CSV 逐格写入 product_parameter_value（先删后插，幂等）。"""
+        """把参数表 CSV 逐格写入 calculation_parameter_value（先删后插，幂等）。"""
         total = 0
         for code, spec in product["tables"].items():
             path = PACKAGE_ROOT / spec["file"]
@@ -336,12 +336,12 @@ class FormulaRepository:
                 connection.autocommit(False)
                 with connection.cursor() as cursor:
                     cursor.execute(
-                        "DELETE FROM product_parameter_value WHERE product_id=%s AND table_code=%s",
+                        "DELETE FROM calculation_parameter_value WHERE product_id=%s AND table_code=%s",
                         (product_id, code),
                     )
                     for start in range(0, len(records), 5000):
                         cursor.executemany(
-                            "INSERT INTO product_parameter_value "
+                            "INSERT INTO calculation_parameter_value "
                             "(product_id, table_code, axis_hash, axes, value) VALUES (%s, %s, %s, %s, %s)",
                             records[start:start + 5000],
                         )
@@ -372,7 +372,7 @@ class FormulaRepository:
         database = self._options["database"]
         with self._connect() as connection, connection.cursor() as cursor:
             cursor.execute(
-                "SELECT updated_at FROM product_parameter_table "
+                "SELECT updated_at FROM calculation_parameter_table "
                 "WHERE product_id=%s AND table_code=%s",
                 (product_id, code),
             )
@@ -385,7 +385,7 @@ class FormulaRepository:
                 return cached[1]
 
             cursor.execute(
-                "SELECT axes, value FROM product_parameter_value "
+                "SELECT axes, value FROM calculation_parameter_value "
                 "WHERE product_id=%s AND table_code=%s",
                 (product_id, code),
             )

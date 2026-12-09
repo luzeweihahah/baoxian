@@ -1,9 +1,12 @@
+import IllustrationPanel from './IllustrationPanel';
 import DocumentParsingPanel from './DocumentParsingPanel';
 
 interface ProductMaterial {
   type: string;
   label: string;
   status: string;
+  associationDisclosure?: { status: string };
+  officialResult?: { status: string; reason: string | null; taskId?: number | null };
 }
 
 interface ProductSource {
@@ -65,12 +68,21 @@ const statusLabels: Record<string, string> = {
   unknown: '未知',
 };
 
-const materialStatusLabels: Record<string, string> = {
-  not_run: '尚未执行',
-  not_found: '未找到',
-  downloaded: '已下载',
-  download_failed: '下载失败',
-  attribution_pending: '归属待确认',
+const disclosureLabels: Record<string, string> = {
+  disclosed: '已披露',
+  not_disclosed: '明确未披露',
+  unknown: '未知',
+};
+
+const officialResultLabels: Record<string, string> = {
+  not_run: '待查',
+  not_found: '官网未找到',
+  downloaded: '已获取原件',
+  not_provided: '明确未提供',
+  disclosed_not_found: '已披露未找到',
+  search_failed: '官网读取失败',
+  download_failed: '文件下载失败',
+  attribution_pending: '身份未确认',
 };
 
 const integrationStatusLabels: Record<string, string> = {
@@ -173,16 +185,30 @@ export default function ProductDetailPanel({
         <thead>
           <tr>
             <th>资料类型</th>
-            <th>状态</th>
+            <th>协会披露</th>
+            <th>当前原件</th>
+            <th>最近官网查证</th>
+            <th>原因</th>
+            <th>任务</th>
           </tr>
         </thead>
         <tbody>
-          {detail.materials.map((material) => (
-            <tr key={material.type}>
-              <td>{material.label}</td>
-              <td>{materialStatusLabels[material.status] ?? material.status}</td>
-            </tr>
-          ))}
+          {detail.materials.map((material) => {
+            const disclosure = material.associationDisclosure?.status ?? 'unknown';
+            const result = material.officialResult?.status ?? material.status;
+            const taskId = material.officialResult?.taskId;
+            const hasCurrent = detail.sources.some((source) => source.type === material.type);
+            return (
+              <tr key={material.type}>
+                <td>{material.label}</td>
+                <td>{disclosureLabels[disclosure] ?? disclosure}</td>
+                <td>{hasCurrent ? '已留存' : '未留存'}</td>
+                <td>{officialResultLabels[result] ?? result}</td>
+                <td>{material.officialResult?.reason ?? '—'}</td>
+                <td>{taskId == null ? '—' : `#${taskId}`}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
 
@@ -243,6 +269,7 @@ export default function ProductDetailPanel({
         </table>
       )}
 
+      <IllustrationPanel key={detail.id} productId={detail.id} token={token} />
       <h4>历史资料</h4>
       <p className="muted">
         {detail.history.length === 0

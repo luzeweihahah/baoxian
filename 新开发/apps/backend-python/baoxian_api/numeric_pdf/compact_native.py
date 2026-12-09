@@ -1,7 +1,6 @@
-"""Extract a compact numeric table input directly from native PDF content.
+"""Extract a compact numeric table input from native or raster PDF pages.
 
 Cells are temporary recognition data, never part of the returned structure.
-This entry point currently covers native PDF pages; it rejects pages needing OCR.
 """
 from pathlib import Path
 from hashlib import sha256
@@ -28,6 +27,9 @@ def _grid(table):
         height, width = cell.get('row_span', 1), cell.get('column_span', 1)
         if min(row, col) < 0 or min(height, width) < 1 or row + height > rows or col + width > cols:
             raise ValueError('invalid_temporary_cell_span')
+        if 'ocr_min_confidence' in table and not cell['raw_text']:
+            # An OCR miss cannot establish a confirmed blank grid position.
+            continue
         for r in range(row, row + height):
             for c in range(col, col + width):
                 if result[r][c] is not None:
@@ -93,7 +95,8 @@ def _group_contexts(lines):
     for line in sorted(lines, key=lambda x: (x['page'], x['bbox'][1], x['bbox'][0])):
         selected = None
         for group in reversed(groups):
-            if group['page'] != line['page'] or group['relations'] != line['relations']:
+            if (group['page'] != line['page'] or group['relations'] != line['relations']
+                    or ('source_block_ids' in group) != ('source_block_ids' in line)):
                 continue
             last, box = group['_last'], line['bbox']
             height = median([last[3] - last[1], box[3] - box[1]])
@@ -107,6 +110,8 @@ def _group_contexts(lines):
             groups.append({**line, '_last': line['bbox']})
         else:
             selected['text'] += '\n' + line['text']
+            if 'source_block_ids' in line:
+                selected['source_block_ids'] += line['source_block_ids']
             old, box = selected['bbox'], line['bbox']
             selected['bbox'] = [min(old[0], box[0]), min(old[1], box[1]),
                                 max(old[2], box[2]), max(old[3], box[3])]
@@ -143,18 +148,19 @@ def serialize_grid(table):
 
 
 def extract_mapping_input(source, document_version_id, document_type, *, config=None, expected_source_sha256=None):
-    """Return native-PDF mapping input; no database, cache or per-cell IDs.
+    """Return compact PDF mapping input without database or cache side effects.
 
     layout_sha256 is null because there is no preceding layout file. The source
     hash is recorded separately and is never presented as a layout hash.
     """
+    from .native import page_needs_ocr
+    from .raster_numeric import raster_context_lines, raster_table_evidence, recognize_numeric_page
+
     if document_type not in ('premium_rate', 'cash_value'):
         raise ValueError('numeric_document_type_required')
     if not isinstance(source, bytes):
         source = Path(source)
-    config = config or ParseConfig(extract_tables=True, ocr_mode='off')
-    if config.ocr_mode != 'off':
-        raise ValueError('compact_native_requires_ocr_off')
+    config = config or ParseConfig(extract_tables=True, ocr_mode='auto')
     if config.page_selection != 'all' or config.page_numbers:
         raise ValueError('compact_native_requires_all_pages')
     in_memory = isinstance(source, bytes)
@@ -167,17 +173,32 @@ def extract_mapping_input(source, document_version_id, document_type, *, config=
     if not reader.pages or len(reader.pages) > config.max_pages:
         raise ValueError('compact_native_page_count_invalid')
     pages, tables, lines = [], [], []
-    with temporary_table_cells(), pdfplumber.open(BytesIO(source) if in_memory else source) as pdf:
+    with pdfplumber.open(BytesIO(source) if in_memory else source) as pdf:
         if len(pdf.pages) != len(reader.pages):
             raise ValueError('pdf_page_count_mismatch')
         for index, page in enumerate(pdf.pages):
             info = inspect_page(page, reader.pages[index], config)
-            if info['content_type'] in ('scanned', 'mixed') or info.get('suspicious_char_ratio', 0) > config.suspicious_char_ratio:
+            needs_ocr = config.ocr_mode == 'force' or page_needs_ocr(info, config)
+            if needs_ocr and config.ocr_mode == 'off':
                 raise ValueError('compact_native_page_needs_ocr')
-            rejected = []
-            found = extract_native_tables(page, info['native_to_standard'], digest,
-                                          allow_borderless=True, rejected=rejected)
-            found = capture(page, found, info['native_to_standard'], digest, rejected, compact=True)
+            found = []
+            if not needs_ocr or (config.ocr_mode != 'force' and info['content_type'] == 'mixed'
+                                 and info['suspicious_char_ratio'] <= config.suspicious_char_ratio):
+                with temporary_table_cells():
+                    rejected = []
+                    found = extract_native_tables(page, info['native_to_standard'], digest,
+                                                  allow_borderless=True, rejected=rejected)
+                    found = capture(page, found, info['native_to_standard'], digest, rejected, compact=True)
+            info['status'] = 'completed' if any(table.get('cells') for table in found) else 'needs_review'
+            info['review_reasons'] = [r for r in info['review_reasons']
+                                      if r not in ('ocr_not_implemented', 'layout_engine_not_implemented')]
+            if needs_ocr:
+                # Native fragments are preserved, but do not suppress a raster grid.
+                grids = [t for t in found if t.get('cells')]
+                raster = recognize_numeric_page(reader.pages[index], page, info, config, digest, grids)
+                found.extend(raster)
+                lines.extend(raster_context_lines(info, found))
+            info['table_count'] = len(found)
             page_lines = native_lines(page, found)
             for line in page_lines:
                 if line['text'].strip() and not _fragment_text_line(line, found):
@@ -199,10 +220,27 @@ def extract_mapping_input(source, document_version_id, document_type, *, config=
         contexts.append({'context_id': f'c{index + 1}', **line,
                          'document_position': 'opening' if opening else 'body'})
     output_tables = [serialize_grid(table) for table in layout['tables']]
+    used_ocr = any('ocr' in page for page in pages)
+    for table, output in zip(layout['tables'], output_tables):
+        if 'ocr_min_confidence' in table:
+            output['ocr_evidence'] = raster_table_evidence(table)
+        if used_ocr and table.get('continuation_evidence'):
+            output['continuation_evidence'] = table['continuation_evidence']
+    output_pages = [{'page': p['page_number'], 'width': p['width'], 'height': p['height'],
+                     'rotation': p['rotation']} for p in pages]
+    result = {'schema': 'mapping-input-v1', 'document_version_id': document_version_id,
+              'document_type': document_type, 'layout_sha256': None, 'source_sha256': digest,
+              'pages': output_pages, 'contexts': contexts, 'tables': output_tables}
+    if used_ocr:
+        for page, output in zip(pages, output_pages):
+            output.update(content_type=page['content_type'], route=page['route'], status=page['status'],
+                          review_reasons=sorted(set(page['review_reasons'])), table_count=page['table_count'])
+            if 'ocr' in page:
+                output['ocr'] = page['ocr']
+        unread = sum(page['status'] in ('needs_review', 'needs_ocr') for page in pages)
+        has_grid = any(table['grid'] for table in output_tables)
+        result['status'] = ('failed' if not has_grid else
+                            'partial' if unread else 'completed_with_warnings')
     if not in_memory and file_hash(source) != digest:
         raise ValueError('input_changed_during_parse')
-    return {'schema': 'mapping-input-v1', 'document_version_id': document_version_id,
-            'document_type': document_type, 'layout_sha256': None, 'source_sha256': digest,
-            'pages': [{'page': p['page_number'], 'width': p['width'], 'height': p['height'],
-                       'rotation': p['rotation']} for p in pages],
-            'contexts': contexts, 'tables': output_tables}
+    return result

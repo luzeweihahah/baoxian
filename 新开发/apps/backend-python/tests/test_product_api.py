@@ -197,6 +197,10 @@ class ProductApiTests(unittest.TestCase):
         self.assertEqual(unmatched.json()['items'], [])
         other = self.client.get('/api/products', params={'companyId': self.company_id, 'materialType': 'rate_table', 'materialStatus': 'not_run'}, headers=headers)
         self.assertEqual([item['id'] for item in other.json()['items']], [self.product_id])
+        self.crawl_cursor.execute("UPDATE product_document_status SET status='search_failed' WHERE product_id=%s AND type='clause'", (self.product_id,))
+        failed = self.client.get('/api/products', params={'companyId': self.company_id, 'materialType': 'clause', 'materialStatus': 'search_failed'}, headers=headers)
+        self.assertEqual(failed.status_code, 200)
+        self.assertEqual([item['id'] for item in failed.json()['items']], [self.product_id])
 
     def test_current_document_takes_precedence_over_failed_status(self):
         self.crawl_cursor.execute("INSERT INTO product_document_status (product_id, type, status) VALUES (%s, 'clause', 'download_failed')", (self.product_id,))
@@ -216,12 +220,16 @@ class ProductApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         detail = response.json()
         self.assertEqual(detail['id'], self.product_id)
-        self.assertEqual(detail['materials'], [
-            {'type': 'clause', 'label': '条款', 'status': 'not_run'},
-            {'type': 'rate_table', 'label': '费率表', 'status': 'not_found'},
-            {'type': 'cash_value_table', 'label': '现金价值表', 'status': 'not_run'},
-            {'type': 'prospectus', 'label': '说明书', 'status': 'not_run'},
+        self.assertEqual([(row['type'], row['label'], row['status']) for row in detail['materials']], [
+            ('clause', '条款', 'not_run'),
+            ('rate_table', '费率表', 'not_found'),
+            ('cash_value_table', '现金价值表', 'not_run'),
+            ('prospectus', '说明书', 'not_run'),
         ])
+        self.assertEqual([row['officialResult']['status'] for row in detail['materials']],
+                         ['not_run', 'not_found', 'not_run', 'not_run'])
+        self.assertTrue(all(row['associationDisclosure'] == {'status': 'unknown', 'records': []}
+                            for row in detail['materials']))
         self.assertEqual(detail['sources'], [])
         self.assertEqual(detail['history'], [])
         missing = self.client.get('/api/products/999999999999', headers=headers)

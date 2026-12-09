@@ -4,14 +4,16 @@ import logging
 from contextlib import asynccontextmanager
 import json
 import platform
+from secrets import compare_digest
 import time
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Request, Path, Query
+from fastapi import APIRouter, Depends, FastAPI, Request, Path, Query
 from fastapi.responses import JSONResponse, StreamingResponse, Response, HTMLResponse
 from urllib.parse import quote
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, field_validator, model_validator
+from starlette.routing import Match
 
 from .review_reporter import ReviewItemNotFoundError, ReviewItemAlreadyResolvedError, InvalidReviewResolutionError
 from .documents import (
@@ -20,10 +22,33 @@ from .documents import (
     SavedLayoutNotFoundError, UnsupportedLayoutDocumentError,
 )
 from .companies import CompanyNotFoundError, DuplicateCompanyError
+from .conversation_materials import ProductDocumentRead
 from .products import ProductNotFoundError
+from .illustration_chat import ChatInput
+from .insurance_conversation import conversation_router
+from .client_credentials import ClientCredentials, is_client_token
+from .identity import ManagementPrincipal, Principal, TenantPrincipal
+from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
+from .quote_cases import CaseError, QuoteCases
+from .quote_case_routes import mount_quote_cases
+from .dividend.notices import NoticeReader
+from .dividend.routes import mount_dividends
+from .illustration import Conditions, RateConditions, illustration, read_external
+from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
+from .benefits import BenefitInput, BenefitResult, calculate_benefits
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
 from .tasks import AssociationDisabledError, QueueUnavailableError, TaskNotControllableError, TaskNotFoundError
 from .calculation_api import install as install_calculation_routes
+
+
+def authenticated_principal(request: Request) -> Principal:
+    return request.state.principal
+
+
+AuthenticatedPrincipal = Annotated[Principal, Depends(authenticated_principal)]
+
+_IDENTITY_QUERY = {"tenant_id", "tenantId", "principal_id", "principalId", "client_id", "clientId"}
+_IDENTITY_HEADERS = {"x-tenant-id", "x-principal-id", "x-client-id"}
 
 
 class CompanyInput(BaseModel):
@@ -192,7 +217,16 @@ class ScheduleUpdate(BaseModel):
             raise ValueError('设置项不能为 null')
         return value
 
-def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None, calculation_root=None) -> FastAPI:
+def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
+               illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
+               conversation_service=None, client_credentials: ClientCredentials | None = None,
+               quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None, dividend_notices: NoticeReader | None = None,
+               calculation_root=None) -> FastAPI:
+    if not internal_api_token or is_client_token(internal_api_token):
+        raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
+    management = ManagementPrincipal()
+    management_token = f"Bearer {internal_api_token}".encode("utf-8")
+
     @asynccontextmanager
     async def lifespan(app):
         sync = getattr(schedule_service, 'sync_schedulers', None)
@@ -204,12 +238,34 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         yield
 
     app = FastAPI(lifespan=lifespan)
+    mount_dividends(app, product_service, document_service, dividend_notices or NoticeReader())
+    identity_routes = APIRouter()
+    business_routes = APIRouter()
+    # Tenant credentials can only reach routes registered with an explicit scope.
+    conversations = conversation_router(conversation_service, product_service, illustration_reader,
+                                        illustration_lookup, illustration_rate_reader, tenant_conversations)
+    tenant_routes = [("identity:read", identity_routes), ("insurance:calculate", business_routes)]
+    if crawl_access is not None:
+        from .conversation_crawl import crawl_router
+        crawl_routes = crawl_router(crawl_access)
+        tenant_routes.append(("insurance:calculate", crawl_routes))
+        app.include_router(crawl_routes)
+    if tenant_conversations is not None:
+        tenant_routes.append(("insurance:calculate", conversations))
+    business = InsuranceService(product_service, lookup=illustration_lookup, documents=document_service)
+    if quote_cases is not None:
+        mount_quote_cases(business_routes, quote_cases, business, illustration_reader,
+                          illustration_rate_reader or illustration_reader)
     started_at = time.monotonic()
     install_calculation_routes(app, calculation_root)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, error: RequestValidationError):
         return JSONResponse(status_code=400, content={"code": "validation_error", "message": "请求参数无效", "details": [{"path": ".".join(str(part) for part in issue["loc"] if part not in ("body", "path", "query")), "message": issue["msg"]} for issue in error.errors()]})
+
+    @app.exception_handler(CaseError)
+    async def quote_case_error(request: Request, error: CaseError):
+        return JSONResponse(status_code=error.status, content=error.payload)
 
     @app.exception_handler(ReviewItemNotFoundError)
     async def review_not_found(request: Request, error: ReviewItemNotFoundError):
@@ -273,13 +329,36 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
-        if request.url.path != "/health":
-            if request.headers.get("authorization") != f"Bearer {internal_api_token}":
-                return JSONResponse(
-                    status_code=401,
-                    content={"code": "unauthorized", "message": "缺少或无效的内部访问令牌"},
-                )
+        if request.method == "GET" and request.url.path == "/health":
+            return await call_next(request)
+
+        authorization = request.headers.get("authorization", "")
+        principal: Principal | None = None
+        if compare_digest(authorization.encode("utf-8"), management_token):
+            principal = management
+        elif client_credentials is not None and authorization.startswith("Bearer "):
+            principal = await asyncio.to_thread(client_credentials.resolve, authorization.removeprefix("Bearer "))
+        if principal is None:
+            return JSONResponse(
+                status_code=401,
+                content={"code": "unauthorized", "message": "缺少或无效的访问凭证"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if isinstance(principal, TenantPrincipal):
+            if _IDENTITY_QUERY.intersection(request.query_params) or _IDENTITY_HEADERS.intersection(request.headers):
+                return JSONResponse(status_code=403, content={"code": "forbidden", "message": "请求不能指定调用者身份"})
+            if not any(
+                scope in principal.scopes and any(route.matches(request.scope)[0] is Match.FULL for route in router.routes)
+                for scope, router in tenant_routes
+            ):
+                return JSONResponse(status_code=403, content={"code": "forbidden", "message": "当前凭证无权访问此接口"})
+        request.state.principal = principal
         return await call_next(request)
+
+    @identity_routes.get("/api/insurance/identity")
+    def read_identity(principal: AuthenticatedPrincipal) -> Principal:
+        return principal
 
     if refresh_scheduler is not None:
         @app.post('/api/index-refresh/check')
@@ -322,7 +401,90 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         def update_company(data: CompanyInput, company_id: int = Path(gt=0)):
             return company_service.update(company_id, data.model_dump(exclude_unset=True))
 
+    if illustration_reader is not None:
+        async def product_snapshot(product_id, reader):
+            if product_service is not None:
+                await asyncio.to_thread(product_service.get, product_id)
+            return await reader(product_id)
+
+        @app.post('/api/products/{product_id}/illustration/chat')
+        async def product_illustration_chat(data: ChatInput, product_id: int = Path(gt=0)):
+            if illustration_chat is None:
+                return JSONResponse(status_code=503, content={'message': 'Hermes 演示对话未配置'})
+            rules = await product_snapshot(product_id, illustration_reader)
+            return await asyncio.to_thread(illustration_chat, product_id, rules, data, illustration_lookup)
+
+        @business_routes.post('/api/products/{product_id}/illustration')
+        async def product_illustration(data: Conditions, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            rules = await product_snapshot(product_id, illustration_reader)
+            return illustration(product_id, rules, data, illustration_lookup)
+
+        @business_routes.post('/api/products/{product_id}/illustration/premium')
+        async def product_premium(data: RateConditions, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            rules = await product_snapshot(product_id, illustration_rate_reader or illustration_reader)
+            _, output = await asyncio.to_thread(business.calculate, product_id, calculate_premium, data, snapshot=rules)
+            return output
+
+        @business_routes.post('/api/products/{product_id}/illustration/years')
+        async def product_illustration_years(data: YearsInput, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            rules = await product_snapshot(product_id, illustration_reader)
+            _, output = await asyncio.to_thread(business.calculate, product_id, query_years, data, snapshot=rules)
+            return output
+
+        @business_routes.post('/api/products/{product_id}/illustration/full')
+        async def product_illustration_full(data: Conditions, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            rules = await product_snapshot(product_id, illustration_reader)
+            _, output = await asyncio.to_thread(business.calculate, product_id, full_illustration, data, snapshot=rules)
+            return output
+
+        @business_routes.post('/api/products/{product_id}/illustration/benefits', response_model=BenefitResult)
+        async def product_benefits(data: BenefitInput, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            snapshot = await product_snapshot(product_id, illustration_reader)
+            return await asyncio.to_thread(calculate_benefits, product_id, snapshot, data, lookup=illustration_lookup)
+
     if product_service is not None:
+        @business_routes.get('/api/insurance/products')
+        def search_insurance_products(
+            principal: AuthenticatedPrincipal,
+            query: Annotated[str, Query(min_length=1, max_length=255)],
+            limit: Annotated[int, Query(ge=1, le=200)] = 10,
+            offset: Annotated[int | None, Query(ge=0)] = None,
+            company_id: Annotated[int | None, Query(gt=0)] = None,
+            status: Literal['on_sale', 'off_sale', 'disabled', 'stopped', 'unknown'] | None = None,
+        ):
+            try:
+                items = business.search_products(query.strip(), limit=limit, offset=offset,
+                                                 company_id=company_id, status=status)
+            except InvalidProductQuery as exc:
+                return JSONResponse(status_code=400, content={'code': 'validation_error', 'message': str(exc)})
+            return {'items': items}
+
+        @business_routes.get('/api/insurance/products/{product_id}')
+        def get_insurance_product(principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            row = business.get_product(product_id)
+            return dict(product_identity(row), company_id=row.get('companyId'),
+                        category=row.get('categoryName'), integration_status=row.get('integrationStatus'))
+
+        @business_routes.get('/api/insurance/products/{product_id}/materials')
+        def diagnose_product_materials(principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
+            return business.diagnose_product_materials(product_id)
+
+        @business_routes.post('/api/insurance/products/{product_id}/materials/read')
+        async def read_product_document(data: ProductDocumentRead, principal: AuthenticatedPrincipal,
+                                        product_id: int = Path(gt=0)):
+            if document_service is None:
+                return JSONResponse(status_code=503, content={
+                    'code': 'document_storage_unavailable', 'message': '资料服务未配置。',
+                })
+            result = await business.read_product_document(product_id, data)
+            if 'error' in result:
+                status = {
+                    'document_outside_product': 404, 'document_unavailable': 404,
+                    'document_storage_unavailable': 503, 'document_parse_failed': 422,
+                }.get(result['code'], 400)
+                return JSONResponse(status_code=status, content=result)
+            return result
+
         @app.get("/api/products")
         def list_products(
             companyId: int | None = Query(default=None, gt=0),
@@ -332,7 +494,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             limit: int | None = Query(default=None, ge=1, le=200),
             offset: int | None = Query(default=None, ge=0),
             materialType: Literal['clause', 'rate_table', 'cash_value_table', 'prospectus'] | None = None,
-            materialStatus: Literal['not_run', 'not_found', 'downloaded', 'download_failed', 'attribution_pending'] | None = None,
+            materialStatus: Literal['not_run', 'not_found', 'downloaded', 'search_failed', 'download_failed', 'attribution_pending'] | None = None,
         ):
             return {"items": product_service.list(company_id=companyId, status=status, q=q, integration_status=integrationStatus, limit=limit, offset=offset, material_type=materialType, material_status=materialStatus)}
 
@@ -607,4 +769,6 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
                 task['products'] = [{'id': product['id'], 'name': product['confirmedName'] if product['confirmedName'] is not None else product['name'], 'companyName': product['companyName'], 'salesStatus': product['confirmedSalesStatus'] if product['confirmedSalesStatus'] is not None else product['salesStatus']} for product in products if product['id'] in ids]
             return task
 
+    for router in (identity_routes, business_routes, conversations):
+        app.include_router(router)
     return app
