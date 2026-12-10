@@ -620,14 +620,20 @@ def _merge(groups):
 
 def _structural_error(code, message):
     return EvalResult(CaseStatus.FAILED, message, trace={
+        "long_clause_rollout": False,
         "findings": [{"code": code, "location": "manifest", "review": False}],
     })
 
 
-def score_manifest(path, gold=None):
-    """Read retained files within the manifest directory. No application services are used."""
+def score_manifest(path, gold=None, *, candidate_manifest=None):
+    """Score a frozen manifest or an independently produced manifest with the same gold."""
     path = Path(path).resolve()
     try:
+        if candidate_manifest is not None:
+            candidate = Path(candidate_manifest).resolve()
+            if candidate == path:
+                raise ValueError("Candidate manifest must be separate from the frozen replay")
+            path = candidate
         manifest = json.loads(path.read_bytes())
         if not isinstance(manifest, Mapping) or manifest.get("schema") != _MANIFEST:
             raise ValueError("Unsupported clause manifest")
@@ -645,12 +651,13 @@ def score_manifest(path, gold=None):
             layout = clause.verified_layout()
         except (ValueError, UnicodeError) as exc:
             return _structural_error("snapshot_mismatch", str(exc))
-        return _score_manifest(path.parent, manifest, clause.identity, layout, gold)
+        return _score_manifest(path.parent, manifest, clause.identity, layout, gold,
+                               external_candidate=candidate_manifest is not None)
     except (KeyError, ValueError, TypeError, OSError) as exc:
         return _structural_error("invalid_manifest", str(exc))
 
 
-def _score_manifest(root, manifest, identity, layout, gold):
+def _score_manifest(root, manifest, identity, layout, gold, *, external_candidate):
     scoring = _DraftScore(identity, layout)
     pages = _pages(manifest["planned_pages"])
     segments = manifest["segments"]
@@ -662,6 +669,7 @@ def _score_manifest(root, manifest, identity, layout, gold):
     delivered = set()
     input_delivered = set()
     groups = defaultdict(list)
+    owners = {}
     coverage = []
     for segment in segments:
         segment_id = segment["segment_id"]
@@ -672,6 +680,7 @@ def _score_manifest(root, manifest, identity, layout, gold):
         if own_pages & planned:
             raise ValueError("Segment plans overlap; use shared references for common pages")
         planned.update(own_pages)
+        owners.update(dict.fromkeys(own_pages, segment_id))
         allowed = _segment_pages(scoring.index, segment)
         expected_input = _segment_input(identity, scoring.index, segment, allowed)
         selected = segment["selected_attempt_id"]
@@ -736,14 +745,51 @@ def _score_manifest(root, manifest, identity, layout, gold):
             scoring.flag("long_clause_gold_required", "gold", review=True)
         if len(segments) < 2 or pages != set(range(1, layout["page_count"] + 1)):
             scoring.flag("long_clause_segment_plan_incomplete", "planned_pages", review=True)
+        _check_rollout_structure(scoring, gold, owners, groups, formulas, graph)
+    gold_complete = (scoring.counts["gold_total"] > 0
+                     and scoring.counts["gold_matched"] == scoring.counts["gold_total"])
     return scoring.result(
         _rollup(list(attempts.values())), identity={key: identity[key] for key in _IDENTITY},
         segment_count=len(segments), planned_pages=sorted(pages), delivered_pages=sorted(delivered),
         model_input_delivered_pages=sorted(input_delivered),
         page_delivery_status="complete" if delivered == pages and planned == pages else "partial",
         attempts=attempts, formulas=formulas, conflicts=conflicts, coverage=coverage,
-        long_clause_rollout=long_clause and not scoring.findings,
+        candidate_source="external_candidate" if external_candidate else "frozen_replay",
+        long_clause_rollout=long_clause and external_candidate and gold_complete and not scoring.findings,
     )
+
+
+def _check_rollout_structure(scoring, gold, owners, groups, formulas, graph):
+    # Appendix-only pages may be documented in the independently reviewed gold.
+    # Any appendix responsibility listed as gold still requires a matching formula.
+    body_pages = owners.keys() - set((gold or {}).get("appendix_pages", []))
+    body_segments = {owners[page] for page in body_pages}
+    covered_segments = set()
+    formula_segments = {}
+    cross_segment_evidence = False
+    for key, formula in formulas.items():
+        position = formula.get("source_position")
+        source_page = position.get("page") if isinstance(position, Mapping) else None
+        if not _positive_id(source_page):
+            continue
+        segment_id = owners.get(source_page)
+        if not any(origin == segment_id for origin, _, _ in groups[key]):
+            continue
+        covered_segments.add(segment_id)
+        formula_segments[key] = segment_id
+        for item in formula["evidence"]:
+            page = item.get("page") if isinstance(item, Mapping) else None
+            evidence_segment = owners.get(page) if _positive_id(page) else None
+            cross_segment_evidence |= evidence_segment is not None and evidence_segment != segment_id
+    for segment_id in sorted(body_segments - covered_segments):
+        scoring.flag("long_clause_body_segment_without_formula", segment_id, review=True)
+    cross_segment_dependency = any(
+        key in formula_segments and target in formula_segments
+        and formula_segments[key] != formula_segments[target]
+        for key, targets in graph.items() for target in targets
+    )
+    if not cross_segment_evidence and not cross_segment_dependency:
+        scoring.flag("long_clause_cross_segment_structure_missing", "segments", review=True)
 
 
 def compare_replays(single_manifest, segmented_manifest, gold=None):
@@ -792,12 +838,16 @@ def register_l2_formula(registry, case_index):
     cases = []
     for entry in indexed:
         kind = entry["kind"]
-        names = {"draft": ("original", "layout", "draft", "gold"), "manifest": ("manifest", "gold"),
+        names = {"draft": ("original", "layout", "draft", "gold"),
+                 "manifest": ("manifest", "candidate_manifest", "gold"),
                  "compare": ("single", "segmented", "gold")}[kind]
         paths = {name: _local(case_index.parent, entry[name]) for name in names if name in entry}
         files = [case_index]
         for name, path in paths.items():
-            files.extend(_manifest_files(path) if name in ("manifest", "single", "segmented") else (path,))
+            if name in ("manifest", "candidate_manifest", "single", "segmented"):
+                files.extend(_manifest_files(path))
+            else:
+                files.append(path)
         cases.append(EvalCase(entry["case_id"], {"kind": kind, **{key: str(path) for key, path in paths.items()}},
                               tuple(entry.get("tags", [])), tuple(dict.fromkeys(files))))
     registry.register(
@@ -812,7 +862,7 @@ def _run_case(case, _context):
     inputs = case.inputs
     gold = json.loads(Path(inputs["gold"]).read_bytes()) if "gold" in inputs else None
     if inputs["kind"] == "manifest":
-        return score_manifest(inputs["manifest"], gold)
+        return score_manifest(inputs["manifest"], gold, candidate_manifest=inputs.get("candidate_manifest"))
     if inputs["kind"] == "compare":
         return compare_replays(inputs["single"], inputs["segmented"], gold)
     return score_draft(

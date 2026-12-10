@@ -1,0 +1,390 @@
+{
+  "identity": {
+    "product_id": 171,
+    "document_id": 684,
+    "source": "工银安盛人寿御享欣生重大疾病保险（2.0版）(43页长条款)",
+    "document_version_id": "519b2cf7719fbee7faee3dac36c5770fa40c41505372ccb679c3dd67ad604e7c",
+    "source_sha256": "1e852589a3d61377d46cb0551dc70d5c2b0868a914451811bf17b91dd2b7cfa5",
+    "layout_sha256": "a29f4579cb137ca4d18ce42fca3abfb38ca1ce3561a670f56aab8c97b6f578d3",
+    "layout_version": "document-content-v1"
+  },
+  "tier": "long_original",
+  "items": [
+    {
+      "id": "cooling_off_days",
+      "result_key": "cooling_off_days",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "cooling_off_period",
+            "days": 15
+          },
+          "dependencies": [],
+          "common_formula_bindings": [
+            {
+              "id": "event_timing",
+              "version": 1,
+              "variant": "event_window"
+            }
+          ]
+        }
+      },
+      "evidence": [
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "7893fff8ced4c2da840008bef64f7f062fe4640f2e3d8c37bccfa239a82b4a45"
+          },
+          "quote": "我们给予您 15 日的犹豫期，自您签收保险合同之日起算。"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "15日犹豫期",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "major_illness_benefit",
+      "result_key": "major_illness_benefit",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "multi_pay_major_illness",
+            "ratio": "1.0",
+            "max_times": 3,
+            "min_interval_days": 365
+          },
+          "dependencies": [],
+          "common_formula_bindings": []
+        }
+      },
+      "evidence": [
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "77a720f866f422c50e0c645adf2db9bdf84e1c7133ba1c3b71338465923af986"
+          },
+          "quote": "时本合同基本保险金额的 100%给付“重大疾病保险金”予被保险人。"
+        },
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "d41cdf35be7ce115a9b5809196e6862ba77d85fcaffa319500ee0d9cae5904f4"
+          },
+          "quote": "相隔不少于 365 天（含）。同一种重大疾病，我们仅给付一次“重大疾病保险金”。被保险人在等待期"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "重大疾病多次赔付（100%保额、累计3次、间隔365天）",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "post_first_major_cash_value_zero",
+      "result_key": "post_first_major_cash_value_zero",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "cash_value_reset_zero",
+            "trigger": "first_major_illness_paid"
+          },
+          "dependencies": [
+            {
+              "kind": "formula",
+              "result_key": "major_illness_benefit",
+              "name": "重大疾病保险金"
+            }
+          ],
+          "common_formula_bindings": []
+        }
+      },
+      "evidence": [
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "2d2355ca35853b3fb74d9c4e40d009904bd2aabc734d36115cdab1ceac5aac1d"
+          },
+          "quote": "首次“重大疾病保险金”给付后，本合同现金价值11为零。"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "首次重疾给付后现金价值为零",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "mild_illness_waiting_exclusion",
+      "result_key": "mild_illness_waiting_exclusion",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "waiting_period_exclusion",
+            "benefit": "mild_illness_benefit"
+          },
+          "dependencies": [],
+          "common_formula_bindings": []
+        }
+      },
+      "evidence": [
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "2cbadb2fe2f2ddeb8295b3fa2b20c474dfacf92e96ce728bf7fa9a2e1acd9957"
+          },
+          "quote": "在本合同有效期内，若被保险人因遭受意外伤害事故6或于等待期注 1 后因非意外伤害事故在医院7"
+        },
+        {
+          "page": 3,
+          "reference": {
+            "block_id": "690b9679ede73e7f05bc3b7405ebf5ce6505458f5a50f07199774aa05e8a1e32"
+          },
+          "quote": "保险金”。被保险人在等待期注 1 内被确诊患有轻症的，我们不承担给付“轻症保险金”责任，且本项"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "轻症等待期内免责",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "death_benefit",
+      "result_key": "death_benefit",
+      "expected": {
+        "definition": {
+          "expression": {
+            "op": "age_banded_death_benefit",
+            "attained_age_threshold": 18,
+            "below_threshold": "standard_premiums_paid",
+            "at_or_above_threshold": {
+              "op": "max",
+              "options": [
+                "standard_premiums_paid",
+                "sum_assured",
+                "cash_value"
+              ]
+            }
+          }
+        }
+      },
+      "evidence": [
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "011a4a6519f59c90968fdd69f8cb3025016877920e15e532dceb931dbdf44874"
+          },
+          "quote": "1）若被保险人于到达年龄注2满 18 周岁（不含）前身故，则我们按被保险人身故时本合同基"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "fd07386903a3fcbb4f685331aadd033d796b317efaf21fea847822c1dbca4fa5"
+          },
+          "quote": "本保险金额所对应的已交标准保险费13给付“身故保险金”；"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "b8b886f3b34f2d4477a0338191bc2d8408c3988706b7eadce0ae1ca6809f88de"
+          },
+          "quote": "2）若被保险人于到达年龄注2满 周岁（含）后身故，则我们按以下三项金额中的最大者给"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "d908ac232b993e91607c297685a10d4a017bb492ffdfba965f36fc661fc185a4"
+          },
+          "quote": "18"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "bf13a2b71346b4a7a30af848ac1eccff22bc46bb4cb9cf3687948496251c58fc"
+          },
+          "quote": "Ⅰ 被保险人身故时本合同基本保险金额所对应的已交标准保险费；"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "41765c82cf80995b77cb6057e5e045c921f1def59ebbb9f5d9b8e23d03d24f25"
+          },
+          "quote": "Ⅱ 被保险人身故时本合同的基本保险金额；"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "825964572ec74d54414494e9406de43cc0cb7141934058b611d4b03198eef972"
+          },
+          "quote": "Ⅲ 被保险人身故时本合同的现金价值。"
+        }
+      ]
+    },
+    {
+      "id": "cardiovascular_second_benefit",
+      "result_key": "cardiovascular_second_benefit",
+      "expected": {
+        "definition": {
+          "expression": {
+            "op": "ratio_of_sum_assured",
+            "ratio": "1.00",
+            "as_of": "second_diagnosis",
+            "min_years_from_first_diagnosis": 3,
+            "requires_major_illness_paid": true,
+            "requires_same_disease": true,
+            "max_total_times": 1
+          }
+        }
+      },
+      "evidence": [
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "75473f4f8c8a637e9a0e843328ccc19114e02e4a1d9c16956ef71917c2c1ce41"
+          },
+          "quote": "1、特定心脑血管疾病14二次给付保险金"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "e55ce08a7056d2a423b2fb60db1589548c09dbad362e3b53fde1f787c6a49004"
+          },
+          "quote": "在本合同有效期内，若被保险人因特定心脑血管疾病而获得我们给付的“重大疾病保险金”、且"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "12268885a66572f1a3ae9fdf71ec5f4bf44c25b0f76132a494879e4792b4080c"
+          },
+          "quote": "被保险人自该特定心脑血管疾病首次确诊之日起 3 年（含）后，在医院被专科医生再次确诊患有同种"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "7656afa920820856f6a9fc537f41989608c78b99d18c1ee4cd3e16bfd43147de"
+          },
+          "quote": "特定心脑血管疾病（无论一种或多种）、同时该特定心脑血管疾病符合本合同的定义要求，则我们按"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "a1823ff68d7e49c58267b0e6cd85872243af766e808bacd6c8f2fd641422ca4c"
+          },
+          "quote": "被保险人再次确诊时本合同基本保险金额的 100%给付“特定心脑血管疾病二次给付保险金”予被保"
+        },
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "38f4b1c894a91cce8bb3db9fbf1c13e7a2b4c8706eec1f227edb38013772a61a"
+          },
+          "quote": "险人，本项保险责任终止。"
+        }
+      ]
+    },
+    {
+      "id": "senior_major_illness_extra_benefit",
+      "result_key": "senior_major_illness_extra_benefit",
+      "expected": {
+        "definition": {
+          "expression": {
+            "op": "ratio_of_sum_assured",
+            "ratio": "0.50",
+            "as_of": "diagnosis",
+            "requires_first_major_illness": true,
+            "min_attained_age": 70,
+            "requires_after_payment_term_end": true,
+            "max_total_times": 1
+          }
+        }
+      },
+      "evidence": [
+        {
+          "page": 4,
+          "reference": {
+            "block_id": "156d7168b92135781ba99fbde6042f1c404c59b34a62b80328536d9b6e4b6636"
+          },
+          "quote": "4、重大疾病老年特别关爱金"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "7d9517eb021e14715c283b2798c9cf259d226302133f17eedabc5bb670879870"
+          },
+          "quote": "在本合同有效期内、且于交费期满日16（不含）后，若被保险人因遭受意外伤害事故或于等待期注"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "abd03a72dc6be523652153e6ab8b576c39ec70581b4aa7be59bf257c680faccd"
+          },
+          "quote": "1 后因非意外伤害事故在医院被专科医生首次确诊患有本合同定义的重大疾病（无论一种或多种）、"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "cd2f6d74fac8ef2c8dce19f31573974bad528b1e220ff3f9298b903989af309b"
+          },
+          "quote": "确诊时被保险人到达年龄注2已满 周岁（含）的，则我们在给付上述首次“重大疾病保险金”的同"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "405ce42145cc86c30985f941b3b2e0f5be85998ba7e35ab5e7d879be2b8e0252"
+          },
+          "quote": "70"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "9d20567b47e7461475e39fece8a7d5caccb877cf0f3d4be3902debf86f192aef"
+          },
+          "quote": "时，再按被保险人确诊时本合同基本保险金额的 50%给付“重大疾病老年特别关爱金”予被保险人，"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "e1140d003e69f3de511205ea045965349203ef19e1a5e9fd6b41d3acee275a87"
+          },
+          "quote": "本项保险责任终止。"
+        }
+      ]
+    },
+    {
+      "id": "waiting_period_days",
+      "result_key": "waiting_period_days",
+      "expected": {
+        "definition": {
+          "expression": {
+            "op": "waiting_period",
+            "days": 90,
+            "inclusive": true,
+            "start": "later_of_effective_or_reinstatement_date",
+            "accidental_injury_exempt": true
+          }
+        }
+      },
+      "evidence": [
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "4b5d61499b13dd306275bdec3bcfec46f42858e66b9bf496e4408a180f7c93c7"
+          },
+          "quote": "1、等待期：本合同生效日或复效日（以较迟者为准）起 90 天内（含第 90 天）为等待期。被保险人"
+        },
+        {
+          "page": 5,
+          "reference": {
+            "block_id": "13f4cc293807da4c9f1e491183b65e6ae94914de98da197ede698c24d2539f04"
+          },
+          "quote": "因遭受意外伤害事故导致的保险事故17不受等待期限制。"
+        }
+      ]
+    }
+  ]
+}

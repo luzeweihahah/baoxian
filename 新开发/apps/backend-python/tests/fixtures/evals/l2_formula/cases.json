@@ -28,5 +28,23 @@
     "tags": [
       "long_original"
     ]
+  },
+  {
+    "case_id": "long-432-ci-34p",
+    "kind": "manifest",
+    "manifest": "long-432/segmented/manifest.json",
+    "gold": "long-432/gold.json",
+    "tags": [
+      "long_original"
+    ]
+  },
+  {
+    "case_id": "long-171-ci-43p",
+    "kind": "manifest",
+    "manifest": "long-171/segmented/manifest.json",
+    "gold": "long-171/gold.json",
+    "tags": [
+      "long_original"
+    ]
   }
 ]

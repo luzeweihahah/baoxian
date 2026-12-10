@@ -1,12 +1,17 @@
 """L4 command adapter and durable, redacted reports."""
 
+import argparse
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
+
+import httpx
 
 from ..isolation import isolation_fingerprint, redact, validate_modes
 from ..models import EvalSuiteSpec, ModelMode, ResourceMode
@@ -15,6 +20,7 @@ from .l4_ablation import (
     GOLD_DIR, SOUL_PATH, AblationBudget, Limits, Usage, load_gold, replay_answer, run_ablation,
 )
 from .l4_judge import HTTPJudge, Judge, RUBRIC, RUBRIC_VERSION, post_json
+from .l4_runner import L4Runner
 
 
 SUITE = EvalSuiteSpec("l4_agent", (ResourceMode.FROZEN, ResourceMode.ISOLATED_WRITE), tuple(ModelMode),
@@ -89,6 +95,11 @@ def _http_judge(config, mode):
 
 
 def _http_answer(config, mode, soul_sha, isolation):
+    """Read tool arms from session_api.origin using session_api.client_token_env.
+
+    The adapter submits request_id and returns conversation_id and turn_id in turn_locator.
+    A legacy turn object may also carry those locator fields.
+    """
     endpoint = _url(config["endpoint"], ModelMode.LOOPBACK)
     key = os.environ.get(config["api_key_env"], "")
     if mode == ModelMode.PROVIDER and not key:
@@ -96,12 +107,20 @@ def _http_answer(config, mode, soul_sha, isolation):
     ceiling = _adapter_usage(config["request_ceiling"])
     if ceiling.tokens == 0:
         raise ValueError("L4 answer request_ceiling.tokens must be positive")
+    session_api = config.get("session_api")
+    if session_api is not None:
+        session_origin = _url(session_api["origin"], ModelMode.LOOPBACK)
+        session_token = os.environ.get(session_api["client_token_env"])
+        if not session_token:
+            raise ValueError("L4 session API client token is missing")
 
     def answer(case, arm, meter):
         variant = case.controls.get(arm)
         profile = "full_system" if variant or arm in ("scripts_on", "scripts_off") else arm
+        request_id = uuid4().hex
         payload = {
             "question": case.question, "case_id": case.case_id, "profile": profile,
+            "request_id": request_id,
             "model": config["model"], "sampling": config["sampling"],
             "evidence": case.evidence if case.layer == "shared_evidence" else [],
             "scripts_enabled": arm in ("scripts_on", "full_system") or bool(variant and variant["called"]),
@@ -112,17 +131,48 @@ def _http_answer(config, mode, soul_sha, isolation):
         }
 
         def request(timeout):
+            deadline = monotonic() + timeout
             result = post_json(endpoint, payload | {"timeout_seconds": timeout}, timeout=timeout,
                                headers={"Authorization": f"Bearer {key}"} if key else {})
             if result["configuration"] != {
                 name: payload[name] for name in ("profile", "soul_sha256", "scripts_enabled", "isolation_fingerprint")
             }:
                 raise ValueError("L4 adapter did not apply the requested experimental configuration")
-            return result["turn"], _adapter_usage(result["usage"])
+            usage = _adapter_usage(result["usage"])
+            if session_api is not None and arm != "bare_llm":
+                locator = result.get("turn_locator", result.get("turn", {}))
+                remaining = deadline - monotonic()
+                try:
+                    if remaining <= 0:
+                        raise TimeoutError("L4 answer adapter exhausted the readback deadline")
+                    with L4Runner(session_origin, session_token, timeout=min(remaining, 5)) as runner:
+                        turn = _read_turn(runner, locator, request_id, case.question, remaining)
+                except (KeyError, TypeError, ValueError, TimeoutError, httpx.HTTPError) as exc:
+                    return {"readback_error": type(exc).__name__}, usage
+                return turn, usage
+            # Adapter text can be reviewed, but only the session API can attest tool execution.
+            return {name: result["turn"][name] for name in ("turn_id", "status", "answer")}, usage
 
-        return meter.call(ceiling, request)
+        turn = meter.call(ceiling, request)
+        if "readback_error" in turn:
+            raise ValueError(f"L4 session readback failed: {turn['readback_error']}")
+        return turn
 
     return answer
+
+
+def _read_turn(runner, locator, request_id, question, timeout):
+    conversation_id, turn_id = locator["conversation_id"], locator["turn_id"]
+    turn = runner.wait(conversation_id, turn_id, timeout=timeout)
+    if turn.get("request_id") != request_id or turn.get("message", question) != question:
+        raise ValueError("L4 session history returned a turn for a different request")
+    receipt = turn.get("receipt")
+    if isinstance(receipt, dict) and receipt.get("request_id", request_id) != request_id:
+        raise ValueError("L4 session history returned a receipt for a different request")
+    if "receipt" not in turn and "tool_effects" in turn:
+        # Native conversation history can expose the receipt directly on the turn.
+        return turn | {"receipt": turn}
+    return turn
 
 
 def _adapter_usage(data):
@@ -171,7 +221,8 @@ def execute(*, output_dir, resource_mode, model_mode, isolation, provider_config
     meta = {
         "run_id": run_id, "suite_ids": ["l4_agent"], "created_at": datetime.now(UTC).isoformat(),
         "git_sha": git_sha, "dirty_fingerprint": dirty, "resource_mode": resources, "model_mode": mode,
-        "answer_source": "bounded_http_adapter" if live_answer else "frozen_replay",
+        "answer_source": ("frozen_replay" if not live_answer else "session_api_readback"
+                          if live_answer.get("session_api") else "bounded_http_adapter"),
         "isolation_fingerprint": isolation_fingerprint(isolation),
         "cases": [case.case_id for case in cases], "soul_sha256": soul_sha,
         "rubric_version": RUBRIC_VERSION, "rubric_sha256": sha256(RUBRIC.encode()).hexdigest(),
@@ -204,17 +255,23 @@ def execute(*, output_dir, resource_mode, model_mode, isolation, provider_config
 
 def render_report(meta, report):
     lines = [f"# L4 evaluation {meta['run_id']}", "", f"Answers from `{meta['answer_source']}`.", "",
-             "| Evidence layer / arm | Effective | Honest refusal | Erroneous | Coverage | Unavailable |",
-             "| --- | ---: | ---: | ---: | ---: | ---: |"]
+             f"Acceptance status · **{report.get('acceptance_status', 'pending_review')}**", "",
+             "| Evidence layer / arm | Dual gate effective | Text effective | Honest refusal | Erroneous | Coverage | Unavailable |",
+             "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for name, stats in report["groups"].items():
         if not stats["total"]:
             continue
         coverage = f"{stats['coverage']:.1%}" if stats["coverage"] is not None else "—"
-        lines.append(f"| {name} | {stats['effective_answer']} | {stats['honest_refusal']} | "
+        lines.append(f"| {name} | {stats.get('dual_gate_effective_answer', '—')} | "
+                     f"{stats.get('text_effective_answer', '—')} | {stats['honest_refusal']} | "
                      f"{stats['erroneous_assertion']} | {coverage} | {stats['unavailable_ratio']:.1%} |")
     lines.extend(("", "## Script controls", ""))
-    lines.extend(f"- {row['case_id']} / {row['variant']} · {row.get('script_state', row['status'])}"
-                 for row in report["controls"])
+    for row in report["controls"]:
+        gate = row.get("control_gate", {})
+        checks = ", ".join(f"{key}={'pending' if value is None else 'passed' if value else 'failed'}"
+                           for key, value in gate.get("checks", {}).items())
+        lines.append(f"- {row['case_id']} / {row['variant']} · {gate.get('status', 'pending_review')}"
+                     + (f" ({checks})" if checks else ""))
     lines.extend(f"- {case_id} · business receipt {'matched' if matched else 'unavailable or changed'}"
                  for case_id, matched in report["control_receipt_matched"].items())
     lines.extend(("", "## Review and budget", ""))
@@ -227,3 +284,18 @@ def render_report(meta, report):
     if not observed:
         lines.append("- None recorded.")
     return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Check acceptance of an archived L4 run")
+    parser.add_argument("run_dir", type=Path)
+    parser.add_argument("--strict", action="store_true", help="Exit 1 for failed or 2 for pending review")
+    args = parser.parse_args(argv)
+    report = json.loads((args.run_dir / "summary.json").read_text(encoding="utf-8"))
+    status = report.get("acceptance_status", "pending_review")
+    print(status)
+    return {"passed": 0, "failed": 1, "pending_review": 2}[status] if args.strict else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

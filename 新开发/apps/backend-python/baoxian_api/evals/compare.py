@@ -19,15 +19,30 @@ def _diff(base, candidate):
 
 def compare_runs(baseline_dir, candidate_dir):
     base_meta, next_meta = read_meta(baseline_dir), read_meta(candidate_dir)
-    base_rows, next_rows = read_cases(baseline_dir), read_cases(candidate_dir)
-    base, candidate = _indexed(base_rows), _indexed(next_rows)
-
     reasons = []
     for field in ("resource_mode", "model_mode", "input_fingerprint"):
         if base_meta[field] != next_meta[field]:
             reasons.append(f"{field} differs")
     if set(base_meta["suite_ids"]) != set(next_meta["suite_ids"]):
         reasons.append("suite set differs")
+    if reasons:
+        return ComparisonReport(False, "incomparable", reasons=reasons)
+
+    base_rows = read_cases(baseline_dir)
+    try:
+        next_rows = read_cases(candidate_dir)
+    except FileNotFoundError:
+        next_rows = []
+    for row in base_rows + next_rows:
+        if row["status"] == "budget_exhausted":
+            row["status"] = CaseStatus.BUDGET_EXCEEDED
+    base, candidate = _indexed(base_rows), _indexed(next_rows)
+    coverage_regressions = {
+        "/".join(key) for key, row in base.items()
+        if row["deterministic_status"] and row["status"] == CaseStatus.PASSED
+        and (key not in candidate or candidate[key]["status"] not in _JUDGED_STATUSES)
+    }
+
     if base.keys() != candidate.keys():
         reasons.append("case set differs")
     for label, meta, rows, indexed in (
@@ -37,10 +52,13 @@ def compare_runs(baseline_dir, candidate_dir):
         if len(rows) != len(indexed) or planned != indexed.keys():
             reasons.append(f"{label} case journal does not match its manifest")
     if reasons:
-        return ComparisonReport(False, "incomparable", reasons=reasons)
+        return ComparisonReport(
+            False, "regression" if coverage_regressions else "incomparable",
+            reasons=reasons, regressions=sorted(coverage_regressions),
+        )
 
     comparisons = defaultdict(list)
-    regressions, fixes, excluded = set(), set(), []
+    regressions, fixes, excluded = set(coverage_regressions), set(), []
     for key in sorted(base):
         left, right = base[key], candidate[key]
         label = "/".join(key)
@@ -71,7 +89,10 @@ def compare_runs(baseline_dir, candidate_dir):
                 fixes.add(label)
 
     if reasons:
-        return ComparisonReport(False, "incomparable", reasons=reasons)
+        return ComparisonReport(
+            False, "regression" if coverage_regressions else "incomparable",
+            reasons=reasons, regressions=sorted(coverage_regressions),
+        )
 
     metrics = {}
     for metric, pairs in sorted(comparisons.items()):

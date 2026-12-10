@@ -5,12 +5,34 @@
     "scenario": "product_intro",
     "product_category": "general",
     "title": "单品整体定位与核心特点解读",
-    "keywords": ["产品", "特点", "怎么样", "适合谁", "定位", "介绍", "亮点"],
+    "keywords": [
+      "产品",
+      "特点",
+      "怎么样",
+      "适合谁",
+      "定位",
+      "介绍",
+      "亮点"
+    ],
     "summary": "客观说明产品定位、核心责任、适用人群与主要限制",
-    "response_structure": ["产品定位与险种属性", "核心责任与结构特点", "适配人群", "主要限制或待核项", "下一步试算建议"],
+    "response_structure": [
+      "产品定位与险种属性",
+      "核心责任与结构特点",
+      "适配人群",
+      "主要限制或待核项",
+      "下一步试算建议"
+    ],
     "script_template": "{{product_name}}属于{{company_name}}旗下的{{product_category}}产品。核心关注点在于其责任结构与现金流节奏，适合有{{goal_summary}}需求的人群。在进一步决策前，建议结合具体年龄与交费期核对{{key_metrics}}。",
-    "slots": ["product_name", "company_name", "product_category", "goal_summary", "key_metrics"],
-    "compliance_warnings": ["须以已核验条款与主档信息为准，不得编造未核实卖点"]
+    "slots": [
+      "product_name",
+      "company_name",
+      "product_category",
+      "goal_summary",
+      "key_metrics"
+    ],
+    "compliance_warnings": [
+      "须以已核验条款与主档信息为准，不得编造未核实卖点"
+    ]
   },
   {
     "script_code": "INTRO_MAIN_AND_RIDER",
@@ -18,12 +40,29 @@
     "scenario": "product_intro",
     "product_category": "general",
     "title": "主险与附加险区别及搭配原则",
-    "keywords": ["主险", "附加险", "区别", "搭配", "单独投保", "组合"],
+    "keywords": [
+      "主险",
+      "附加险",
+      "区别",
+      "搭配",
+      "单独投保",
+      "组合"
+    ],
     "summary": "说明主险与附加险的合同独立性、投保依赖及费用口径",
-    "response_structure": ["主附险核心区别", "当前产品主附险归属", "搭配影响与注意事项", "下一步建议"],
+    "response_structure": [
+      "主附险核心区别",
+      "当前产品主附险归属",
+      "搭配影响与注意事项",
+      "下一步建议"
+    ],
     "script_template": "{{product_name}}在合同结构上属于{{contract_role}}。主险可独立承保，附加险通常依附主险生效且责任与费率独立核算。评估组合方案时，建议将主险与附加险的保费及责任分开列示。",
-    "slots": ["product_name", "contract_role"],
-    "compliance_warnings": ["必须明确区分主险与附加险，不得混淆两者的保费或现价口径"]
+    "slots": [
+      "product_name",
+      "contract_role"
+    ],
+    "compliance_warnings": [
+      "必须明确区分主险与附加险，不得混淆两者的保费或现价口径"
+    ]
   },
   {
     "script_code": "INTRO_SALE_STATUS",
@@ -31,12 +70,30 @@
     "scenario": "product_intro",
     "product_category": "general",
     "title": "在售与停售产品状态及老保单检视说明",
-    "keywords": ["在售", "停售", "还能买吗", "老保单", "状态", "下架"],
+    "keywords": [
+      "在售",
+      "停售",
+      "还能买吗",
+      "老保单",
+      "状态",
+      "下架"
+    ],
     "summary": "核实产品销售状态，区分新投保可行性与已投保老保单检视",
-    "response_structure": ["当前在售或停售状态", "状态依据来源", "对新投保或老保单的实际影响", "下一步建议"],
+    "response_structure": [
+      "当前在售或停售状态",
+      "状态依据来源",
+      "对新投保或老保单的实际影响",
+      "下一步建议"
+    ],
     "script_template": "根据{{source_name}}记录，{{product_name}}当前状态为{{sale_status}}。若为已持有保单检视，停售不影响原合同约定的继续履约；若计划新投保，建议查看同类型在售产品进行对照。",
-    "slots": ["source_name", "product_name", "sale_status"],
-    "compliance_warnings": ["须标明在售/停售状态的数据来源，未核实状态时不得臆断"]
+    "slots": [
+      "source_name",
+      "product_name",
+      "sale_status"
+    ],
+    "compliance_warnings": [
+      "须标明在售/停售状态的数据来源，未核实状态时不得臆断"
+    ]
   },
   {
     "script_code": "INTRO_SAVINGS_POSITIONING",
@@ -44,12 +101,29 @@
     "scenario": "product_intro",
     "product_category": "annuity",
     "title": "年金险与增额终身寿核心定位区别",
-    "keywords": ["年金险", "增额终身寿", "定位", "区别", "现金流", "传承", "储蓄"],
+    "keywords": [
+      "年金险",
+      "增额终身寿",
+      "定位",
+      "区别",
+      "现金流",
+      "传承",
+      "储蓄"
+    ],
     "summary": "对比年金险定期给付与增额终身寿现价增长的核心功能差异",
-    "response_structure": ["一句话定位差异", "现金流获取方式对比", "适用财务目标", "下一步试算建议"],
+    "response_structure": [
+      "一句话定位差异",
+      "现金流获取方式对比",
+      "适用财务目标",
+      "下一步试算建议"
+    ],
     "script_template": "年金险侧重按合同约定节点提供确定或附加分红的定期生存给付，适合养老或专款专用规划；增额终身寿侧重长期现金价值积累与身故保障，适合兼顾传承与按需减保规划。结合{{product_name}}的条款规则，可按您的资金使用节奏进一步测算。",
-    "slots": ["product_name"],
-    "compliance_warnings": ["涉及减保或领取规则时必须以对应产品条款原文为准"]
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "涉及减保或领取规则时必须以对应产品条款原文为准"
+    ]
   },
   {
     "script_code": "ILLUST_HOW_TO_READ",
@@ -57,12 +131,31 @@
     "scenario": "quote_illustration",
     "product_category": "general",
     "title": "报价与利益演示表解读框架",
-    "keywords": ["演示", "利益演示", "怎么看", "看懂", "报价", "试算", "逐年"],
+    "keywords": [
+      "演示",
+      "利益演示",
+      "怎么看",
+      "看懂",
+      "报价",
+      "试算",
+      "逐年"
+    ],
     "summary": "按投保条件、关键节点、保证与非保证分区解读演示表",
-    "response_structure": ["核对投保条件与计算基数", "核心年度节点结果", "区分保证与非保证利益", "流动性与风险提示"],
+    "response_structure": [
+      "核对投保条件与计算基数",
+      "核心年度节点结果",
+      "区分保证与非保证利益",
+      "流动性与风险提示"
+    ],
     "script_template": "看懂{{product_name}}的利益演示，第一步先核对{{insured_conditions}}与交费安排；第二步重点关注交费期满、现价接近已交保费及计划用钱年度的{{metric_summary}}；第三步严格区分合同保证部分与非保证演示部分。",
-    "slots": ["product_name", "insured_conditions", "metric_summary"],
-    "compliance_warnings": ["现金价值面向用户保留一位小数，所有演示数字必须来自工具回执"]
+    "slots": [
+      "product_name",
+      "insured_conditions",
+      "metric_summary"
+    ],
+    "compliance_warnings": [
+      "现金价值面向用户保留一位小数，所有演示数字必须来自工具回执"
+    ]
   },
   {
     "script_code": "ILLUST_KEY_TERMS",
@@ -70,12 +163,29 @@
     "scenario": "quote_illustration",
     "product_category": "general",
     "title": "已交保费基本保额与现金价值口径区分",
-    "keywords": ["现金价值", "已交保费", "基本保额", "区别", "口径", "退保金"],
+    "keywords": [
+      "现金价值",
+      "已交保费",
+      "基本保额",
+      "区别",
+      "口径",
+      "退保金"
+    ],
     "summary": "清晰界定累计已交保费、基本保险金额、现金价值和生存给付",
-    "response_structure": ["三个核心概念通俗定义", "在本产品计算中的作用", "常见误解提醒", "下一步建议"],
+    "response_structure": [
+      "三个核心概念通俗定义",
+      "在本产品计算中的作用",
+      "常见误解提醒",
+      "下一步建议"
+    ],
     "script_template": "在{{product_name}}中，累计已交保费是您实际投入的本金总额，基本保额是计算保险责任的合同基数，现金价值则是合同解除退保时可退还的金额。三者用途不同，看数时建议对照{{policy_year}}的各项分列结果。",
-    "slots": ["product_name", "policy_year"],
-    "compliance_warnings": ["严禁混淆基本保额、累计已交保费、现金价值与生存给付金额"]
+    "slots": [
+      "product_name",
+      "policy_year"
+    ],
+    "compliance_warnings": [
+      "严禁混淆基本保额、累计已交保费、现金价值与生存给付金额"
+    ]
   },
   {
     "script_code": "ILLUST_BREAKEVEN_NODE",
@@ -83,12 +193,29 @@
     "scenario": "quote_illustration",
     "product_category": "general",
     "title": "现金价值超过已交保费节点客观说明",
-    "keywords": ["回本", "现价超过已交保费", "什么时候回本", "第几年", "节点"],
+    "keywords": [
+      "回本",
+      "现价超过已交保费",
+      "什么时候回本",
+      "第几年",
+      "节点"
+    ],
     "summary": "以工具测算的年度现价与累计已交保费对比客观说明资金周期",
-    "response_structure": ["给出测算节点结论", "列明对应投保条件", "说明前期退保与长期持有差异", "下一步建议"],
+    "response_structure": [
+      "给出测算节点结论",
+      "列明对应投保条件",
+      "说明前期退保与长期持有差异",
+      "下一步建议"
+    ],
     "script_template": "在{{insured_conditions}}下，根据{{product_name}}的确定性测算，现金价值超过累计已交保费的参考节点为{{breakeven_year}}（以保证口径为准）。在此之前退保存在本金损失风险，建议匹配闲置资金周期。",
-    "slots": ["insured_conditions", "product_name", "breakeven_year"],
-    "compliance_warnings": ["严禁使用保本、稳赚等承诺性表述，必须说明对应投保条件与保证口径"]
+    "slots": [
+      "insured_conditions",
+      "product_name",
+      "breakeven_year"
+    ],
+    "compliance_warnings": [
+      "严禁使用保本、稳赚等承诺性表述，必须说明对应投保条件与保证口径"
+    ]
   },
   {
     "script_code": "ILLUST_PAYMENT_TERM",
@@ -96,12 +223,30 @@
     "scenario": "quote_illustration",
     "product_category": "general",
     "title": "不同交费期选择权衡思路",
-    "keywords": ["缴费期", "交费期", "趸交", "3年交", "5年交", "10年交", "权衡"],
+    "keywords": [
+      "缴费期",
+      "交费期",
+      "趸交",
+      "3年交",
+      "5年交",
+      "10年交",
+      "权衡"
+    ],
     "summary": "从现金流压力、现价增速与资金使用灵活性对比不同交费期",
-    "response_structure": ["不同交费期的核心差异", "同总保费下的测算对照建议", "适配人群判断", "下一步试算建议"],
+    "response_structure": [
+      "不同交费期的核心差异",
+      "同总保费下的测算对照建议",
+      "适配人群判断",
+      "下一步试算建议"
+    ],
     "script_template": "选择{{product_name}}的交费期时，短期交费（如趸交或较短期交费）通常现价积累节奏更快，适合已有存量资金；较长期交费可分散每年现金流压力，适合持续收入结余。建议在总投入一致的条件下分别试算{{payment_options}}进行直观看数。",
-    "slots": ["product_name", "payment_options"],
-    "compliance_warnings": ["具体交费期选项须以该产品可售费率维度为准"]
+    "slots": [
+      "product_name",
+      "payment_options"
+    ],
+    "compliance_warnings": [
+      "具体交费期选项须以该产品可售费率维度为准"
+    ]
   },
   {
     "script_code": "DIV_REALIZATION_GUIDE",
@@ -109,12 +254,30 @@
     "scenario": "dividend_solvency",
     "product_category": "dividend_annuity",
     "title": "分红实现率历史数据客观解读",
-    "keywords": ["分红实现率", "靠谱吗", "历史数据", "实现率", "红利", "怎么看"],
+    "keywords": [
+      "分红实现率",
+      "靠谱吗",
+      "历史数据",
+      "实现率",
+      "红利",
+      "怎么看"
+    ],
     "summary": "结合披露期次、年度与累计口径理性解读保司历史分红实现率",
-    "response_structure": ["引用已核验历史实现率数据", "注明披露机构与年度口径", "解释历史实现率与未来分配的关系", "理性看待建议"],
+    "response_structure": [
+      "引用已核验历史实现率数据",
+      "注明披露机构与年度口径",
+      "解释历史实现率与未来分配的关系",
+      "理性看待建议"
+    ],
     "script_template": "查看{{company_name}}或{{product_name}}的分红实现率时，需重点核对{{report_period}}的披露口径及样本范围。历史实现率反映过往实际分配与演示的比值，有助于评估保司经营稳健度，但不代表未来必然延续同等水平。",
-    "slots": ["company_name", "product_name", "report_period"],
-    "compliance_warnings": ["必须明确历史实现率不代表未来表现，并注明披露年度、更正版及样本分母"]
+    "slots": [
+      "company_name",
+      "product_name",
+      "report_period"
+    ],
+    "compliance_warnings": [
+      "必须明确历史实现率不代表未来表现，并注明披露年度、更正版及样本分母"
+    ]
   },
   {
     "script_code": "DIV_SOLVENCY_GUIDE",
@@ -122,12 +285,29 @@
     "scenario": "dividend_solvency",
     "product_category": "general",
     "title": "保险公司偿付能力充足率与风险综合评级解读",
-    "keywords": ["偿付能力", "充足率", "风险综合评级", "核心偿付", "综合偿付", "季报"],
+    "keywords": [
+      "偿付能力",
+      "充足率",
+      "风险综合评级",
+      "核心偿付",
+      "综合偿付",
+      "季报"
+    ],
     "summary": "说明核心/综合偿付能力充足率与风险综合评级的监管达标含义",
-    "response_structure": ["列明最新已核验季报指标", "注明披露机构与报告期次", "解释三项指标的业务含义", "综合评估建议"],
+    "response_structure": [
+      "列明最新已核验季报指标",
+      "注明披露机构与报告期次",
+      "解释三项指标的业务含义",
+      "综合评估建议"
+    ],
     "script_template": "根据{{company_name}}在{{report_period}}的公开披露，评估保司履约稳健性可同时关注核心偿付能力充足率、综合偿付能力充足率及风险综合评级。需留意若存在更正版报告，应以更正后数据为准。",
-    "slots": ["company_name", "report_period"],
-    "compliance_warnings": ["必须注明偿付能力披露期次与机构名称，优先引用已核验更正版数值"]
+    "slots": [
+      "company_name",
+      "report_period"
+    ],
+    "compliance_warnings": [
+      "必须注明偿付能力披露期次与机构名称，优先引用已核验更正版数值"
+    ]
   },
   {
     "script_code": "DIV_BONUS_TYPE",
@@ -135,12 +315,29 @@
     "scenario": "dividend_solvency",
     "product_category": "dividend_annuity",
     "title": "现金红利与增额红利机制差异说明",
-    "keywords": ["增额红利", "现金红利", "保额分红", "美式分红", "英式分红", "区别"],
+    "keywords": [
+      "增额红利",
+      "现金红利",
+      "保额分红",
+      "美式分红",
+      "英式分红",
+      "区别"
+    ],
     "summary": "对比现金红利灵活领取与增额红利复利增额及终了红利机制",
-    "response_structure": ["两类分红机制核心区别", "当前产品采用的分红方式", "对流动性与长期利益的影响", "合规提示"],
+    "response_structure": [
+      "两类分红机制核心区别",
+      "当前产品采用的分红方式",
+      "对流动性与长期利益的影响",
+      "合规提示"
+    ],
     "script_template": "{{product_name}}采用{{bonus_type}}方式。现金红利侧重每年以现金分配（可累积生息或抵交保费），灵活性较高；增额红利侧重增加有效保额并可能附带终了红利，更偏向长期持有。两类红利均属于非保证利益。",
-    "slots": ["product_name", "bonus_type"],
-    "compliance_warnings": ["必须明确现金红利与增额红利均属于非保证利益，分配水平可能为零"]
+    "slots": [
+      "product_name",
+      "bonus_type"
+    ],
+    "compliance_warnings": [
+      "必须明确现金红利与增额红利均属于非保证利益，分配水平可能为零"
+    ]
   },
   {
     "script_code": "DIV_NON_GUARANTEED",
@@ -148,12 +345,29 @@
     "scenario": "dividend_solvency",
     "product_category": "dividend_annuity",
     "title": "分红演示利益非保证属性边界说明",
-    "keywords": ["中档", "高档", "分红演示", "保证", "非保证", "确定拿到"],
+    "keywords": [
+      "中档",
+      "高档",
+      "分红演示",
+      "保证",
+      "非保证",
+      "确定拿到"
+    ],
     "summary": "明确分红演示仅为精算假设推演，实际红利取决于分红账户经营",
-    "response_structure": ["直接结论：分红部分不保证", "拆解合同保证利益与非保证演示", "说明实际分红的影响因素", "决策参考建议"],
+    "response_structure": [
+      "直接结论：分红部分不保证",
+      "拆解合同保证利益与非保证演示",
+      "说明实际分红的影响因素",
+      "决策参考建议"
+    ],
     "script_template": "{{product_name}}的演示表中，只有合同明确载明的保证利益属于合同约定保证范围；红利演示数据仅基于特定精算假设，实际分配取决于{{company_name}}分红业务的实际经营状况，在某些年度可能为零。",
-    "slots": ["product_name", "company_name"],
-    "compliance_warnings": ["严禁将分红演示表述为确定收益或承诺分配比例"]
+    "slots": [
+      "product_name",
+      "company_name"
+    ],
+    "compliance_warnings": [
+      "严禁将分红演示表述为确定收益或承诺分配比例"
+    ]
   },
   {
     "script_code": "COMP_FRAMEWORK",
@@ -161,12 +375,30 @@
     "scenario": "product_comparison",
     "product_category": "general",
     "title": "多产品客观对比核心维度框架",
-    "keywords": ["对比", "哪个更划算", "两款产品", "产品比较", "优缺点", "怎么选"],
+    "keywords": [
+      "对比",
+      "哪个更划算",
+      "两款产品",
+      "产品比较",
+      "优缺点",
+      "怎么选"
+    ],
     "summary": "从保费保额、现价节奏、责任边界、分红与保司披露五维客观对比",
-    "response_structure": ["一句话定位差异", "同条件核心维度对比表", "各自适配人群与取舍", "客观决策建议"],
+    "response_structure": [
+      "一句话定位差异",
+      "同条件核心维度对比表",
+      "各自适配人群与取舍",
+      "客观决策建议"
+    ],
     "script_template": "对比{{product_a}}与{{product_b}}时，建议在相同投保条件（{{insured_conditions}}）下，围绕责任结构、保证现价节奏、非保证红利特征及保司公开披露四个维度逐项对照，再结合您的资金期限与风险偏好做取舍。",
-    "slots": ["product_a", "product_b", "insured_conditions"],
-    "compliance_warnings": ["对比必须基于相同投保条件，不得贬低任一保司或虚构未核验优势"]
+    "slots": [
+      "product_a",
+      "product_b",
+      "insured_conditions"
+    ],
+    "compliance_warnings": [
+      "对比必须基于相同投保条件，不得贬低任一保司或虚构未核验优势"
+    ]
   },
   {
     "script_code": "COMP_MISSING_DATA",
@@ -174,12 +406,30 @@
     "scenario": "product_comparison",
     "product_category": "general",
     "title": "多产品对比存在缺失数据时的透明口径",
-    "keywords": ["缺数据", "未采集", "缺失", "对比", "数据不全", "待核"],
+    "keywords": [
+      "缺数据",
+      "未采集",
+      "缺失",
+      "对比",
+      "数据不全",
+      "待核"
+    ],
     "summary": "明确标注缺失维度与影响范围，绝不以零替代或自行估算补齐",
-    "response_structure": ["先给出已核验维度的可比结论", "明确列出缺失项与对应产品", "说明缺项对对比结论的影响", "补采或核实建议"],
+    "response_structure": [
+      "先给出已核验维度的可比结论",
+      "明确列出缺失项与对应产品",
+      "说明缺项对对比结论的影响",
+      "补采或核实建议"
+    ],
     "script_template": "在对比{{product_a}}与{{product_b}}时，已核验的维度可直接对照；但{{missing_detail}}目前尚未完成采集或核验，无法直接纳入量化比较，已按“待核/未采集”标注，绝不以零值替代。",
-    "slots": ["product_a", "product_b", "missing_detail"],
-    "compliance_warnings": ["数据缺失必须明确标注具体缺项与影响，严禁编造或以零替代"]
+    "slots": [
+      "product_a",
+      "product_b",
+      "missing_detail"
+    ],
+    "compliance_warnings": [
+      "数据缺失必须明确标注具体缺项与影响，严禁编造或以零替代"
+    ]
   },
   {
     "script_code": "COMP_SAME_CONDITION",
@@ -187,12 +437,30 @@
     "scenario": "product_comparison",
     "product_category": "general",
     "title": "不同投保条件不可直接横向对比说明",
-    "keywords": ["不同条件", "年龄不一样", "交费期不一样", "直接比", "可比性", "统一条件"],
+    "keywords": [
+      "不同条件",
+      "年龄不一样",
+      "交费期不一样",
+      "直接比",
+      "可比性",
+      "统一条件"
+    ],
     "summary": "说明年龄、性别、交费期与保费口径不一致时会导致对比失真",
-    "response_structure": ["直接指出条件差异", "解释差异对保费和现价的影响", "建议统一的基准条件", "下一步重算建议"],
+    "response_structure": [
+      "直接指出条件差异",
+      "解释差异对保费和现价的影响",
+      "建议统一的基准条件",
+      "下一步重算建议"
+    ],
     "script_template": "目前{{product_a}}与{{product_b}}在{{diff_conditions}}上存在差异，直接比较数字容易失真。建议先统一投保年龄、性别、交费期与投入口径后再进行测算对照。",
-    "slots": ["product_a", "product_b", "diff_conditions"],
-    "compliance_warnings": ["跨产品量化比较前必须核对并对齐投保条件"]
+    "slots": [
+      "product_a",
+      "product_b",
+      "diff_conditions"
+    ],
+    "compliance_warnings": [
+      "跨产品量化比较前必须核对并对齐投保条件"
+    ]
   },
   {
     "script_code": "COMP_DIVIDEND_VS_FIXED",
@@ -200,12 +468,29 @@
     "scenario": "product_comparison",
     "product_category": "dividend_annuity",
     "title": "分红险与传统固定增额险客观取舍",
-    "keywords": ["分红险", "固定", "增额险", "传统险", "怎么选", "对比"],
+    "keywords": [
+      "分红险",
+      "固定",
+      "增额险",
+      "传统险",
+      "怎么选",
+      "对比"
+    ],
     "summary": "对比保证底线确定性与浮动分红弹性之间的风险收益权衡",
-    "response_structure": ["核心机制差异", "保证底线与浮动空间对比", "不同风险偏好适配建议", "合规提醒"],
+    "response_structure": [
+      "核心机制差异",
+      "保证底线与浮动空间对比",
+      "不同风险偏好适配建议",
+      "合规提醒"
+    ],
     "script_template": "对比传统固定型产品{{fixed_product}}与分红型产品{{dividend_product}}，本质是在“更高确定性底线”与“较低保证底线加长期浮动分红潜力”之间做权衡。偏好完全确定现金流的可侧重前者，能接受分红波动并看重长期弹性的可进一步评估后者。",
-    "slots": ["fixed_product", "dividend_product"],
-    "compliance_warnings": ["不得暗示分红险必然跑赢传统固定型产品，须同时列示保证利益"]
+    "slots": [
+      "fixed_product",
+      "dividend_product"
+    ],
+    "compliance_warnings": [
+      "不得暗示分红险必然跑赢传统固定型产品，须同时列示保证利益"
+    ]
   },
   {
     "script_code": "OBJ_EARLY_SURRENDER",
@@ -213,12 +498,29 @@
     "scenario": "objection_handling",
     "product_category": "general",
     "title": "前期退保损失与流动性顾虑应答",
-    "keywords": ["前期退保", "退保亏太多", "流动性", "取不出来", "用钱", "锁定期"],
+    "keywords": [
+      "前期退保",
+      "退保亏太多",
+      "流动性",
+      "取不出来",
+      "用钱",
+      "锁定期"
+    ],
     "summary": "共情流动性顾虑，客观解释前期费用结构并给出资金分层建议",
-    "response_structure": ["共情认可流动性顾虑", "客观解释前期现价低于保费的原因", "结合工具测算节点说明持有周期", "给出资金分层与条款工具选项"],
+    "response_structure": [
+      "共情认可流动性顾虑",
+      "客观解释前期现价低于保费的原因",
+      "结合工具测算节点说明持有周期",
+      "给出资金分层与条款工具选项"
+    ],
     "script_template": "非常理解您对资金流动性的担心。长期储蓄型保险（如{{product_name}}）前期需分摊保障成本与运营费用，因此前几年退保确实可能产生较大本金损失。建议仅将中长期确定不动的闲置资金用于配置，并提前核对{{liquidity_options}}等合同条款规则。",
-    "slots": ["product_name", "liquidity_options"],
-    "compliance_warnings": ["必须如实提示前期退保损失风险，保单贷款或减保须以条款原文为准"]
+    "slots": [
+      "product_name",
+      "liquidity_options"
+    ],
+    "compliance_warnings": [
+      "必须如实提示前期退保损失风险，保单贷款或减保须以条款原文为准"
+    ]
   },
   {
     "script_code": "OBJ_COMPANY_SAFETY",
@@ -226,12 +528,29 @@
     "scenario": "objection_handling",
     "product_category": "general",
     "title": "担心保险公司倒闭与资金安全顾虑应答",
-    "keywords": ["倒闭", "破产", "安全吗", "钱拿不回来", "监管", "保险公司"],
+    "keywords": [
+      "倒闭",
+      "破产",
+      "安全吗",
+      "钱拿不回来",
+      "监管",
+      "保险公司"
+    ],
     "summary": "客观介绍人寿保单监管接管机制与保司偿付能力公开指标",
-    "response_structure": ["认可对安全性的核心关切", "说明人寿保险监管与接管制度逻辑", "引用该保司最新偿付能力披露数据", "给出理性核查建议"],
+    "response_structure": [
+      "认可对安全性的核心关切",
+      "说明人寿保险监管与接管制度逻辑",
+      "引用该保司最新偿付能力披露数据",
+      "给出理性核查建议"
+    ],
     "script_template": "关注资金安全非常必要。我国对人寿保险公司实施严格的偿付能力监管与法定接管转让机制，人寿保单依法享有专门的制度保护。具体到{{company_name}}，您可以直接核对{{report_period}}的偿付能力充足率与风险综合评级等公开指标。",
-    "slots": ["company_name", "report_period"],
-    "compliance_warnings": ["客观陈述监管机制与公开偿付指标，不得使用绝对安全、永不倒闭等违规承诺词"]
+    "slots": [
+      "company_name",
+      "report_period"
+    ],
+    "compliance_warnings": [
+      "客观陈述监管机制与公开偿付指标，不得使用绝对安全、永不倒闭等违规承诺词"
+    ]
   },
   {
     "script_code": "OBJ_VS_DEPOSIT",
@@ -239,12 +558,29 @@
     "scenario": "objection_handling",
     "product_category": "general",
     "title": "与银行存款或理财收益率对比异议应答",
-    "keywords": ["银行存款", "理财", "收益率", "不如存款", "值得买吗", "利率"],
+    "keywords": [
+      "银行存款",
+      "理财",
+      "收益率",
+      "不如存款",
+      "值得买吗",
+      "利率"
+    ],
     "summary": "区分短期高流动性工具与长期锁定合同的功能边界，不做夸大对比",
-    "response_structure": ["认可银行存款的流动性优势", "拆解金融工具的功能分工（短期灵活 vs 长期锁定）", "结合当前产品真实测算数据说明特点", "建议资产合理配置而非互相替代"],
+    "response_structure": [
+      "认可银行存款的流动性优势",
+      "拆解金融工具的功能分工（短期灵活 vs 长期锁定）",
+      "结合当前产品真实测算数据说明特点",
+      "建议资产合理配置而非互相替代"
+    ],
     "script_template": "银行存款和短期理财在流动性与短期确定性上确实有明显优势，与长期保险（如{{product_name}}）并非互相替代关系。长期保险的核心价值在于按合同条款锁定长期保障与长期现金流规则；建议结合{{key_metrics}}，在家庭资产中做好短中长期的合理搭配。",
-    "slots": ["product_name", "key_metrics"],
-    "compliance_warnings": ["严禁贬低银行存款或其他金融产品，严禁将演示收益表述为高于存款的承诺收益"]
+    "slots": [
+      "product_name",
+      "key_metrics"
+    ],
+    "compliance_warnings": [
+      "严禁贬低银行存款或其他金融产品，严禁将演示收益表述为高于存款的承诺收益"
+    ]
   },
   {
     "script_code": "OBJ_DIVIDEND_FLUCTUATION",
@@ -252,12 +588,30 @@
     "scenario": "objection_handling",
     "product_category": "dividend_annuity",
     "title": "客户担心分红实现率波动达不到演示应答",
-    "keywords": ["分红波动", "实现率波动", "达不到演示", "分红靠谱", "缩水", "担心分红"],
+    "keywords": [
+      "分红波动",
+      "实现率波动",
+      "达不到演示",
+      "分红靠谱",
+      "缩水",
+      "担心分红"
+    ],
     "summary": "坦诚确认分红波动风险，用保证底线与历史披露辅助客户理性判断",
-    "response_structure": ["坦诚认可分红不确定性", "拆解保证利益底线与浮动分红结构", "引用保司历年披露实现率与偿付数据", "给出按保守预期决策的建议"],
+    "response_structure": [
+      "坦诚认可分红不确定性",
+      "拆解保证利益底线与浮动分红结构",
+      "引用保司历年披露实现率与偿付数据",
+      "给出按保守预期决策的建议"
+    ],
     "script_template": "您的顾虑很合理，分红险的红利部分确实会随市场与经营状况波动，存在低于演示甚至为零的可能。评估{{product_name}}时，建议先看合同保证利益是否能接受，再结合{{company_name}}{{report_period}}的历史分红实现率与偿付能力做综合判断。",
-    "slots": ["product_name", "company_name", "report_period"],
-    "compliance_warnings": ["严禁承诺分红水平或暗示必然达成演示，必须提示历史实现率不代表未来"]
+    "slots": [
+      "product_name",
+      "company_name",
+      "report_period"
+    ],
+    "compliance_warnings": [
+      "严禁承诺分红水平或暗示必然达成演示，必须提示历史实现率不代表未来"
+    ]
   },
   {
     "script_code": "CLAUSE_EXCLUSION",
@@ -265,12 +619,30 @@
     "scenario": "clause_qa",
     "product_category": "general",
     "title": "免责条款与不予赔付情形核查框架",
-    "keywords": ["不赔", "免责", "责任免除", "拒赔", "除外责任", "条款"],
+    "keywords": [
+      "不赔",
+      "免责",
+      "责任免除",
+      "拒赔",
+      "除外责任",
+      "条款"
+    ],
     "summary": "严格依据条款原文列明责任免除情形及退还现金价值等后续约定",
-    "response_structure": ["直接结论与原文定位", "列明条款载明的免责情形要点", "说明触发免责后的合同处理（如退还现价）", "实操核对提醒"],
+    "response_structure": [
+      "直接结论与原文定位",
+      "列明条款载明的免责情形要点",
+      "说明触发免责后的合同处理（如退还现价）",
+      "实操核对提醒"
+    ],
     "script_template": "关于{{product_name}}不予给付的情形，应以条款原件《{{document_title}}》（{{page_ref}}）中“责任免除”章节的原文为准。触发免责时，保险公司通常不承担对应给付责任，但可能按条款约定退还合同现金价值或已交保费。",
-    "slots": ["product_name", "document_title", "page_ref"],
-    "compliance_warnings": ["免责情形必须以条款原件取证为准，未查到原文不得凭常识臆断"]
+    "slots": [
+      "product_name",
+      "document_title",
+      "page_ref"
+    ],
+    "compliance_warnings": [
+      "免责情形必须以条款原件取证为准，未查到原文不得凭常识臆断"
+    ]
   },
   {
     "script_code": "CLAUSE_WAITING_PERIOD",
@@ -278,12 +650,30 @@
     "scenario": "clause_qa",
     "product_category": "general",
     "title": "等待期时长及等待期内出险处理说明",
-    "keywords": ["等待期", "观察期", "等待期内", "多久", "出险", "意外"],
+    "keywords": [
+      "等待期",
+      "观察期",
+      "等待期内",
+      "多久",
+      "出险",
+      "意外"
+    ],
     "summary": "核查条款等待期约定，区分疾病与意外及等待期内出险的处理规则",
-    "response_structure": ["明确条款约定的等待期时长", "说明等待期内非意外出险的处理方式", "说明意外伤害是否受等待期限制", "原文来源定位"],
+    "response_structure": [
+      "明确条款约定的等待期时长",
+      "说明等待期内非意外出险的处理方式",
+      "说明意外伤害是否受等待期限制",
+      "原文来源定位"
+    ],
     "script_template": "根据{{product_name}}条款原件（{{page_ref}}），本合同对等待期的具体约定为{{waiting_rule}}。等待期内因非意外原因发生约定保险事故的，通常按条款退还已交保费或现金价值；具体例外情形请以条款原文为准。",
-    "slots": ["product_name", "page_ref", "waiting_rule"],
-    "compliance_warnings": ["等待期天数与处理规则必须以条款原件为准，不同险种差异较大"]
+    "slots": [
+      "product_name",
+      "page_ref",
+      "waiting_rule"
+    ],
+    "compliance_warnings": [
+      "等待期天数与处理规则必须以条款原件为准，不同险种差异较大"
+    ]
   },
   {
     "script_code": "CLAUSE_BENEFIT_CLAIM",
@@ -291,12 +681,31 @@
     "scenario": "clause_qa",
     "product_category": "general",
     "title": "保险金领取条件与理赔材料指引",
-    "keywords": ["领取", "理赔", "身故保险金", "满期金", "怎么领", "材料", "申请"],
+    "keywords": [
+      "领取",
+      "理赔",
+      "身故保险金",
+      "满期金",
+      "怎么领",
+      "材料",
+      "申请"
+    ],
     "summary": "依据条款明确领取前提条件、受益人规则及常规申请材料清单",
-    "response_structure": ["明确给付触发条件与计算依据", "说明申请主体与受益人规则", "列出条款要求的申请材料要点", "原文依据与核查提醒"],
+    "response_structure": [
+      "明确给付触发条件与计算依据",
+      "说明申请主体与受益人规则",
+      "列出条款要求的申请材料要点",
+      "原文依据与核查提醒"
+    ],
     "script_template": "申请领取{{product_name}}的{{benefit_name}}，需满足条款原件（{{page_ref}}）载明的触发条件。通常由受益人或被保险人提供保险合同、有效身份证件及对应证明材料；具体给付金额以合同约定及已核验计算口径为准。",
-    "slots": ["product_name", "benefit_name", "page_ref"],
-    "compliance_warnings": ["不得将正常情景演示等同于实际理赔审核结论，须以条款及理赔材料核定为准"]
+    "slots": [
+      "product_name",
+      "benefit_name",
+      "page_ref"
+    ],
+    "compliance_warnings": [
+      "不得将正常情景演示等同于实际理赔审核结论，须以条款及理赔材料核定为准"
+    ]
   },
   {
     "script_code": "CLAUSE_COOLING_OFF",
@@ -304,11 +713,1336 @@
     "scenario": "clause_qa",
     "product_category": "general",
     "title": "犹豫期退保与正常退保规则区别",
-    "keywords": ["犹豫期", "退保", "撤单", "无损退保", "工本费", "解除合同"],
+    "keywords": [
+      "犹豫期",
+      "退保",
+      "撤单",
+      "无损退保",
+      "工本费",
+      "解除合同"
+    ],
     "summary": "对比犹豫期内全额退还已交保费与犹豫期后仅退还现金价值的差异",
-    "response_structure": ["直接区分犹豫期退保与正常退保", "引用本产品条款的犹豫期天数", "说明各自退还金额口径", "实操提醒"],
+    "response_structure": [
+      "直接区分犹豫期退保与正常退保",
+      "引用本产品条款的犹豫期天数",
+      "说明各自退还金额口径",
+      "实操提醒"
+    ],
     "script_template": "根据{{product_name}}条款原件（{{page_ref}}），在签收合同次日起的犹豫期内申请解除合同，通常无息退还已交保费（部分条款可能扣除少量工本费）；超过犹豫期后解除合同则退还当时对应的现金价值，前期可能存在损失。",
-    "slots": ["product_name", "page_ref"],
-    "compliance_warnings": ["犹豫期具体天数及起算时点必须以条款原件为准"]
+    "slots": [
+      "product_name",
+      "page_ref"
+    ],
+    "compliance_warnings": [
+      "犹豫期具体天数及起算时点必须以条款原件为准"
+    ]
+  },
+  {
+    "script_code": "INTRO_FAMILY_ORDER",
+    "version": 1,
+    "scenario": "product_intro",
+    "product_category": "general",
+    "title": "家庭保险配置黄金顺序与四大险种分工",
+    "keywords": [
+      "家庭配置",
+      "配置顺序",
+      "先大人后小孩",
+      "经济支柱",
+      "全家",
+      "怎么配",
+      "基础保障"
+    ],
+    "summary": "按先大人后小孩、先经济支柱后其他、先保障后理财原则说明医疗/重疾/意外/定寿分工",
+    "response_structure": [
+      "家庭投保核心排序原则",
+      "四大基础险种各自分工",
+      "常见配置误区提醒",
+      "下一步按家庭预算测算"
+    ],
+    "script_template": "家庭配置保险建议遵循“先大人后小孩、先经济支柱后其他、先保障后理财”的顺序。百万医疗险负责大病住院报销，重疾险用于确诊后弥补收入中断与康复开销，意外险覆盖日常意外医疗与伤残，定期寿险为家庭责任兜底。结合{{family_profile}}，我们可以先梳理基础保障缺口再看{{product_name}}的适配度。",
+    "slots": [
+      "family_profile",
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "须结合家庭实际收支与负债情况规划，不得诱导超预算投保"
+    ]
+  },
+  {
+    "script_code": "INTRO_CI_POSITIONING",
+    "version": 1,
+    "scenario": "product_intro",
+    "product_category": "critical_illness",
+    "title": "重疾险确诊即赔定位与收入损失补偿作用",
+    "keywords": [
+      "重疾险",
+      "重大疾病",
+      "给付型",
+      "收入损失",
+      "康复费",
+      "确诊即赔",
+      "有什么用"
+    ],
+    "summary": "用通俗视角说明重疾险定额给付属性，解决大病后的收入中断与康复期生活费问题",
+    "response_structure": [
+      "一句话说明重疾险作用",
+      "为什么是收入补偿险",
+      "保额与责任关注要点",
+      "下一步核对条款与报价"
+    ],
+    "script_template": "{{product_name}}属于给付型重疾险，核心价值在于达到合同约定的疾病状态后按约定保额一次性给付保险金，用于弥补治疗和康复期间的收入中断、房贷及日常家庭开支。评估时建议重点关注{{coverage_summary}}以及重疾、中症、轻症的赔付条件。",
+    "slots": [
+      "product_name",
+      "coverage_summary"
+    ],
+    "compliance_warnings": [
+      "重疾理赔须满足合同约定的疾病定义、等待期及状态条件，不得夸大为“所有病确诊就赔”"
+    ]
+  },
+  {
+    "script_code": "INTRO_MEDICAL_GUARANTEED_RENEWAL",
+    "version": 1,
+    "scenario": "product_intro",
+    "product_category": "medical",
+    "title": "百万医疗险报销定位与长期保证续保机制",
+    "keywords": [
+      "百万医疗险",
+      "保证续保",
+      "医疗险",
+      "报销型",
+      "住院报销",
+      "续保条件",
+      "长期医疗"
+    ],
+    "summary": "解释百万医疗险凭发票报销机制以及长期保证续保期间不因理赔或停售单独拒保的核心价值",
+    "response_structure": [
+      "报销型医疗险定位",
+      "保证续保期间的实际保障",
+      "续保期满后的注意事项",
+      "下一步核对条款细节"
+    ],
+    "script_template": "{{product_name}}属于费用报销型医疗险，主要解决大病住院产生的高额医疗账单问题。若合同明确约定{{renewal_period}}保证续保，则在保证续保期间内不因历史理赔或产品停售而单独拒绝续保。投保前建议一并核对免赔额、医保内外报销范围及外购药责任。",
+    "slots": [
+      "product_name",
+      "renewal_period"
+    ],
+    "compliance_warnings": [
+      "保证续保期限、费率可调规则及期满续保条件必须以合同条款原文为准"
+    ]
+  },
+  {
+    "script_code": "INTRO_ELDERLY_PLAN",
+    "version": 1,
+    "scenario": "product_intro",
+    "product_category": "general",
+    "title": "老人保险配置难点与务实替代方案",
+    "keywords": [
+      "老人",
+      "父母",
+      "年纪大",
+      "保费倒挂",
+      "防癌险",
+      "惠民保",
+      "意外险"
+    ],
+    "summary": "说明高龄投保面临的保费倒挂与健康告知门槛，给出意外险+防癌医疗+惠民保的务实思路",
+    "response_structure": [
+      "老人买保险的两大现实难点",
+      "务实配置优先级",
+      "不同健康状况的备选路径",
+      "下一步按父母年龄与病史筛选"
+    ],
+    "script_template": "给{{insured_age_group}}长辈配保险主要面临保费倒挂和健康告知严格两个现实门槛。通常优先考虑核保宽松的老人意外险（关注意外医疗与骨折保障），再结合健康状况评估百万医疗险或防癌医疗险，若三高及慢性病较多，可用当地惠民保做好基础兜底。",
+    "slots": [
+      "insured_age_group"
+    ],
+    "compliance_warnings": [
+      "须核对投保年龄上限与健康告知原文，不得承诺带病必保"
+    ]
+  },
+  {
+    "script_code": "INTRO_CHILD_PLAN",
+    "version": 1,
+    "scenario": "product_intro",
+    "product_category": "general",
+    "title": "少儿保险配置顺序与高发责任关注点",
+    "keywords": [
+      "少儿",
+      "孩子",
+      "宝宝",
+      "儿童",
+      "少儿重疾",
+      "教育金",
+      "少儿医保"
+    ],
+    "summary": "强调先配齐少儿医保与基础健康意外保障，再考虑教育金规划，并提示少儿特定疾病保障",
+    "response_structure": [
+      "少儿保障优先级",
+      "少儿重疾/医疗/意外分工",
+      "先保障后教育金原则",
+      "未成年人身故限额提醒"
+    ],
+    "script_template": "给孩子配置保险应先办好少儿医保，再依次配齐少儿重疾险（重点看少儿特定及罕见疾病责任）、百万医疗险和少儿意外险，预算充裕后再考虑教育金等长期储蓄规划。针对{{product_name}}，可结合孩子当前年龄核对{{benefit_highlights}}及投保人豁免选项。",
+    "slots": [
+      "product_name",
+      "benefit_highlights"
+    ],
+    "compliance_warnings": [
+      "不得建议为未成年人配置高额身故寿险，须遵守监管身故保额限额规定"
+    ]
+  },
+  {
+    "script_code": "INTRO_WHOLE_LIFE_GROWTH_RATE",
+    "version": 1,
+    "scenario": "product_intro",
+    "product_category": "whole_life",
+    "title": "增额终身寿保额增长率与实际收益率口径辨析",
+    "keywords": [
+      "增额终身寿",
+      "保额增长率",
+      "有效保额",
+      "复利",
+      "实际收益率",
+      "误区",
+      "现金价值"
+    ],
+    "summary": "澄清合同约定的有效保额增长率不等于现金价值实际投资收益率（IRR）",
+    "response_structure": [
+      "一句话澄清核心误区",
+      "保额增长率与现金价值的区别",
+      "如何正确看实际回报",
+      "下一步按年度测算现价"
+    ],
+    "script_template": "评估{{product_name}}等增额终身寿险时，需要特别注意：合同中写明的有效保额递增比例是“保额增长率”，并不等同于您退保或减保时能拿到的实际年化收益率。真实资金回报应以合同现金价值表对应的各年度{{cash_value_metrics}}及测算口径为准。",
+    "slots": [
+      "product_name",
+      "cash_value_metrics"
+    ],
+    "compliance_warnings": [
+      "严禁将保额递增比例表述为保证投资收益率或与银行存款利率直接划等号"
+    ]
+  },
+  {
+    "script_code": "ILLUST_IRR_GUIDE",
+    "version": 1,
+    "scenario": "quote_illustration",
+    "product_category": "whole_life",
+    "title": "内部收益率IRR衡量储蓄险长期真实回报说明",
+    "keywords": [
+      "IRR",
+      "内部收益率",
+      "真实收益",
+      "年化",
+      "复利",
+      "收益率怎么算",
+      "储蓄险"
+    ],
+    "summary": "说明为何需要结合交费节奏和现金价值表计算IRR，而非轻信单利或宣传口径",
+    "response_structure": [
+      "IRR是什么及为什么重要",
+      "不同持有年限下的IRR变化规律",
+      "区分保证IRR与演示IRR",
+      "下一步按具体年度核算"
+    ],
+    "script_template": "衡量{{product_name}}这类长期储蓄型保单的真实资金效率，建议对照合同现金价值表测算不同持有年度的内部收益率（IRR）。由于保单前期费用扣除较多，短期退保可能存在本金损失，持有时间越长现金流效率才逐步显现。具体数值须基于{{insured_conditions}}下的工具演示结果。",
+    "slots": [
+      "product_name",
+      "insured_conditions"
+    ],
+    "compliance_warnings": [
+      "任何IRR或演示收益必须区分保证利益与非保证演示，不得自行心算编造数值"
+    ]
+  },
+  {
+    "script_code": "ILLUST_PARTIAL_SURRENDER_RULES",
+    "version": 1,
+    "scenario": "quote_illustration",
+    "product_category": "whole_life",
+    "title": "增额终身寿减保（部分退保）规则与限制说明",
+    "keywords": [
+      "减保",
+      "部分退保",
+      "取钱",
+      "灵活领取",
+      "减保比例",
+      "减保规则",
+      "写进合同"
+    ],
+    "summary": "解释减保本质是部分退保，核对年度比例上限、计算基数及减保后现价与保额同步下降",
+    "response_structure": [
+      "减保的本质定义",
+      "三大核心核对项（写入合同/比例上限/计算基数）",
+      "减保对后续现价与保障的影响",
+      "下一步查阅条款原文"
+    ],
+    "script_template": "减保本质上是按比例减少基本保额并领取对应现金价值的“部分退保”。查看{{product_name}}的减保灵活性时，务必以条款原文核对三点：减保规则是否写入合同、每保单年度减保上限（{{reduction_limit}}）以及计算基数口径。减保后剩余现金价值与身故保障也会按比例同步减少。",
+    "slots": [
+      "product_name",
+      "reduction_limit"
+    ],
+    "compliance_warnings": [
+      "减保限制与等待年限必须严格引用该产品条款原文，不得口头承诺“随时无限制领取”"
+    ]
+  },
+  {
+    "script_code": "ILLUST_POLICY_LOAN_GUIDE",
+    "version": 1,
+    "scenario": "quote_illustration",
+    "product_category": "general",
+    "title": "保单贷款应急周转机制与风险提示",
+    "keywords": [
+      "保单贷款",
+      "借款",
+      "周转",
+      "急用钱",
+      "贷款比例",
+      "利息",
+      "失效"
+    ],
+    "summary": "说明不破坏保单结构的前提下申请保单质押贷款的比例、期限及本息超现价中止风险",
+    "response_structure": [
+      "保单贷款适用场景",
+      "可贷比例与常见期限口径",
+      "利息与效力中止风险提醒",
+      "与减保/退保的区别"
+    ],
+    "script_template": "若持有{{product_name}}期间短期急需资金周转但不想退保，可按条款约定申请保单贷款，最高可贷比例与期限以合同约定（{{loan_terms}}）为准。贷款期间保单主要保障通常仍按条款有效，但须按时归还本息，一旦欠款本息超过保单现金价值，合同将面临效力中止风险。",
+    "slots": [
+      "product_name",
+      "loan_terms"
+    ],
+    "compliance_warnings": [
+      "贷款比例、利率确定方式及最长期限必须以该产品条款与保司公告为准"
+    ]
+  },
+  {
+    "script_code": "ILLUST_CI_TERM_VS_LIFETIME",
+    "version": 1,
+    "scenario": "quote_illustration",
+    "product_category": "critical_illness",
+    "title": "重疾险保定期与保终身预算保额权衡指南",
+    "keywords": [
+      "保定期",
+      "保终身",
+      "保至70岁",
+      "保30年",
+      "重疾保额",
+      "预算有限",
+      "怎么选"
+    ],
+    "summary": "说明预算有限时优先做足保额（先保定期覆盖家庭责任高发期），预算充足再选保终身",
+    "response_structure": [
+      "核心原则：先保额后期限",
+      "保定期与保终身的适用人群",
+      "不同期限对保费和现价的影响",
+      "下一步同保额双方案试算"
+    ],
+    "script_template": "选择{{product_name}}的保障期限时，核心原则是“先做足保额，再拉长期限”。如果当前预算偏紧，优先选择覆盖收入责任关键期的定期方案把保额买够；若预算充裕且希望覆盖高龄重疾风险，再考虑保终身方案。我们可以按{{insured_conditions}}为您并列试算两档保费差异。",
+    "slots": [
+      "product_name",
+      "insured_conditions"
+    ],
+    "compliance_warnings": [
+      "两档方案的保费与责任差异须通过实际试算结果展示，不得主观估价"
+    ]
+  },
+  {
+    "script_code": "ILLUST_DEDUCTIBLE_AND_REIMBURSEMENT",
+    "version": 1,
+    "scenario": "quote_illustration",
+    "product_category": "medical",
+    "title": "百万医疗险免赔额与社保内外报销口径说明",
+    "keywords": [
+      "免赔额",
+      "社保",
+      "医保内外",
+      "报销比例",
+      "自费药",
+      "公费医疗",
+      "垫付"
+    ],
+    "summary": "说明免赔额起付线、经社保结算与未经社保结算的报销比例差异以及社保外用药覆盖",
+    "response_structure": [
+      "免赔额怎么起作用",
+      "是否经社保结算对报销比例的影响",
+      "社保内与社保外费用的核对要点",
+      "下一步核查条款原文"
+    ],
+    "script_template": "看懂{{product_name}}的报销口径，重点核对三项：一是年度免赔额（{{deductible_rule}}）及是否支持家庭共享或重疾免赔；二是住院费用是否区分医保目录内外；三是有社保身份投保但未经社保结算时的给付比例下调规则。具体以条款责任与费用补偿约定为准。",
+    "slots": [
+      "product_name",
+      "deductible_rule"
+    ],
+    "compliance_warnings": [
+      "免赔额金额与报销比例必须严格引用对应产品条款原文，不得套用其他产品口径"
+    ]
+  },
+  {
+    "script_code": "ILLUST_WAIVER_PREMIUM_VALUE",
+    "version": 1,
+    "scenario": "quote_illustration",
+    "product_category": "general",
+    "title": "投保人豁免与被保险人豁免功能及适用场景",
+    "keywords": [
+      "豁免",
+      "投保人豁免",
+      "被保人豁免",
+      "夫妻互保",
+      "不用交保费",
+      "保费豁免"
+    ],
+    "summary": "解释交费期内触发约定风险后免交后续保费且保障继续有效的机制，说明少儿险与夫妻互保价值",
+    "response_structure": [
+      "保费豁免的通俗含义",
+      "被保人豁免与投保人豁免的区别",
+      "最值得附加的两类家庭场景",
+      "核保与额外保费提示"
+    ],
+    "script_template": "保费豁免是指在交费期间内，若约定的对象发生合同列明的重疾、轻中症、身故或全残等情况，后续未交保费可予以免除且保单保障继续有效。给孩子买长期险或夫妻互保时，附加投保人豁免能防范大人失能导致保单断交的风险。需注意投保人豁免通常需要投保人同步通过健康告知，且以{{product_name}}条款约定为准。",
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "豁免触发条件与是否需额外加费须以具体条款和附加险费率为准"
+    ]
+  },
+  {
+    "script_code": "DIV_SOLVENCY_NOT_GUARANTEE",
+    "version": 1,
+    "scenario": "dividend_solvency",
+    "product_category": "dividend_annuity",
+    "title": "偿付能力高与分红非保证的逻辑边界说明",
+    "keywords": [
+      "偿付能力",
+      "分红有保证吗",
+      "偿付和分红",
+      "履约安全",
+      "可分配盈余",
+      "非保证"
+    ],
+    "summary": "明确偿付能力衡量资本充足与履约安全性，不能直接推导出分红一定能发或发多少",
+    "response_structure": [
+      "核心结论：偿付高不等于分红确定",
+      "偿付能力与分红来源的两套逻辑",
+      "当前查到的已披露偿付与红利口径",
+      "缺项与风险提示"
+    ],
+    "script_template": "{{company_name}}披露的偿付能力指标（{{solvency_summary}}）反映的是公司资本充足与履约安全垫，但并不能推导出分红一定按演示水平发放。分红属于非保证利益，取决于分红账户实际经营盈余与分配政策，评估历史兑现情况应单独查看年度分红实现率披露（{{dividend_status}}）。",
+    "slots": [
+      "company_name",
+      "solvency_summary",
+      "dividend_status"
+    ],
+    "compliance_warnings": [
+      "严禁由高偿付能力推导出分红确定发放或高收益结论，缺红利数据时必须明确指出缺项"
+    ]
+  },
+  {
+    "script_code": "DIV_REALIZATION_DROP_CONTEXT",
+    "version": 1,
+    "scenario": "dividend_solvency",
+    "product_category": "dividend_annuity",
+    "title": "客观看待分红实现率下调与长期波动背景",
+    "keywords": [
+      "实现率下调",
+      "限高",
+      "分红下降",
+      "为什么降了",
+      "投资收益",
+      "波动"
+    ],
+    "summary": "客观解释利率环境、投资表现与监管审慎要求下分红实现率阶段性波动的成因",
+    "response_structure": [
+      "客观呈现查到的历年实现率变化",
+      "影响分红实现率的常见外部与经营因素",
+      "避免只看单一年份下结论",
+      "结合保证利益做底线评估"
+    ],
+    "script_template": "从{{company_name}}已披露的{{period_range}}分红实现率记录来看，年度之间出现波动或阶段性回落属于分红险的正常特征，受宏观利率环境、投资收益率表现及审慎分配政策共同影响。评估{{product_name}}时，建议同时看多年度趋势与合同保证利益底线，不因单年高低过度乐观或悲观。",
+    "slots": [
+      "company_name",
+      "period_range",
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "历史披露数据必须标明具体年度和样本范围，不得预测未来监管政策或分红反弹"
+    ]
+  },
+  {
+    "script_code": "DIV_SMOOTHING_MECHANISM",
+    "version": 1,
+    "scenario": "dividend_solvency",
+    "product_category": "dividend_annuity",
+    "title": "分红险平滑机制与可分配盈余来源科普",
+    "keywords": [
+      "平滑机制",
+      "特别储备",
+      "可分配盈余",
+      "死差",
+      "利差",
+      "费差",
+      "红利来源"
+    ],
+    "summary": "通俗说明分红来源（利差/死差/费差）及公司通过平滑机制调节不同年份波动的逻辑",
+    "response_structure": [
+      "分红的钱从哪里来",
+      "什么是分红平滑机制",
+      "平滑机制的边界（并非保证）",
+      "下一步查阅保司实际披露"
+    ],
+    "script_template": "分红险的红利来源于分红业务账户实际经营产生的可分配盈余，通常包括投资收益差异、费用差异等；保险公司一般会运用平滑机制，在经营较好的年份留存部分盈余、在波动年份适度调节，以缓解年度间的大幅起伏。但平滑机制本身并不构成收益保证，具体仍以{{company_name}}历年实际公告为准。",
+    "slots": [
+      "company_name"
+    ],
+    "compliance_warnings": [
+      "不得将平滑机制解释为确定兑付或保底承诺"
+    ]
+  },
+  {
+    "script_code": "DIV_CORRECTED_REPORT_PRIORITY",
+    "version": 1,
+    "scenario": "dividend_solvency",
+    "product_category": "general",
+    "title": "偿付能力与红利披露更正版口径核对说明",
+    "keywords": [
+      "更正版",
+      "修订版",
+      "口径不一",
+      "两个版本",
+      "以哪个为准",
+      "公告修订"
+    ],
+    "summary": "当官网披露存在原版与更正版时，明确以最新更正版为准并注明期次与覆盖关系",
+    "response_structure": [
+      "明确采用更正版数值",
+      "标明披露机构、期次与版本号",
+      "提示勿与旧版数据混用",
+      "如需核对可回查原件"
+    ],
+    "script_template": "{{company_name}}针对{{report_period}}发布了更正版公开披露，以下数值均以更正版为准（{{corrected_metrics}}）。若您此前看到过更正前的版本，请以更正版口径覆盖，避免把两个版本的数字混在一起对比。",
+    "slots": [
+      "company_name",
+      "report_period",
+      "corrected_metrics"
+    ],
+    "compliance_warnings": [
+      "必须明确标注“更正版”及具体机构和报告期，严禁遗漏更正口径或混用旧值"
+    ]
+  },
+  {
+    "script_code": "DIV_SERIES_HISTORICAL_REFERENCE",
+    "version": 1,
+    "scenario": "dividend_solvency",
+    "product_category": "dividend_annuity",
+    "title": "新上市分红产品参考同系列历史版次披露边界",
+    "keywords": [
+      "新款分红",
+      "没满一年",
+      "同系列",
+      "历史版次",
+      "旧版实现率",
+      "还没披露"
+    ],
+    "summary": "说明新上市产品尚未满完整披露年度时，可参考同公司同系列旧版记录但不能直接等同",
+    "response_structure": [
+      "明确当前版次暂无适用披露",
+      "说明同系列旧版历史记录的参考价值",
+      "强调版次差异不可直接套用",
+      "下一步核对条款差异"
+    ],
+    "script_template": "{{product_name}}当前版次尚未查到适用的年度分红实现率记录。作为背景参考，可查看{{company_name}}同系列过往版次（{{series_editions}}）的历史披露表现；但需明确，旧版历史实现率仅反映过去年度与旧版产品的兑现情况，不能直接等同于当前新版产品的未来分红表现。",
+    "slots": [
+      "product_name",
+      "company_name",
+      "series_editions"
+    ],
+    "compliance_warnings": [
+      "严禁把旧版次的实现率直接说成当前新版产品的实际实现率"
+    ]
+  },
+  {
+    "script_code": "DIV_SURPLUS_AND_INVESTMENT",
+    "version": 1,
+    "scenario": "dividend_solvency",
+    "product_category": "dividend_annuity",
+    "title": "分红险固浮结合结构的分层评估思路",
+    "keywords": [
+      "固浮结合",
+      "保证利益",
+      "浮动红利",
+      "下限",
+      "分红险怎么评",
+      "底线"
+    ],
+    "summary": "引导用户先看合同保证利益下限是否可接受，再把浮动红利作为向上弹性而非必得前提",
+    "response_structure": [
+      "第一层：看合同保证利益下限",
+      "第二层：看历史红利实现率与保司稳健度",
+      "第三层：结合资金期限与流动性需求",
+      "下一步试算保证与演示对比"
+    ],
+    "script_template": "评估{{product_name}}这类“固浮结合”的分红险，建议分两步看：先看纯保证利益（不含任何红利）在目标年度的{{guaranteed_summary}}是否能接受；再把浮动红利视为潜在向上弹性，结合{{company_name}}的历史实现率与偿付能力综合判断，不以红利全额兑现作为唯一决策前提。",
+    "slots": [
+      "product_name",
+      "guaranteed_summary",
+      "company_name"
+    ],
+    "compliance_warnings": [
+      "保证利益与浮动红利演示必须严格分列，不得合并成单一承诺数字"
+    ]
+  },
+  {
+    "script_code": "COMP_CI_VS_MEDICAL",
+    "version": 1,
+    "scenario": "product_comparison",
+    "product_category": "critical_illness",
+    "title": "百万医疗险与重疾险功能互补对比",
+    "keywords": [
+      "医疗险和重疾险",
+      "有医疗险还要重疾吗",
+      "智商税",
+      "报销和给付",
+      "收入补偿",
+      "互补"
+    ],
+    "summary": "清晰区分医疗险“报销看病账单”与重疾险“确诊给付弥补收入中断”，说明两者互补而非替代",
+    "response_structure": [
+      "直接回应：两者解决不同问题",
+      "百万医疗险解决“看得起病”",
+      "重疾险解决“病后生活不崩塌”",
+      "不同预算下的配置建议"
+    ],
+    "script_template": "百万医疗险和重疾险并不是重复购买，而是功能互补：百万医疗险属于报销型，凭住院发票报销高额医疗费，解决“看得起病”的问题；重疾险属于给付型，达到合同约定条件后直接给付一笔现金，用来弥补生病停工期间的收入损失、房贷和康复营养开支。若预算有限可先配齐百万医疗险，预算允许时再搭配{{product_name}}等重疾险形成完整防护。",
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "不得贬低任一险种，须结合客户实际预算给出客观配置建议"
+    ]
+  },
+  {
+    "script_code": "COMP_MEDICAL_OUTPATIENT_DRUG",
+    "version": 1,
+    "scenario": "product_comparison",
+    "product_category": "medical",
+    "title": "百万医疗险核心差异对比：外购药续保与就医服务",
+    "keywords": [
+      "百万医疗对比",
+      "外购药",
+      "院外特药",
+      "直付",
+      "续保对比",
+      "特需",
+      "怎么挑医疗险"
+    ],
+    "summary": "从保证续保期限、外购药清单与报销比例、免赔额规则及就医直付服务四维对比医疗险",
+    "response_structure": [
+      "第一看保证续保期限与稳定性",
+      "第二看院外特药/外购药责任与清单",
+      "第三看免赔额与医保内外报销口径",
+      "第四看增值服务与核保宽松度"
+    ],
+    "script_template": "对比{{product_a}}和{{product_b}}等百万医疗险，建议重点核对四个核心维度：1. 保证续保年限及期满续保规则；2. 是否包含院外特定药品费用（外购药）责任、清单范围及院外直付服务；3. 免赔额及未经社保结算的报销比例；4. 健康告知宽严度。具体差异以两款产品的条款原文为准。",
+    "slots": [
+      "product_a",
+      "product_b"
+    ],
+    "compliance_warnings": [
+      "外购药清单与保证续保条件须逐款核对合同原文，未核实项须标明待核"
+    ]
+  },
+  {
+    "script_code": "COMP_CI_SINGLE_VS_MULTI",
+    "version": 1,
+    "scenario": "product_comparison",
+    "product_category": "critical_illness",
+    "title": "重疾险单次赔付与多次赔付（分组与间隔）对比",
+    "keywords": [
+      "单次赔付",
+      "多次赔付",
+      "重疾分组",
+      "不分组",
+      "间隔期",
+      "恶性肿瘤二次"
+    ],
+    "summary": "说明单次重疾性价比高、多次重疾需看分组是否合理与间隔期要求，避免只看赔付次数",
+    "response_structure": [
+      "核心差异一句话概括",
+      "多次赔付必看的两项细节（分组与间隔期）",
+      "保费差价与预算权衡",
+      "下一步对照两款条款"
+    ],
+    "script_template": "对比单次赔付与多次赔付重疾险时，不要只看“能赔几次”，更要看条款里的两个关键细节：一是多次赔付是否对高发疾病进行分组（如恶性肿瘤是否单独分组或不分组）；二是相邻两次重疾确诊的间隔期要求（{{interval_rule}}）。预算有限时优先买高单次保额，预算充裕且看重长期多重风险再考虑多次赔付方案。",
+    "slots": [
+      "interval_rule"
+    ],
+    "compliance_warnings": [
+      "分组规则、赔付次数与间隔天数必须严格以具体产品条款为准"
+    ]
+  },
+  {
+    "script_code": "COMP_AGENT_VS_BROKER",
+    "version": 1,
+    "scenario": "product_comparison",
+    "product_category": "general",
+    "title": "保险代理人与保险经纪人角色差异与客观选品方式",
+    "keywords": [
+      "代理人",
+      "经纪人",
+      "区别",
+      "哪家好",
+      "官方买还是经纪人买",
+      "理赔一样吗"
+    ],
+    "summary": "客观说明代理人代表单一保司、经纪人可跨司对比，且无论渠道保单均由承保公司出具并履约",
+    "response_structure": [
+      "代理人与经纪人的角色区别",
+      "保单效力与理赔归属事实",
+      "如何做跨公司客观对比",
+      "下一步建议"
+    ],
+    "script_template": "保险代理人通常代理特定保险公司的产品，而保险经纪人基于客户需求对接多家保险公司做跨司对比与协助服务。需要明确的是，无论通过哪种合规渠道投保，保险合同均由承保的保险公司出具并承担理赔责任，选品核心依然是回归条款责任、费率与自身健康和财务匹配度。",
+    "slots": [],
+    "compliance_warnings": [
+      "保持中立客观，不得贬低任何合规销售渠道或机构"
+    ]
+  },
+  {
+    "script_code": "COMP_WHOLE_LIFE_VS_ANNUITY_RETIREMENT",
+    "version": 1,
+    "scenario": "product_comparison",
+    "product_category": "annuity",
+    "title": "养老规划下养老年金险与增额终身寿领取对比",
+    "keywords": [
+      "养老",
+      "养老年金",
+      "增额寿养老",
+      "退休领钱",
+      "活多久领多久",
+      "专款专用"
+    ],
+    "summary": "对比养老年金险终身定额领取（对冲长寿风险）与增额终身寿自主减保（偏重灵活与传承）",
+    "response_structure": [
+      "养老现金流确定性对比",
+      "灵活性与身故传承对比",
+      "不同退休目标的适配建议",
+      "下一步同年龄同保费测算"
+    ],
+    "script_template": "同样用于养老补充，养老年金险的优势在于到达约定退休年龄后按期自动领取、部分产品可保障终身领取以对冲长寿风险；增额终身寿险的优势在于未领取前现金价值持续积累，需用钱时按条款申请减保，兼顾资金灵活度与身故传承。针对{{product_a}}和{{product_b}}，建议在同一投保年龄与交费条件下对比关键年度的现金流。",
+    "slots": [
+      "product_a",
+      "product_b"
+    ],
+    "compliance_warnings": [
+      "领取金额、保证领取年限及减保限制须以具体产品试算与条款原文为准"
+    ]
+  },
+  {
+    "script_code": "COMP_CANCER_VS_MILLION_MEDICAL",
+    "version": 1,
+    "scenario": "product_comparison",
+    "product_category": "medical",
+    "title": "防癌医疗险与百万医疗险适用人群及核保对比",
+    "keywords": [
+      "防癌医疗险",
+      "防癌险",
+      "百万医疗区别",
+      "三高买什么",
+      "慢性病",
+      "核保宽松"
+    ],
+    "summary": "对比两者保障范围（全病种 vs 恶性肿瘤）与健康告知门槛，说明三高/高龄人群何时选防癌医疗",
+    "response_structure": [
+      "保障范围核心区别",
+      "健康告知与年龄门槛对比",
+      "优先顺序建议",
+      "下一步核对具体健康告知"
+    ],
+    "script_template": "百万医疗险保障范围广，涵盖一般疾病和意外住院费用，但健康告知较严格；防癌医疗险主要保障恶性肿瘤相关医疗费用，但健康告知宽松得多，高血压、糖尿病、冠心病等常见慢性病患者及高龄长辈往往仍有机会投保。通常健康允许时优先选百万医疗险，无法通过核保时再选防癌医疗险做好高发癌症风险兜底。",
+    "slots": [],
+    "compliance_warnings": [
+      "具体能否承保须以投保页面实际健康告知与核保结论为准"
+    ]
+  },
+  {
+    "script_code": "OBJ_HEALTH_DISCLOSURE_FEAR",
+    "version": 1,
+    "scenario": "objection_handling",
+    "product_category": "critical_illness",
+    "title": "体检有结节三高乙肝怕拒保的健康告知应对",
+    "keywords": [
+      "结节",
+      "甲状腺结节",
+      "乳腺结节",
+      "高血压",
+      "乙肝",
+      "小三阳",
+      "体检异常",
+      "怕拒保",
+      "带病投保"
+    ],
+    "summary": "化解带病投保焦虑，强调严禁隐瞒，引导通过有限告知与多款产品的智能核保/人工核保寻找最优结论",
+    "response_structure": [
+      "共情并明确红线：严禁隐瞒告知",
+      "解释有限告知原则（问什么答什么）",
+      "善用智能核保与多家对比争取标准体或除外承保",
+      "下一步梳理体检报告要点"
+    ],
+    "script_template": "体检检出结节、血压偏高或乙肝携带等异常非常普遍，但千万不要为了顺利投保而隐瞒告知，否则未来理赔容易产生纠纷。我国实行“询问告知”原则，先逐条核对健康告知问卷：未问及的无需主动告知；若明确问到，可以通过智能核保或人工预核保如实提交近期复查与分级记录，不同产品核保尺度不同，很多常见异常仍有机会争取标准体或除外承保。",
+    "slots": [],
+    "compliance_warnings": [
+      "严禁教唆隐瞒病史或代填健康告知，最终承保结论以保险公司核保结果为准"
+    ]
+  },
+  {
+    "script_code": "OBJ_MEDICAL_STOP_SALE",
+    "version": 1,
+    "scenario": "objection_handling",
+    "product_category": "medical",
+    "title": "担心一年期医疗险停售或理赔后不让续保的顾虑解答",
+    "keywords": [
+      "停售怎么办",
+      "明年不让买",
+      "续保问题",
+      "理赔后拒保",
+      "一年期医疗",
+      "怕停售"
+    ],
+    "summary": "区分非保证续保一年期医疗与写明保证续保期间的长期医疗险，用条款稳定性化解续保担忧",
+    "response_structure": [
+      "认可顾虑：早期短期医疗确实有此痛点",
+      "说明长期保证续保条款如何锁定续保权",
+      "核对保证续保年限与费率调整条款",
+      "下一步核查目标产品续保条款"
+    ],
+    "script_template": "担心今年理赔过、明年就不让续保或产品停售，是挑选医疗险最该关注的核心痛点。解决这个顾虑的关键在于看合同是否明确写明“保证续保期间”：在合同约定的保证续保期间内，即使被保险人健康状况变化、发生过理赔或该产品停止销售，保险公司也不能单独拒绝续保。评估{{product_name}}时，我们先直接核对条款里的续保约定原文。",
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "须准确区分“保证续保”与“非保证续保”，严禁将非保证续保产品宣传为可终身稳定续保"
+    ]
+  },
+  {
+    "script_code": "OBJ_OUT_OF_HOSPITAL_DRUG",
+    "version": 1,
+    "scenario": "objection_handling",
+    "product_category": "medical",
+    "title": "担心抗癌特效药医院买不到外购药不报销的顾虑解答",
+    "keywords": [
+      "外购药",
+      "特效药",
+      "靶向药",
+      "医院买不到",
+      "院外买药",
+      "抗癌药",
+      "不报销"
+    ],
+    "summary": "说明现代百万医疗险中的特定药品费用（外购药）责任、处方与药房条件及直付服务核对要点",
+    "response_structure": [
+      "直接回应外购药关切",
+      "说明外购药责任的常规触发条件（医生处方/指定药房/清单范围）",
+      "提醒核对报销比例与是否支持院外直付",
+      "下一步核查对应条款"
+    ],
+    "script_template": "担心大病所需的靶向药、特效药医院缺货要到院外购买而无法报销，是非常关键的核对点。现在不少百万医疗险都设有专门的“特定药品费用医疗保险金”（即外购药责任），通常在主治医生开具处方、符合条款约定的药品清单及指定药房/审核流程前提下可按约定比例报销或直付。评估{{product_name}}时，建议重点查清是否包含外购药责任、清单覆盖范围与理赔流程。",
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "外购药是否涵盖、清单种类及报销比例必须以具体条款原文为准，不得笼统承诺“所有院外药全报”"
+    ]
+  },
+  {
+    "script_code": "OBJ_STOP_SALE_HYPE",
+    "version": 1,
+    "scenario": "objection_handling",
+    "product_category": "general",
+    "title": "理性应对炒停售焦虑与冲动投保提醒",
+    "keywords": [
+      "炒停售",
+      "马上停售",
+      "最后一天",
+      "来不及了",
+      "抢购",
+      "急着买",
+      "停录"
+    ],
+    "summary": "引用监管风险提示，引导客户冷静核对条款与现金流需求，不为停售倒计时仓促签单",
+    "response_structure": [
+      "先给情绪降温：买保险看适配不看倒计时",
+      "拆解冲动投保的常见后果（买错退保损失大）",
+      "给出快速理性决策的三步核对清单",
+      "下一步按需客观测算"
+    ],
+    "script_template": "面对“即将停售、赶紧抢购”的消息，建议先冷静下来，不要因为倒计时仓促做决定。长期保单一旦买错，前几年退保往往会面临较大的本金损失。决策前建议先核对三件事：是否真有这笔长期不用的资金或保障需求、条款里的现金价值与责任是否符合预期、健康告知是否完全如实核对。确认适合自己再投保，远比赶时间更重要。",
+    "slots": [],
+    "compliance_warnings": [
+      "严格遵守监管反“炒停售”要求，严禁制造紧迫感诱导冲动投保"
+    ]
+  },
+  {
+    "script_code": "OBJ_PROXY_SURRENDER_RISK",
+    "version": 1,
+    "scenario": "objection_handling",
+    "product_category": "general",
+    "title": "防范代理退保全额退保黑产陷阱与正规维权提示",
+    "keywords": [
+      "代理退保",
+      "全额退保",
+      "维权退保",
+      "退保黑产",
+      "手续费",
+      "投诉退保",
+      "中介退保"
+    ],
+    "summary": "依据国家金融监督管理总局风险提示，警示“代理全额退保”泄露隐私、失保与高额收费风险，指引正规维权",
+    "response_structure": [
+      "明确警示：切勿轻信“代理全额退保”广告",
+      "拆解黑产三大实际危害（高额收费/隐私泄露/保障失效与涉法风险）",
+      "给出合法正规的维权与止损渠道",
+      "理性评估老保单去留"
+    ],
+    "script_template": "如果有人宣称可以帮您“办理全额退保、不成功不收费”，请务必提高警惕。国家金融监督管理总局多次发布风险提示：所谓“代理退保”黑灰产通常会收取高额手续费、套取身份证和银行卡等敏感隐私信息，甚至诱导伪造证据，不仅可能导致您失去原有保障、重新投保被拒或变贵，还可能陷入诈骗或法律风险。如对保单有异议，请直接通过保险公司官方客服、行业调解组织或监管投诉热线等正规渠道维权。",
+    "slots": [],
+    "compliance_warnings": [
+      "须坚决提示代理退保黑产风险，严禁指导恶意投诉或伪造证据"
+    ]
+  },
+  {
+    "script_code": "OBJ_TWO_YEAR_INCONTESTABILITY_MYTH",
+    "version": 1,
+    "scenario": "objection_handling",
+    "product_category": "general",
+    "title": "澄清两年不可抗辩不等于带病隐瞒一定能赔的误区",
+    "keywords": [
+      "两年不可抗辩",
+      "熬过两年",
+      "隐瞒两年",
+      "带病投保能赔吗",
+      "不告知过两年",
+      "保险法16条"
+    ],
+    "summary": "纠偏“隐瞒病情熬过两年就一定赔”的危险误区，说明恶意骗保、既往症免责及短期险不适用的法律边界",
+    "response_structure": [
+      "直接纠偏：两年不可抗辩不是骗保保护伞",
+      "讲清三个常被忽略的法律与条款边界",
+      "说明如实告知与正规核保才是真正省心的路",
+      "下一步核查健康告知条目"
+    ],
+    "script_template": "“隐瞒病情熬过两年保险公司就必须赔”是一个非常危险的误区。《保险法》设立两年不可抗辩条款是为了防止合同被滥用解除、保护诚实投保人的长期信赖，但它并不保护故意隐瞒重疾的恶意骗保行为；而且即使合同不解除，投保前已确诊的既往症仍可能因不符合“等待期后初次发生”或属于免责范围而被依法拒赔，同时一年期短期险也不适用该条款。规范核保、如实告知才是避免理赔纠纷的根本。",
+    "slots": [],
+    "compliance_warnings": [
+      "严禁暗示或鼓励投保人借两年不可抗辩条款隐瞒既往病史"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_INQUIRY_DISCLOSURE",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "general",
+    "title": "健康告知询问告知原则与如实告知边界说明",
+    "keywords": [
+      "健康告知",
+      "如实告知",
+      "询问告知",
+      "问什么答什么",
+      "不问不答",
+      "既往症",
+      "体检记录"
+    ],
+    "summary": "说明我国《保险法》询问告知原则，明确有问必答、不问不答及如实核对病历体检记录的操作方法",
+    "response_structure": [
+      "询问告知的核心原则",
+      "如何逐条对照体检报告与就医记录",
+      "未如实告知的法律后果",
+      "有异常时的正确处理路径"
+    ],
+    "script_template": "我国《保险法》对健康告知实行“询问告知”原则，即保险公司问卷问到的事项必须如实回答，没有问到的事项无需主动告知。填写时建议对照近年的体检报告、门诊及住院记录和医保消费记录逐条核对；若存在问及的异常，可通过智能核保或人工核保如实申报，切勿心存侥幸隐瞒。",
+    "slots": [],
+    "compliance_warnings": [
+      "须强调由投保人/被保险人本人如实核对填写，严禁代答或隐瞒"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_BENEFICIARY_DESIGNATED_VS_STATUTORY",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "general",
+    "title": "指定受益人与法定受益人的法律效力及理赔差异",
+    "keywords": [
+      "受益人",
+      "指定受益人",
+      "法定受益人",
+      "遗产",
+      "身故保险金归谁",
+      "受益顺序",
+      "比例"
+    ],
+    "summary": "对比指定受益人与法定受益人在理赔手续、分配明确性及是否作为遗产处理上的核心区别",
+    "response_structure": [
+      "指定与法定受益人的核心定义",
+      "理赔材料与办理效率对比",
+      "法律属性与家庭纠纷防范提示",
+      "变更受益人的常规操作"
+    ],
+    "script_template": "保单身故受益人分为“指定受益人”和“法定受益人”。指定受益人由投保人或被保险人明确写明姓名、顺位和受益比例，理赔时流程更清晰、不易产生分配争议，且依法不作为被保险人的遗产处理；若未指定而按法定处理，不仅理赔常需全体法定继承人配合提供亲属关系等材料，还可能涉及遗产分配与债务清偿问题。通常建议在投保或保全时明确指定受益人，具体以合同条款与法律规定为准。",
+    "slots": [],
+    "compliance_warnings": [
+      "涉及复杂债务隔离或继承争议时须提示咨询专业律师，不得做绝对化法律承诺"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_GRACE_AND_REINSTATEMENT",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "general",
+    "title": "宽限期合同效力中止与复效重新核保规则",
+    "keywords": [
+      "宽限期",
+      "60天",
+      "断交",
+      "保单失效",
+      "效力中止",
+      "复效",
+      "忘交保费"
+    ],
+    "summary": "说明忘记按期交续期保费后的宽限期保障、中止期不承担责任以及申请复效需补息与重新核保的规则",
+    "response_structure": [
+      "宽限期内保单仍有效",
+      "超宽限期进入中止期的风险（出险不赔）",
+      "复效期限与重新核保要求",
+      "防止保单失效的日常建议"
+    ],
+    "script_template": "分期交费保单若未按期交纳续期保费，合同通常设有宽限期（{{grace_period}}），宽限期内出险保险公司仍按约定承担责任但会扣除欠交保费。若宽限期满仍未交费，合同效力中止，中止期间发生保险事故保险公司不承担保险责任。在约定的复效期内（{{reinstatement_period}}）申请复效，通常需要补交保费及利息并重新进行健康核保，因此建议保持扣款账户余额充足。",
+    "slots": [
+      "grace_period",
+      "reinstatement_period"
+    ],
+    "compliance_warnings": [
+      "宽限期天数、复效期限及中止满期解除退还现价时点必须以具体产品条款原文为准"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_MINOR_DEATH_LIMIT",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "general",
+    "title": "未成年人身故保险金法定限额规定说明",
+    "keywords": [
+      "未成年人",
+      "身故限额",
+      "孩子身故",
+      "20万",
+      "50万",
+      "累计限额",
+      "道德风险"
+    ],
+    "summary": "说明国家监管对父母为未成年人投保身故保险金的法定最高限额及跨公司累计计算口径",
+    "response_structure": [
+      "法定限额的监管目的",
+      "不同年龄段的限额口径与累计规则",
+      "对条款身故给付的实际影响",
+      "超额部分的常规处理提示"
+    ],
+    "script_template": "为保护未成年人权益、防范道德风险，国家保险监督管理机构对以死亡为给付条件的未成年人保险金设有法定最高限额（{{minor_limit_rule}}），且该限额按各家保险公司同类身故保额累加计算（不含条款明确豁免计入的情形）。若条款涉及未成年人身故责任，实际给付上限须同时满足合同约定与监管现行规定。",
+    "slots": [
+      "minor_limit_rule"
+    ],
+    "compliance_warnings": [
+      "具体限额标准与豁免计入范围须以现行监管规定及产品条款原文为准"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_CLAIM_REPORT_AND_DOCS",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "general",
+    "title": "出险报案时效线上理赔流程与核心单证清单",
+    "keywords": [
+      "报案",
+      "怎么理赔",
+      "理赔流程",
+      "理赔材料",
+      "单证",
+      "病历",
+      "发票",
+      "线上理赔"
+    ],
+    "summary": "指导出险后及时报案、留存完整就医病历发票及通过官方线上渠道提交理赔的通用步骤",
+    "response_structure": [
+      "第一步：及时向承保公司报案",
+      "第二步：妥善留存核心理赔单证",
+      "第三步：通过官方APP/公众号或客服提交审核",
+      "理赔进度跟踪与争议处理提示"
+    ],
+    "script_template": "发生保险事故后，建议第一时间通过承保公司官方客服热线、APP或公众号报案（注意条款约定的通知时效），以便及时核实事故性质。随后按理赔类型准备好身份证明、银行卡、完整门急诊及住院病历、出院小结、医疗费用原始发票与明细清单或事故证明等材料，通过官方线上渠道提交即可。具体单证要求以{{product_name}}条款中“保险金申请”章节为准。",
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "严禁轻信非官方“付费代办理赔”，具体理赔结论以保险公司正式审核为准"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_CI_DISEASE_GROUP_INTERVAL",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "critical_illness",
+    "title": "重疾险疾病分组间隔期与首次赔付后现价变化解读",
+    "keywords": [
+      "疾病分组",
+      "间隔期",
+      "365天",
+      "180天",
+      "重疾赔完现价为零",
+      "重疾多次",
+      "轻中症"
+    ],
+    "summary": "解读重疾险条款中多次赔付的分组限制、相邻确诊间隔期以及首次重疾给付后现金价值归零规则",
+    "response_structure": [
+      "疾病分组与同组仅赔一次规则",
+      "相邻两次确诊的间隔期要求",
+      "首次重疾给付后保单现金价值与豁免变化",
+      "下一步核对条款原文定位"
+    ],
+    "script_template": "阅读{{product_name}}这类重疾险条款时，除主责任给付比例外，建议重点核对三处细则：一是多次赔付是否划分疾病组别以及同一种/同一组疾病的限次规则；二是相邻两次确诊之间是否要求满足约定间隔期（{{interval_requirement}}）；三是首次重大疾病保险金给付后，保单现金价值是否按条款约定降为零以及后续未交保费是否豁免。",
+    "slots": [
+      "product_name",
+      "interval_requirement"
+    ],
+    "compliance_warnings": [
+      "分组详情、间隔天数及现价清零条款必须严格引用该产品条款原文页码与条文"
+    ]
+  },
+  {
+    "script_code": "INTRO_TERM_LIFE_COVERAGE",
+    "version": 1,
+    "scenario": "product_intro",
+    "product_category": "term_life",
+    "title": "定期寿险保额估算思路与家庭负债收入替代维度",
+    "keywords": [
+      "定期寿险",
+      "定寿",
+      "保额怎么估",
+      "保额估算",
+      "房贷",
+      "家庭负债",
+      "子女抚养",
+      "双职工",
+      "收入替代",
+      "家庭顶梁柱"
+    ],
+    "summary": "说明有房贷和抚养责任的家庭如何结合未还债务、子女教育与未来数年收入替代需求估算定期寿险保额与保障期限",
+    "response_structure": [
+      "定期寿险的核心兜底定位",
+      "保额估算三项核心要素（负债+抚养+收入替代）",
+      "双职工按收入占比拆分保额的思路",
+      "保障期限与免责核对提示"
+    ],
+    "script_template": "定期寿险的核心作用是在家庭经济支柱极端身故或全残时，替家人还清债务并维持基本生活。估算{{product_name}}保额时，通常可以从三块相加来衡量：一是尚未结清的房贷及家庭刚性负债；二是子女抚养教育与老人赡养的阶段性开支；三是未来若干年的家庭生活费替代缺口。双职工家庭可按各自收入贡献比例分别配置，保障期限通常覆盖至房贷结清或子女独立阶段，具体费率与免责以条款为准。",
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "不得替代客户作出绝对保额承诺，具体保额上限、体检要求及免责条款须以对应产品核保与条款原文为准"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_ACCIDENT_SCOPE_AND_EXCLUSIONS",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "accident",
+    "title": "个人意外险意外定义与通勤摔伤常见免责核查",
+    "keywords": [
+      "意外险",
+      "意外伤害",
+      "摔伤",
+      "电瓶车",
+      "通勤",
+      "骨折",
+      "自摔",
+      "外来突发",
+      "猝死",
+      "免责"
+    ],
+    "summary": "解释个人意外险对外来、突发、非本意、非疾病四要素的界定，说明日常通勤自行摔伤的赔付逻辑及常见免责情形",
+    "response_structure": [
+      "意外险赔付的四要素定义",
+      "日常通勤自行摔伤或骨折的核对要点",
+      "常见容易踩坑的免责与特别约定",
+      "报案与就诊医院资质提示"
+    ],
+    "script_template": "个人意外险通常要求事故同时满足“外来的、突发的、非本意的、非疾病的”四项条件。日常通勤骑行自行摔倒导致骨折等情况，一般属于意外伤害范畴，但能否按{{product_name}}顺利赔付，仍需重点核对条款中的责任范围与免责条款，包括是否涉及无证或违规驾驶机动车、酒后驾驶、高风险运动、既往疾病诱发摔倒，以及意外医疗的免赔额、医保目录范围和医院等级要求。",
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "具体事故是否属于保险责任须以事故证明材料与对应产品条款原文审核结论为准，不得提前口头承诺必赔"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_BENEFICIARY_CHANGE_PROCEDURE",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "general",
+    "title": "变更指定身故受益人同意权与婚姻变动保全指引",
+    "keywords": [
+      "变更受益人",
+      "改受益人",
+      "离婚",
+      "前夫",
+      "前妻",
+      "原受益人到场",
+      "被保险人同意",
+      "保单保全",
+      "受益人变更"
+    ],
+    "summary": "说明投保人或被保险人变更指定身故受益人的法律同意权规则，明确通常无需原受益人同意或到场，以及官方保全办理渠道",
+    "response_structure": [
+      "核心规则：被保险人同意权优先，通常无需原受益人到场",
+      "本人既是投保人又是被保险人的办理情形",
+      "投保人与被保险人非同一人时的书面同意要求",
+      "官方保全渠道与批单留存提醒"
+    ],
+    "script_template": "根据保险合同常规约定，在合同有效期内可以申请变更指定身故受益人，通常不需要原受益人到场或签字同意。若您本人既是投保人又是被保险人，一般可直接通过保险公司官方APP、微信公众号或客服保全渠道办理变更；若投保人与被保险人不是同一人，投保人变更受益人须经被保险人书面同意。具体办理材料和生效方式以{{company_name}}官方保全规则及{{product_name}}条款为准。",
+    "slots": [
+      "company_name",
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "变更受益人须以保险公司书面或电子批单确认生效为准，涉及离婚财产分割等复杂纠纷建议同步咨询专业法律人士"
+    ]
+  },
+  {
+    "script_code": "ILLUST_ANNUITY_TARGET_AND_GUARANTEE",
+    "version": 1,
+    "scenario": "quote_illustration",
+    "product_category": "annuity",
+    "title": "养老年金目标月领倒推投入与保证领取身故权衡",
+    "keywords": [
+      "养老年金",
+      "月领",
+      "倒推",
+      "每月领",
+      "攒多少钱",
+      "保证领取",
+      "身故给付",
+      "早逝",
+      "留给家人",
+      "退休领取"
+    ],
+    "summary": "说明按目标月领金额反推所需保费的试算逻辑，并解析养老年金高月领与保证领取期、早逝剩余给付之间的权衡",
+    "response_structure": [
+      "按现龄、交费期和起领年龄反推投入的试算思路",
+      "影响月领金额的核心变量（起领年龄与领取方式）",
+      "高月领 vs 保证领取期与身故责任的取舍",
+      "下一步调用试算工具核对具体数字"
+    ],
+    "script_template": "规划{{product_name}}这类养老年金时，若您已有明确的退休目标月领金额，需结合当前投保年龄、性别、交费年限和约定起领年龄（{{payout_age_rule}}），通过具体产品的费率与利益演示工具反推每年所需投入，不同产品与交费方式差异较大。同时建议重点权衡“每月领取额”与“保证领取期及身故给付”：带有保证领取期或较高身故责任的方案，能在早逝时把剩余约定金额留给配偶或家人，但同保费下每月领取额通常略低于无保证领取方案，具体以条款与试算结果为准。",
+    "slots": [
+      "product_name",
+      "payout_age_rule"
+    ],
+    "compliance_warnings": [
+      "目标月领金额对应的所需保费必须通过实际产品试算工具测算，严禁凭经验口头估算具体数字"
+    ]
+  },
+  {
+    "script_code": "ILLUST_PARTIAL_SURRENDER_TIMING",
+    "version": 1,
+    "scenario": "quote_illustration",
+    "product_category": "whole_life",
+    "title": "增额终身寿减保时间门槛首次可减年度与现金流影响",
+    "keywords": [
+      "减保要等几年",
+      "首次减保",
+      "几年能减保",
+      "减保时间",
+      "满五年",
+      "保单年度",
+      "部分退保",
+      "减保后现价",
+      "减保现金流"
+    ],
+    "summary": "说明增额终身寿险首次允许申请减保的保单年度门槛、年度限额规则，以及中途减保对剩余现金价值与实际现金流收益的影响",
+    "response_structure": [
+      "首次可申请减保的时间门槛核查",
+      "每次减保的比例上限与计算基数",
+      "中途减保后剩余现价与现金流重算逻辑",
+      "合同写入与保全规则边界提示"
+    ],
+    "script_template": "增额终身寿险并不是投保后随时都能无限制减保。查看{{product_name}}何时可以开始减保，重点核对条款中关于“首次可申请减保的保单年度”约定（{{min_policy_year_rule}}），以及每年减保的额度上限和计算基数。此外，中途减保领取后，剩余有效保额和现金价值会按比例同步降低，若要评估包含中途领取在内的长期实际回报，需将每笔交费、减保领取额及期末剩余现金价值纳入同一现金流口径重新测算。",
+    "slots": [
+      "product_name",
+      "min_policy_year_rule"
+    ],
+    "compliance_warnings": [
+      "首次可减保年度、比例上限及是否写进合同条款必须严格以该产品条款原文为准，不得套用其他产品规则"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_MEDICAL_CLAIM_SOCIAL_INSURANCE_DOCS",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "medical",
+    "title": "医保结算后商业医疗险出院理赔单证准备清单",
+    "keywords": [
+      "出院材料",
+      "医保结算单",
+      "住院报销",
+      "出院窗口",
+      "费用清单",
+      "分割单",
+      "住院发票",
+      "理赔单证",
+      "手机理赔"
+    ],
+    "summary": "指导经基本医保结算后申请商业医疗险理赔时，在出院窗口需要一并准备的核心单证与电子票据核对要点",
+    "response_structure": [
+      "出院窗口必拿的核心单证清单",
+      "经医保结算后的专门凭证（医保结算单/分割单）",
+      "线上拍照提交与原件留存要求",
+      "免赔额与报销口径核对提示"
+    ],
+    "script_template": "住院经医保结算后申请{{product_name}}理赔时，建议在出院窗口一次性备齐以下核心单证：一是盖章的出院小结（或出院记录）、入院记录及检查检验报告；二是住院医疗费用发票（含电子票据）及住院费用总明细清单；三是医保结算单（若原件已被医保或其他渠道收走，需核对是否需要开具发票分割单及复印件加盖结算章）。具体线上提交格式和原件寄送阈值以保险公司官方理赔指引为准。",
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "单证清单为通用准备参考，不同保司与金额区间的原件寄送要求以官方理赔审核通知为准"
+    ]
+  },
+  {
+    "script_code": "CLAUSE_WAITING_PERIOD_ABNORMAL_CHECK",
+    "version": 1,
+    "scenario": "clause_qa",
+    "product_category": "medical",
+    "title": "等待期内检查异常或良性发现对当次及后续保障影响解读",
+    "keywords": [
+      "等待期检查",
+      "等待期异常",
+      "良性",
+      "穿刺",
+      "复查",
+      "等待期后",
+      "首次发生",
+      "既往症",
+      "除外"
+    ],
+    "summary": "说明等待期内因症状就诊检查或发现异常（含良性结节/穿刺）在当次报销与等待期满后责任认定上的条款核查要点",
+    "response_structure": [
+      "等待期内就诊与检查费用的常见处理原则",
+      "等待期发现异常对期满后同部位责任的核查维度",
+      "区分条款中“首次确诊”“症状首次出现”与体检偶然发现",
+      "留存完整病理与复查记录并核对条款原文"
+    ],
+    "script_template": "若在{{product_name}}等待期内做了检查或穿刺并发现异常，建议分两层核对条款：一是等待期内发生的疾病及相关医疗费用，条款通常约定不承担赔付责任（意外伤害除外）；二是等待期满后同部位的后续复查或治疗是否受影响，需重点查看条款对“等待期内已发生/已确诊疾病”“既往症”及“症状延续”的具体定义。良性检查结果并不当然等同于整份保单失效，建议完整留存病理报告与复查记录，并以条款原文及保险公司书面审核结论为准。",
+    "slots": [
+      "product_name"
+    ],
+    "compliance_warnings": [
+      "等待期内异常记录对后续保障的影响因产品条款定义差异较大，严禁未经核对条款直接断定必赔或必拒"
+    ]
   }
 ]

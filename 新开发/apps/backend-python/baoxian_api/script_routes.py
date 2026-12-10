@@ -21,6 +21,8 @@ ScriptProductCategory = Literal[
     "whole_life",
     "critical_illness",
     "medical",
+    "term_life",
+    "accident",
 ]
 
 

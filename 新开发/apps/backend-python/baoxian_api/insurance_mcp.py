@@ -382,9 +382,12 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
         product_category: ScriptProductCategory | None = None,
         top_k: Annotated[int, Field(strict=True, ge=1, le=5)] = 3,
     ) -> CallToolResult:
-        """按用户问题关键词与业务场景检索已发布的结构化保险话术、建议回答骨架及合规红线。
+        """按标准保险业务关键词检索中国内地个人人身险、健康险与储蓄险已发布话术、回答骨架及合规红线。
+        调用前请遵守：
+        1. 适用边界：闲聊、纯数值算费/查表，以及非内地个人人身险品类（如车险、宠物险、香港/境外保单、家财险、雇主险、航延/旅游险、运费险、碎屏险、公众/货运责任险等）请直接跳过，不要调用。
+        2. Query 重写：不要原样透传用户口语长句，先去除生活叙事干扰词，提炼为 3~8 个空格分隔的标准保险业务关键词（如“保险公司 倒闭 偿付能力 资金安全”）。
+        3. 参数建议：默认不传 scenario（保持全局检索）以避免跨场景误过滤，仅在明确限定单一场景时再传入。
         话术仅作表达结构与沟通口径参考，不得覆盖业务工具实际返回的保费、现价、给付、红利或偿付数值。
-        无匹配或纯数值计算问法返回空列表。
         """
         body = {'query': query, 'top_k': top_k}
         if scenario is not None:

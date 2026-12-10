@@ -8,9 +8,22 @@ from ..company_registry import CompanyRegistry, REGISTRATIONS, domain_matches, o
 from ..settings import DEFAULTS
 from .aia import COMPANY as AIA, DISCLOSURE_URL, fetch_public_aia
 from .chinalife import COMPANY as CHINA_LIFE, PAGE_URL, PRODUCT_CODE, ChinaLifeDividendHistoryProcessor
+from .cpic import COMPANY as CPIC, PAGE_URL as CPIC_PAGE_URL, CpicDividendHistoryProcessor
 from .history import AiaDividendHistoryProcessor, AiaDividendIdentity
+from .nci import COMPANY as NCI, PAGE_URL as NCI_PAGE_URL, NciDividendHistoryProcessor
+from .pingan import COMPANY as PINGAN, PAGE_URL as PINGAN_PAGE_URL, PingAnDividendHistoryProcessor
+from .post import COMPANY as POST, PAGE_URL as POST_PAGE_URL, PostDividendHistoryProcessor
+from .taikang import COMPANY as TAIKANG, PAGE_URL as TAIKANG_PAGE_URL, TaikangDividendHistoryProcessor
 
-SOURCE_URLS = {AIA: DISCLOSURE_URL, CHINA_LIFE: PAGE_URL}
+SOURCE_URLS = {
+    AIA: DISCLOSURE_URL,
+    CHINA_LIFE: PAGE_URL,
+    CPIC: CPIC_PAGE_URL,
+    NCI: NCI_PAGE_URL,
+    PINGAN: PINGAN_PAGE_URL,
+    POST: POST_PAGE_URL,
+    TAIKANG: TAIKANG_PAGE_URL,
+}
 
 
 def dividend_request(company, *, names=None, selections=None):
@@ -60,6 +73,16 @@ class DividendAcquisition:
                                                fetch=limited_fetch, read_terms=identity.read_terms)
         self.china_life = ChinaLifeDividendHistoryProcessor(store, storage, gateway.client,
                                                            wait_for_domain=wait_for_domain, retry=gateway.retry_transport)
+        self.cpic = CpicDividendHistoryProcessor(store, storage, gateway.client,
+                                                 wait_for_domain=wait_for_domain, retry=gateway.retry_transport)
+        self.nci = NciDividendHistoryProcessor(store, storage, gateway.client,
+                                               wait_for_domain=wait_for_domain, retry=gateway.retry_transport)
+        self.pingan = PingAnDividendHistoryProcessor(store, storage, gateway.client,
+                                                     wait_for_domain=wait_for_domain, retry=gateway.retry_transport)
+        self.post = PostDividendHistoryProcessor(store, storage, gateway.client,
+                                                 wait_for_domain=wait_for_domain, retry=gateway.retry_transport)
+        self.taikang = TaikangDividendHistoryProcessor(store, storage, gateway.client,
+                                                       wait_for_domain=wait_for_domain, retry=gateway.retry_transport)
 
     async def company(self, company_id):
         row = next((row for row in await asyncio.to_thread(self.store.list) if row['id'] == company_id), None)
@@ -69,9 +92,20 @@ class DividendAcquisition:
 
     async def process(self, company_id, *, names=None, selections=None, discover=False):
         company = await self.company(company_id)
-        if discover and company['name'] == CHINA_LIFE:
+        name = company['name']
+        if discover and name == CHINA_LIFE:
             return await self.china_life.process(company_id, (), discover=True)
         scope = dividend_request(company, names=names, selections=selections)
-        if company['name'] == CHINA_LIFE:
+        if name == CHINA_LIFE:
             return await self.china_life.process(company_id, scope['selections'])
+        if name == CPIC:
+            return await self.cpic.process(company_id, scope['names'], discover=discover)
+        if name == NCI:
+            return await self.nci.process(company_id, scope['names'], discover=discover)
+        if name == PINGAN:
+            return await self.pingan.process(company_id, scope['names'], discover=discover)
+        if name == POST:
+            return await self.post.process(company_id, scope['names'], discover=discover)
+        if name == TAIKANG:
+            return await self.taikang.process(company_id, scope['names'], discover=discover)
         return await self.aia.process(company_id, scope['names'])

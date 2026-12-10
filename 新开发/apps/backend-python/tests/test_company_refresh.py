@@ -40,6 +40,26 @@ class CompanyRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(company, axa)
         self.assertEqual(next(iter(source.values()))['live_refresh'], 'solvency')
 
+    def test_plans_include_solvency_for_all_registered_insurers(self):
+        refresh = CompanyRefresh(None, None, 'mysql://localhost/test', enabled=False)
+        for name, site, expect_div, expect_sec in (
+            ('中国太平洋人寿保险股份有限公司', 'https://www.cpic.com.cn', True, True),
+            ('新华人寿保险股份有限公司', 'https://www.newchinalife.com', True, True),
+            ('中国平安人寿保险股份有限公司', 'https://life.pingan.com', True, True),
+            ('中国人民人寿保险股份有限公司', 'https://www.picclife.com', False, True),
+            ('中邮人寿保险股份有限公司', 'https://www.chinapost-life.com', True, True),
+            ('泰康人寿保险有限责任公司', 'https://www.taikanglife.com', True, True),
+            ('阳光人寿保险股份有限公司', 'https://life.sinosig.com', False, False),
+        ):
+            plans = refresh.plans({'id': 1, 'name': name, 'officialSiteUrl': site})
+            self.assertIn('solvency', plans)
+            if expect_div:
+                self.assertIn('dividend', plans)
+            if expect_sec:
+                self.assertIn('securities_quarterly_report', plans)
+            if name == '新华人寿保险股份有限公司':
+                self.assertIn('institution_event', plans)
+
     def test_retry_scope_preserves_only_failed_items(self):
         source = {'live_refresh': 'solvency'}
         retry = _retry_upstream_source(source, {'failures': [{'reason': 'timeout', 'target': 'https://a.test/r.pdf'}]})

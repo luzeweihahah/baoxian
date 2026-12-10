@@ -11,6 +11,8 @@ from baoxian_api.evals.isolation import IsolationError
 from baoxian_api.evals.report import read_cases
 from baoxian_api.evals.runner import EvalRunner, default_registry
 from baoxian_api.evals.suites.l1_layout_completeness import score_completeness
+from baoxian_api.evals.suites.l2_numeric import CANDIDATE_ENV, NUMERIC_FIXTURES
+from test_numeric_agent_eval import bind_inputs
 
 
 COMPLETENESS_FIXTURE = Path(__file__).parent / "fixtures/eval_l1_l2/completeness.json"
@@ -37,7 +39,8 @@ class EvalL1L2NumericTests(unittest.TestCase):
         self.assertEqual(rows["all"][1]["runs"][0]["summary"], expected["runs"][0]["summary"])
 
     def test_numeric_group_replays_keep_correct_unresolved_and_original_denominator(self):
-        with patch.dict("os.environ", {"NUMERIC_AGENT_EVAL_PDF_DIR": "", "NUMERIC_AGENT_EVAL_LAYOUT_DIR": ""}):
+        with patch.dict("os.environ", {"NUMERIC_AGENT_EVAL_PDF_DIR": "", "NUMERIC_AGENT_EVAL_LAYOUT_DIR": "",
+                                       CANDIDATE_ENV: ""}):
             rows = self.run_suites(["l2_numeric"], resource_mode="readonly_snapshot")
         row, report = rows["controlled"]
         self.assertEqual(row["status"], "passed")
@@ -49,6 +52,54 @@ class EvalL1L2NumericTests(unittest.TestCase):
         self.assertEqual(row["status"], "pending_review")
         self.assertEqual(report["counts"], {"matched": 19})
         self.assertEqual(report["input_binding"], "unverified")
+        self.assertEqual(report["candidate_source"], "frozen_replay_smoke")
+        row, report = rows["real_bound"]
+        self.assertEqual(row["status"], "passed")
+        self.assertEqual(report["candidate_source"], "frozen_replay_smoke")
+        self.assertEqual(report["input_binding"], "verified")
+        self.assertEqual(report["counts"], {"matched": 17})
+
+    def test_real_bound_points_match_retained_cells(self):
+        root = NUMERIC_FIXTURES / "real_bound"
+        for case in json.loads((NUMERIC_FIXTURES / "real_bound.json").read_bytes()):
+            _, layout = bind_inputs(case, input_roots=(root, root))
+            tables = {table["table_id"]: table for table in json.loads(layout.read_bytes())["tables"]}
+            for point in case["expected"]["observations"]:
+                with self.subTest(source=point["source"]):
+                    source = point["source"]
+                    table = tables[source["table_id"]]
+                    self.assertEqual(table["page"], source["page"])
+                    self.assertEqual(table["grid"][source["row"]][source["column"]][0], point["raw"])
+
+    def test_real_bound_scores_external_non_first_page_values_and_attribution(self):
+        correct = json.loads((NUMERIC_FIXTURES / "real_bound-replay.json").read_bytes())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "candidate.json"
+            with patch.dict("os.environ", {CANDIDATE_ENV: str(path)}):
+                for mutation, key, page in [
+                    ("value", "80-p1-cash-value", 6),
+                    ("conditions", "91-p1-per-hundred", 2),
+                    ("status", "91-p1-per-hundred", 9),
+                ]:
+                    with self.subTest(mutation=mutation):
+                        candidate = deepcopy(correct)
+                        point = next(point for point in candidate[key]["observations"]
+                                     if point["source"]["page"] == page)
+                        if mutation == "value":
+                            point.update(value="332", raw="332")
+                        elif mutation == "conditions":
+                            point["conditions"]["payment_years"] = 3
+                        else:
+                            point.update(status="value", raw="0", value="0")
+                        path.write_text(json.dumps(candidate), encoding="utf-8")
+                        row, report = self.run_suites(["l2_numeric"], tags=["real_bound"])["real_bound"]
+                        self.assertEqual(row["status"], "failed")
+                        self.assertEqual(report["candidate_source"], "external_candidate")
+                        self.assertEqual(report["counts"], {"matched": 16, "incorrect": 1})
+                        checks = next(case["checks"] for case in report["cases"] if case["case_id"] == key)
+                        failure, = [check for check in checks if check["outcome"] == "incorrect"]
+                        self.assertEqual(failure["source"], point["source"])
+                        self.assertIn(mutation, failure["fields"])
 
     def test_layout_probes_and_frozen_completeness_run_without_service_configuration(self):
         rows = self.run_suites(["l1_layout_completeness"])

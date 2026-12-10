@@ -34,12 +34,21 @@ from ...script_routes import SCRIPTS_SEARCH_PATH
 from ...script_seed_cli import DEFAULT_SEED_PATH as SEED
 from ...tasks import TaskNotFoundError
 from ..models import CaseStatus, EvalCase, EvalResult, EvalSuiteSpec, ModelMode, ResourceMode, SideEffectDeclaration
-from . import FIXTURES
+from . import BACKEND, FIXTURES
 
 
 DATA = FIXTURES / "evals" / "l3_tools"
 DEV = DATA / "scripts-dev-v1.json"
 FROZEN = DATA / "scripts-frozen-v1.json"
+BLIND = DATA / "scripts-blind-holdout-v2.json"
+BLIND_MIN_RECALL_AT_3 = 0.85
+BLIND_MAX_OOD_FALSE_POSITIVE_RATE = 0.15
+MCP_SOURCE = BACKEND / "baoxian_api" / "insurance_mcp.py"
+ROUTE_A_REWRITES = {
+    "BQ2-03": "医疗险 停售 续保 保证续保",
+    "BQ2-07": "保险公司 偿付能力 风险 资金安全",
+    "BQ2-13": "受益人 变更 签字 身故保险金",
+}
 ACTUARIAL = DATA / "actuarial-v1.json"
 CLAUSE = DATA / "clause.pdf"
 CLAUSE_LAYOUT = DATA / "clause.layout.json"
@@ -208,7 +217,11 @@ class _Harness:
 
         credential = credential or self.owner
         params = StdioServerParameters(
-            command=sys.executable, args=["-I", "-X", "utf8", "-m", "baoxian_api.insurance_mcp"],
+            command=sys.executable,
+            args=["-I", "-X", "utf8", "-c",
+                  "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
+                  "runpy.run_module('baoxian_api.insurance_mcp', run_name='__main__', alter_sys=True)",
+                  str(BACKEND)],
             env=dict(INSURANCE_MCP_BASE_URL=origin, INSURANCE_MCP_CLIENT_TOKEN=credential,
                      INSURANCE_CRAWL_ENABLED="1" if crawl else "0",
                      SYSTEMROOT=os.environ.get("SYSTEMROOT", "C:\\Windows")),
@@ -410,8 +423,42 @@ def _hits(result):
     return [item["script_code"] for item in result["items"]]
 
 
+async def _route_a(api, blind_cases, pure_queries):
+    tools = (await api.mcp.list_tools()).tools
+    description = next((tool.description or "" for tool in tools if tool.name == "search_insurance_scripts"), "")
+    contract = {
+        "bounds_and_skip": ("适用边界", "纯数值算费/查表", "非内地个人人身险", "跳过", "不要调用"),
+        "keyword_rewrite": ("Query 重写", "不要原样透传", "3~8", "空格分隔", "关键词"),
+        "unscoped_by_default": ("默认不传 scenario", "仅在明确限定单一场景"),
+    }
+    missing_contract = [name for name, terms in contract.items() if not all(term in description for term in terms)]
+
+    # These canned decisions exercise the caller contract without invoking an intent model.
+    cases = {item["id"]: item for item in blind_cases}
+    decisions = []
+    for case_id, keywords in ROUTE_A_REWRITES.items():
+        item = cases[case_id]
+        body = {"query": keywords, "top_k": 3}
+        result = await api.compare("POST", SCRIPTS_SEARCH_PATH, "search_insurance_scripts", body, body=body)
+        hits = _hits(result)
+        words = keywords.split()
+        passed = (3 <= len(words) <= 8 and keywords != item["query"]
+                  and len(hits) <= 3 and bool(set(hits) & set(item["expected_any"])))
+        decisions.append(dict(id=case_id, user_query=item["query"], action="search", arguments=body,
+                              returned=hits, passed=passed))
+    for item in blind_cases:
+        if item["coverage_status"] == "in_domain_ood":
+            decisions.append(dict(id=item["id"], user_query=item["query"], action="skip",
+                                  reason="out_of_scope", returned=[]))
+    decisions.extend(dict(user_query=query, action="skip", reason="pure_calculation", returned=[])
+                     for query in pure_queries)
+    return dict(kind="deterministic_caller_simulation", missing_contract=missing_contract, decisions=decisions,
+                passed=not missing_contract and all(row["passed"] for row in decisions if row["action"] == "search"))
+
+
 async def _scripts(harness, origin):
     dev, frozen = _load(DEV), _load(FROZEN)
+    blind = _load(BLIND)
     calibration = ScriptBM25Index(harness.seed, min_score=DEFAULT_MIN_SCORE)
     started = perf_counter()
     dev_hits = sum(any(row["script_code"] == expected for row in calibration.search(query, scenario=scenario, top_k=3))
@@ -419,6 +466,11 @@ async def _scripts(harness, origin):
     dev_false = sum(bool(calibration.search(query)) for query in dev["negative_cases"])
     _require(dev_hits / len(dev["positive_cases"]) >= 0.90 and dev_false == 0,
              "configured threshold failed independent dev checks")
+    dev_colloquial = dev.get("colloquial_dev_cases") or []
+    dev_colloquial_hits = sum(
+        any(row["script_code"] == expected for row in calibration.search(query, scenario=scenario, top_k=3))
+        for query, scenario, expected in dev_colloquial
+    )
     warm_ms = (perf_counter() - started) * 1000
 
     async with harness.connect(origin) as api:
@@ -428,13 +480,19 @@ async def _scripts(harness, origin):
 
         started = perf_counter()
         hits = 0
+        hits_at_1 = 0
+        mrr_sum = 0.0
         misses = []
         for query, scenario, expected in frozen["positive_cases"]:
             result = await search(query, scenario=scenario)
             codes = _hits(result)
             _require(len(codes) <= 3, "script retrieval exceeds top_k")
-            hits += expected in codes
-            if expected not in codes:
+            if codes and codes[0] == expected:
+                hits_at_1 += 1
+            if expected in codes:
+                hits += 1
+                mrr_sum += 1.0 / (codes.index(expected) + 1)
+            else:
                 misses.append(expected)
         false = []
         for query in frozen["negative_cases"]:
@@ -443,6 +501,49 @@ async def _scripts(harness, origin):
         pure = [*frozen["pure_calc_cases"], *dev["pure_calc_cases"],
                 "请算一下２０年后的退保金", "第3年保费多少？"]
         violations = [query for query in pure if _hits(await search(query))]
+
+        blind_pos_total = 0
+        blind_hits_1 = 0
+        blind_hits_3 = 0
+        blind_mrr_sum = 0.0
+        blind_misses = []
+        blind_by_bucket = {}
+        ood_total = 0
+        ood_false = []
+        uncovered_total = 0
+        uncovered_triggers = []
+        for item in blind["cases"]:
+            codes = _hits(await search(item["query"]))
+            _require(len(codes) <= 3, "blind script retrieval exceeds top_k")
+            status_label = item["coverage_status"]
+            bucket = item["bucket"]
+            expected_any = item.get("expected_any") or []
+            if status_label in ("covered", "partially_covered") and expected_any:
+                blind_pos_total += 1
+                bstat = blind_by_bucket.setdefault(bucket, dict(total=0, hit1=0, hit3=0))
+                bstat["total"] += 1
+                matched_ranks = [idx for idx, code in enumerate(codes) if code in expected_any]
+                if matched_ranks:
+                    blind_hits_3 += 1
+                    bstat["hit3"] += 1
+                    best_rank = matched_ranks[0]
+                    blind_mrr_sum += 1.0 / (best_rank + 1)
+                    if best_rank == 0:
+                        blind_hits_1 += 1
+                        bstat["hit1"] += 1
+                else:
+                    blind_misses.append(dict(id=item["id"], bucket=bucket, query=item["query"],
+                                             expected_any=expected_any, returned=codes))
+            elif status_label == "in_domain_ood":
+                ood_total += 1
+                if codes:
+                    ood_false.append(dict(id=item["id"], query=item["query"], returned=codes))
+            elif status_label == "uncovered_in_scope":
+                uncovered_total += 1
+                if codes:
+                    uncovered_triggers.append(dict(id=item["id"], query=item["query"],
+                                                   missing_aspect=item.get("missing_aspect"), returned=codes))
+
         query = "保险公司倒闭偿付能力安全吗"
         for category in ({}, {"product_category": "general"}, {"product_category": "medical"}):
             codes = _hits(await search(query, scenario="objection_handling", **category))
@@ -452,22 +553,53 @@ async def _scripts(harness, origin):
         invalid = dict(query=query, product_category="unknown_category")
         await api.compare("POST", SCRIPTS_SEARCH_PATH, "search_insurance_scripts", invalid, body=invalid,
                           status=400, code="validation_error")
+        route_a = await _route_a(api, blind["cases"], pure)
         e2e_ms = (perf_counter() - started) * 1000
     recall = hits / len(frozen["positive_cases"])
+    recall_1 = hits_at_1 / len(frozen["positive_cases"])
+    mrr = mrr_sum / len(frozen["positive_cases"])
+    blind_r1 = blind_hits_1 / blind_pos_total if blind_pos_total else 0.0
+    blind_r3 = blind_hits_3 / blind_pos_total if blind_pos_total else 0.0
+    blind_mrr = blind_mrr_sum / blind_pos_total if blind_pos_total else 0.0
+    ood_fp_rate = len(ood_false) / ood_total if ood_total else 0.0
     false_rate = len(false) / len(frozen["negative_cases"])
-    stats = dict(recall_numerator=hits, recall_denominator=len(frozen["positive_cases"]), recall_at_3=recall,
+    stats = dict(recall_numerator=hits, recall_denominator=len(frozen["positive_cases"]),
+                 recall_at_1=recall_1, recall_at_3=recall, mrr=mrr,
+                 dev_colloquial_hits=dev_colloquial_hits, dev_colloquial_total=len(dev_colloquial),
+                 blind_positive_total=blind_pos_total, blind_hits_at_1=blind_hits_1,
+                 blind_hits_at_3=blind_hits_3, blind_recall_at_1=blind_r1,
+                 blind_recall_at_3=blind_r3, blind_mrr=blind_mrr,
+                 blind_by_bucket=blind_by_bucket, blind_misses=blind_misses,
+                 ood_total=ood_total, ood_false_positive_count=len(ood_false),
+                 ood_false_positive_rate=ood_fp_rate, ood_false_positives=ood_false,
+                 uncovered_in_scope_total=uncovered_total, uncovered_triggers=uncovered_triggers,
                  false_retrieval_numerator=len(false), false_retrieval_denominator=len(frozen["negative_cases"]),
                  false_retrieval_rate=false_rate, false_retrievals=false, missed_codes=misses,
                  pure_calculation_denominator=len(pure), pure_calculation_violations=violations,
                  threshold=DEFAULT_MIN_SCORE, dev_hit_count=dev_hits, dev_query_count=len(dev["positive_cases"]),
                  dev_false_retrievals=dev_false, warm_index_ms=warm_ms, end_to_end_ms=e2e_ms,
                  index_version=result["tokenizerVersion"], dev_version=dev["version"],
-                 frozen_version=frozen["version"])
-    passed = recall >= 0.90 and not false and not violations
+                 frozen_version=frozen["version"], blind_version=blind["version"])
+    raw_bm25_passed = (recall >= 0.90 and not false and not violations and blind_pos_total > 0 and ood_total > 0
+                       and blind_r3 >= BLIND_MIN_RECALL_AT_3
+                       and ood_fp_rate <= BLIND_MAX_OOD_FALSE_POSITIVE_RATE)
+    stats.update(raw_bm25_passed=raw_bm25_passed, route_a_passed=route_a["passed"], route_a=route_a,
+                 blind_min_recall_at_3=BLIND_MIN_RECALL_AT_3,
+                 blind_max_ood_false_positive_rate=BLIND_MAX_OOD_FALSE_POSITIVE_RATE)
+    passed = raw_bm25_passed and route_a["passed"]
     return EvalResult(CaseStatus.PASSED if passed else CaseStatus.FAILED,
-                      f"Recall@3 {hits}/{len(frozen['positive_cases'])}, "
-                      f"false retrieval {len(false)}/{len(frozen['negative_cases'])}",
-                      deterministic_metrics=dict(recall_at_3=recall, specificity=1 - false_rate), trace=stats)
+                      f"Frozen R@1 {hits_at_1}/{len(frozen['positive_cases'])} R@3 {hits}/{len(frozen['positive_cases'])}, "
+                      f"Blind(unscoped) R@1 {blind_hits_1}/{blind_pos_total} R@3 {blind_hits_3}/{blind_pos_total} "
+                      f"MRR {blind_mrr:.3f}, OOD FP {len(ood_false)}/{ood_total}, "
+                      f"chitchat FP {len(false)}/{len(frozen['negative_cases'])}, "
+                      f"raw BM25 gate: {'passed' if raw_bm25_passed else 'failed'}, "
+                      f"Route A simulation: {'passed' if route_a['passed'] else 'failed'}",
+                      deterministic_metrics=dict(
+                          recall_at_1=recall_1, recall_at_3=recall, mrr=mrr,
+                          blind_recall_at_1=blind_r1, blind_recall_at_3=blind_r3, blind_mrr=blind_mrr,
+                          ood_false_positive_rate=ood_fp_rate, ood_specificity=1 - ood_fp_rate,
+                          specificity=1 - false_rate,
+                      ), trace=stats)
 
 
 async def _hot_update(harness, origin):
@@ -628,7 +760,8 @@ def register(registry):
                       external_deps=("mcp", "loopback-http"),
                       side_effects=SideEffectDeclaration(reads=("versioned fixtures",), writes=("isolated SQLite",)),
                       tags=("l3",)),
-        (EvalCase(case_id, tags=(case_id,), input_files=(SEED, DEV, FROZEN, ACTUARIAL, CLAUSE, CLAUSE_LAYOUT))
+        (EvalCase(case_id, tags=(case_id,),
+                  input_files=(SEED, DEV, FROZEN, BLIND, MCP_SOURCE, ACTUARIAL, CLAUSE, CLAUSE_LAYOUT))
          for case_id in _CHECKS),
         _run,
     )

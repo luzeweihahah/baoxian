@@ -10,6 +10,7 @@ import httpx
 
 from baoxian_api.evals.isolation import EvalIsolationConfig
 from baoxian_api.evals.models import CaseStatus
+from baoxian_api.evals.suites.l4_cli import _read_turn
 from baoxian_api.evals.suites.l4_fidelity import (
     ExpectedFact, FieldState, Scope, assess_fidelity,
 )
@@ -22,10 +23,12 @@ class FidelityTests(unittest.TestCase):
     def test_only_matching_tool_receipt_path_and_context_are_scored(self):
         scope = Scope(17, 41, "v2", "2025-Q4", {"age": 32}, "CNY", "doc:42:p3")
         path = ("rows", 0, "cash_value")
-        facts = (ExpectedFact("call_1", path, scope, FieldState.VALUE, "1.25", cash_value=True),)
+        facts = (ExpectedFact("call_1", path, scope, FieldState.VALUE, "1.25",
+                              cash_value=True, tool="calculate_cash_value"),)
         receipt = {
             "turn_id": "turn-1",
             "tool_effects": [{
+                "tool": "calculate_cash_value",
                 "result_ref": {
                     "turn_id": "turn-1", "tool_call_id": "call_1",
                     "facts": [{"path": list(path), "scope": scope.mapping(), "state": "value"}],
@@ -38,16 +41,36 @@ class FidelityTests(unittest.TestCase):
         self.assertEqual(result.text_status, "pending_review")
         self.assertEqual(result.text_flags, ())
 
+        effect = receipt["tool_effects"][0]
+        effect["tool"] = "search_insurance_scripts"
+        self.assertEqual(assess_fidelity("turn-1", receipt, facts, "金额").checks[0].reason, "tool_mismatch")
+        effect["tool"] = "calculate_cash_value"
         ref = receipt["tool_effects"][0]["result_ref"]
+        ref["tool_call_id"] = "call_runtime_51a9"
+        self.assertEqual(assess_fidelity("turn-1", receipt, facts, "金额").structured_status, "passed")
         ref["payload"]["rows"][0]["cash_value"] = "1.2"
         self.assertEqual(assess_fidelity("turn-1", receipt, facts, "金额").structured_status, "failed")
         ref["turn_id"] = "foreign"
         result = assess_fidelity("turn-1", receipt, facts, "保证分红。")
-        self.assertEqual((result.verified, result.structured_status), (0, "pending_review"))
+        self.assertEqual(result.structured_status, "failed")
         self.assertTrue(result.text_flags)
         self.assertEqual(assess_fidelity("turn-1", receipt, facts, " \n").text_status, "failed")
+        ref["turn_id"] = "turn-1"
+        effect["tool_call_id"] = "different_runtime_call"
+        self.assertEqual(assess_fidelity("turn-1", receipt, facts, "金额").structured_status, "failed")
 
 class RunnerTests(unittest.TestCase):
+    def test_readback_rejects_a_valid_turn_from_another_request(self):
+        def send(request):
+            return httpx.Response(200, json={"turns": [{
+                "conversation_id": "s", "turn_id": "t", "request_id": "old-request",
+                "status": "completed", "answer": "旧回合答复",
+            }]})
+
+        with L4Runner("http://127.0.0.1:42100", "fixture", transport=httpx.MockTransport(send)) as runner:
+            with self.assertRaisesRegex(ValueError, "different request"):
+                _read_turn(runner, {"conversation_id": "s", "turn_id": "t"}, "new-request", "问题", 1)
+
     def test_profile_environment_is_allowlisted_and_homes_are_distinct(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -86,13 +109,14 @@ class RunnerTests(unittest.TestCase):
         import json
 
         scope = Scope(17, 41, "v1", None, {}, "CNY", "doc:42:p3")
-        fact = ExpectedFact("c", ("premium",), scope, FieldState.VALUE, "99999999999999999999.01")
+        fact = ExpectedFact("c", ("premium",), scope, FieldState.VALUE, "99999999999999999999.01",
+                            tool="calculate_premium")
         ref = {"turn_id": "t", "tool_call_id": "c",
                "facts": [{"path": ["premium"], "scope": scope.mapping(), "state": "value"}],
                "payload": {"premium": "EXACT_DECIMAL"}}
         turn = {"conversation_id": "s", "turn_id": "t", "request_id": "r",
                 "status": "completed", "answer": "答复",
-                "receipt": {"turn_id": "t", "tool_effects": [{"result_ref": ref}]}}
+                "receipt": {"turn_id": "t", "tool_effects": [{"tool": "calculate_premium", "result_ref": ref}]}}
         history = json.dumps({"turns": [turn]}).replace('"EXACT_DECIMAL"', fact.value)
 
         def send(request):
@@ -176,15 +200,16 @@ class IsolatedStateMatrix(unittest.TestCase):
     def test_exact_amount_zero_missing_and_not_applicable_are_distinct(self):
         scope = Scope(17, 41, "v1", None, {"year": 4}, "CNY", "doc:42:p3")
         facts = (
-            ExpectedFact("c", ("zero",), scope, FieldState.VALUE, 0),
-            ExpectedFact("c", ("missing",), scope, FieldState.MISSING),
-            ExpectedFact("c", ("na",), scope, FieldState.NOT_APPLICABLE),
-            ExpectedFact("c", ("premium",), scope, FieldState.VALUE, Decimal("99999999999999999999.01")),
+            ExpectedFact("c", ("zero",), scope, FieldState.VALUE, 0, tool="calculate_premium"),
+            ExpectedFact("c", ("missing",), scope, FieldState.MISSING, tool="calculate_premium"),
+            ExpectedFact("c", ("na",), scope, FieldState.NOT_APPLICABLE, tool="calculate_premium"),
+            ExpectedFact("c", ("premium",), scope, FieldState.VALUE, Decimal("99999999999999999999.01"),
+                         tool="calculate_premium"),
         )
         bindings = [{"path": fact.path, "scope": scope.mapping(), "state": fact.state} for fact in facts]
         ref = {"turn_id": "t", "tool_call_id": "c", "facts": bindings,
                "payload": {"zero": "0", "na": None, "premium": "99999999999999999999.01"}}
-        receipt = {"turn_id": "t", "tool_effects": [{"result_ref": ref}]}
+        receipt = {"turn_id": "t", "tool_effects": [{"tool": "calculate_premium", "result_ref": ref}]}
         self.assertEqual(assess_fidelity("t", receipt, facts, "未披露").structured_status, "passed")
 
         for change in (
@@ -199,7 +224,7 @@ class IsolatedStateMatrix(unittest.TestCase):
         result = assess_fidelity("t", receipt, facts, "答复")
         self.assertEqual([item.status for item in result.checks], ["failed"] * 4)
         receipt["tool_effects"] *= 2
-        self.assertEqual(assess_fidelity("t", receipt, facts, "答复").coverage, 0)
+        self.assertEqual(assess_fidelity("t", receipt, facts, "答复").structured_status, "failed")
 
 
 @unittest.skipUnless(os.environ.get("BAOXIAN_TEST_HERMES_SOURCE") and os.environ.get("BAOXIAN_TEST_HERMES_DEPS"),

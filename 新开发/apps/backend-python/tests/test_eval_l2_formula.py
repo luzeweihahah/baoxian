@@ -196,9 +196,41 @@ class GoldTests(unittest.TestCase):
             self.assertEqual({row["case_id"]: row["status"] for row in cases}, {
                 "short-140": CaseStatus.PASSED, "short-384": CaseStatus.PENDING_REVIEW,
                 "long-clause": CaseStatus.PENDING_REVIEW,
+                "long-432-ci-34p": CaseStatus.FAILED, "long-171-ci-43p": CaseStatus.FAILED,
             })
             for row in cases[:2]:
                 self.assertEqual(row["deterministic_metrics"]["gold_accuracy"], 1)
+            rollout_expectations = {
+                "long-432-ci-34p": (4 / 6, {"moderate_illness_benefit", "minor_death_benefit_limit"}),
+                "long-171-ci-43p": (4 / 8, {"death_benefit", "cardiovascular_second_benefit",
+                                          "senior_major_illness_extra_benefit", "waiting_period_days"}),
+            }
+            for row in cases:
+                if row["case_id"] not in rollout_expectations:
+                    continue
+                accuracy, missing = rollout_expectations[row["case_id"]]
+                trace = read(result_dir / row["trace_ref"])["trace"]
+                self.assertEqual(row["deterministic_metrics"]["gold_accuracy"], accuracy)
+                self.assertFalse(trace["long_clause_rollout"])
+                self.assertEqual(trace["candidate_source"], "frozen_replay")
+                self.assertEqual(trace["page_delivery_status"], "complete")
+                self.assertEqual({item["location"] for item in trace["findings"]
+                                  if item["code"] == "gold_result_missing"}, missing)
+                self.assertIn("long_clause_body_segment_without_formula", row["message"])
+                self.assertIn("long_clause_cross_segment_structure_missing", row["message"])
+
+    def test_long_clause_placeholder_segments_cannot_pass_even_with_the_original_narrow_gold(self):
+        for number in (432, 171):
+            with self.subTest(number=number):
+                root = FIXTURES / f"long-{number}"
+                manifest = root / "segmented" / "manifest.json"
+                gold = read(root / "gold.json")
+                gold["items"] = gold["items"][:4]
+                result = l2_formula.score_manifest(manifest, gold)
+                self.assertEqual(result.deterministic_metrics["gold_accuracy"], 1)
+                self.assertEqual(result.status, CaseStatus.PENDING_REVIEW)
+                self.assertFalse(result.trace["long_clause_rollout"])
+                self.assertIn("long_clause_body_segment_without_formula", result.message)
 
     def test_384_rejects_deleted_refund_row_and_wrong_cash_value_timing(self):
         root = FIXTURES / "384"

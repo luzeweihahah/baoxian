@@ -94,7 +94,7 @@ def main(argv=None):
             if not comparison.comparable:
                 print("Evaluation runs are incomparable", file=sys.stderr)
                 return 2
-            if args.fail_on_regression and comparison.regressions:
+            if args.fail_on_regression and comparison.status == "regression":
                 return 1
     except (KeyError, ValueError, OSError, TypeError) as exc:
         print(f"Evaluation error: {redact(str(exc))}", file=sys.stderr)

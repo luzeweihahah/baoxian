@@ -12,7 +12,10 @@ from .company_disclosures import AMOUNT, PERIOD_ID
 
 
 QUARTER_NAMES = {'一': '1', '二': '2', '三': '3', '四': '4'}
-TITLE = re.compile(r'([0-9]{4})\s*年\s*(?:第?\s*([一二三四1-4])\s*季度报告|((?:半)?年度报告|中期报告))')
+TITLE = re.compile(
+    r'([0-9]{4})\s*年?\s*(?:第?\s*([一二三四1-4])\s*季度报告|((?:半)?年度(?:信息披露)?报告|中期报告|年报))'
+)
+REVERSED_TITLE = re.compile(r'((?:半)?年度(?:信息披露)?报告|中期报告|年报)\s*([0-9]{4})')
 SCOPES = ('consolidated_group', 'reporting_company')
 COLUMN_LABELS = ('本集团', '本公司')
 MONEY = rf'(?:\({AMOUNT}\)|{AMOUNT})'
@@ -146,9 +149,17 @@ def read_securities_filing(company, period, original, body):
         raise ValueError('securities filing digest mismatch')
     pages = PdfReader(BytesIO(body)).pages
     cover = pages[0].extract_text() if pages else ''
-    identity = re.search(rf'^\s*{re.escape(company["name"])}\s*{TITLE.pattern}', cover, re.MULTILINE)
+    identity = re.search(rf'{re.escape(company["name"])}[\s\S]{{0,120}}?{TITLE.pattern}', cover)
+    reversed_identity = (
+        re.search(rf'{re.escape(company["name"])}[\s\S]{{0,120}}?{REVERSED_TITLE.pattern}', cover)
+        if not identity else None
+    )
     if identity:
         confirmed = filing_period(identity) == period
+    elif reversed_identity:
+        kind_text, year_text = reversed_identity.groups()
+        rev_period = f'{year_text}-Q' + ('2' if kind_text in {'半年度报告', '中期报告'} else '4')
+        confirmed = rev_period == period
     else:
         # Some published annual PDFs render their cover with a broken Chinese font mapping.
         # The issuer's verified exchange code and the running year heading independently identify it.

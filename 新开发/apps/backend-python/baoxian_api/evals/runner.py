@@ -12,7 +12,8 @@ import subprocess
 from time import monotonic
 from uuid import uuid4
 
-from .isolation import EvalIsolationConfig, isolation_fingerprint, redact, validate_modes, validate_resume
+from .isolation import EvalIsolationConfig, IsolationError, isolation_fingerprint, redact, validate_modes
+from .isolation import validate_resume as _validate_resume_selection
 from .models import (
     CaseStatus, EvalBudget, EvalCase, EvalResult, EvalRunMeta, EvalSuiteSpec,
     ModelMode, ResourceMode, freeze, json_data,
@@ -127,6 +128,18 @@ def _git_identity():
     return sha, digest.hexdigest()
 
 
+def validate_resume(meta, *, suite_ids, resource_mode, model_mode, input_fingerprint, isolation):
+    _validate_resume_selection(
+        meta, suite_ids=suite_ids, resource_mode=resource_mode, model_mode=model_mode,
+        input_fingerprint=input_fingerprint, isolation=isolation,
+    )
+    git_sha, dirty_fingerprint = _git_identity()
+    if "git_sha" not in meta or meta["git_sha"] != git_sha:
+        raise IsolationError("Resume git_sha differs from the saved run")
+    if meta.get("dirty_fingerprint") != dirty_fingerprint:
+        raise IsolationError("Resume dirty_fingerprint differs from the saved run")
+
+
 def _inputs_fingerprint(selected, provider_config):
     manifest = []
     for suite, case in selected:
@@ -209,7 +222,7 @@ class EvalRunner:
         else:
             run_dir = Path(resume)
             meta = read_meta(run_dir)
-            validate_resume(
+            _validate_resume_selection(
                 meta, suite_ids=suite_ids, resource_mode=resource_mode, model_mode=model_mode,
                 input_fingerprint=input_fingerprint, isolation=isolation,
             )

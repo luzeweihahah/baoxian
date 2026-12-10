@@ -17,7 +17,9 @@ from pypdf.errors import PdfReadError
 
 from .company_disclosures import (
     AiaCompanyDisclosures, ChinaLifeCompanyDisclosures, AXACompanyDisclosures,
-    china_listing, china_pdf_url,
+    CpicCompanyDisclosures, NciCompanyDisclosures, PingAnCompanyDisclosures,
+    PiccCompanyDisclosures, PostCompanyDisclosures, TaikangCompanyDisclosures,
+    SunCompanyDisclosures, china_listing, china_pdf_url, nci_institution_pdf_facts,
 )
 from .company_registry import CompanyRegistry, REGISTRATIONS, domain_matches, official_host
 from .company_securities_filing import TITLE, filing_period, read_securities_filing
@@ -39,15 +41,35 @@ SOURCES = {
 }
 SOLVENCY = {adapter.company_name: adapter for adapter in (
     AiaCompanyDisclosures, ChinaLifeCompanyDisclosures, AXACompanyDisclosures,
+    CpicCompanyDisclosures, NciCompanyDisclosures, PingAnCompanyDisclosures,
+    PiccCompanyDisclosures, PostCompanyDisclosures, TaikangCompanyDisclosures,
+    SunCompanyDisclosures,
 )}
 CHINA = ChinaLifeCompanyDisclosures.company_name
 AXA = AXACompanyDisclosures.company_name
+CPIC = CpicCompanyDisclosures.company_name
+NCI = NciCompanyDisclosures.company_name
+PINGAN = PingAnCompanyDisclosures.company_name
+PICC = PiccCompanyDisclosures.company_name
+POST = PostCompanyDisclosures.company_name
+TAIKANG = TaikangCompanyDisclosures.company_name
+SUN = SunCompanyDisclosures.company_name
 NFRA = 'https://www.nfra.gov.cn'
 NFRA_DETAIL = NFRA + '/cbircweb/DocInfo/SelectByDocId?docId='
 NFRA_LIST = NFRA + '/cbircweb/DocInfo/SelectDocByItemIdAndChild?itemId=863&pageSize=50&pageIndex=1'
 AXA_ROOT = 'https://www.icbc-axa.com'
 AXA_NOTICES = AXA_ROOT + '/information/license_notice/knowledge.jsp'
 AXA_DIVIDENDS = AXA_ROOT + '/public/special_infor_temp/special_infor_6/publicIndex.jsp'
+NCI_REPORTS = 'https://www.newchinalife.com/node/398'
+NCI_NOTICES = 'https://www.newchinalife.com/node/2720'
+CPIC_ANNUAL_REPORTS = 'https://www.cpic.com.cn/xrsbx/gkxxpl/ndxx/?subMenu=2&inSub=1'
+PINGAN_ANNUAL_REPORTS = (
+    'https://life.pingan.com/ilife-home/docAttachment/queryDocumentAttachmentList'
+    '?pageId=200c389bb2d2463c8e90dbcfb7965bb2'
+)
+PICC_ANNUAL_REPORTS = 'https://www.picclife.com/picclifewebsite/webfile/ComprehensiveInformation/index.html'
+POST_ANNUAL_REPORTS = 'https://www.chinapost-life.com/publish/publish2/'
+TAIKANG_ANNUAL_REPORTS = 'https://www.taikanglife.com/publicinfonew/annualinfonew/list_402_1.html'
 CHINA_REPORTS = (
     'https://www.e-chinalife.com/tzzgx/tzzgx/dqbg/nbbnb/',
     'https://www.e-chinalife.com/tzzgx/tzzgx/dqbg/jb/',
@@ -105,6 +127,18 @@ class CompanyRefresh:
             result['dividend'] = SOURCE_URLS[name]
         if name == CHINA:
             result['securities_quarterly_report'] = CHINA_REPORTS[0]
+        if name == NCI:
+            result.update(securities_quarterly_report=NCI_REPORTS, institution_event=NCI_NOTICES)
+        if name == CPIC:
+            result['securities_quarterly_report'] = CPIC_ANNUAL_REPORTS
+        if name == PINGAN:
+            result['securities_quarterly_report'] = PINGAN_ANNUAL_REPORTS
+        if name == PICC:
+            result['securities_quarterly_report'] = PICC_ANNUAL_REPORTS
+        if name == POST:
+            result['securities_quarterly_report'] = POST_ANNUAL_REPORTS
+        if name == TAIKANG:
+            result['securities_quarterly_report'] = TAIKANG_ANNUAL_REPORTS
         if name == AXA:
             result.update(dividend=AXA_DIVIDENDS, institution_event=AXA_NOTICES)
         return result
@@ -152,8 +186,11 @@ class CompanyRefresh:
         if category not in self.plans(company):
             raise ValueError('unconfirmed_company_source')
         if category == 'dividend' and company['name'] != AXA:
+            discover_only = company['name'] in {
+                CHINA, CPIC, NCI, PINGAN, POST, TAIKANG,
+            } and not retry
             return await self.upstream.dividends.process(
-                company['id'], discover=company['name'] == CHINA and not retry, **retry,
+                company['id'], discover=discover_only, **retry,
             )
         handler = {
             'legal_entity': self.legal_entities, 'institution_event': self.institutions,
@@ -234,8 +271,27 @@ class CompanyRefresh:
                                                'solvency_candidate': dict(receipt['candidate'], candidateId=candidate['candidateId'])})
 
     async def securities(self, company, targets=(), handled=None):
-        hosts = REGISTRY[company['name']]
-        allowed_periods = set(_periods(date.today()))
+        name = company['name']
+        hosts = REGISTRY[name]
+        today = date.today()
+        allowed_periods = set(_periods(today)) | {f'{today.year - 1}-Q4'}
+        if name == NCI:
+            async for item in self._nci_securities(company, allowed_periods, targets, handled):
+                yield item
+            return
+        if name == CPIC:
+            async for item in self._cpic_annual_reports(company, allowed_periods, targets, handled):
+                yield item
+            return
+        if name == PINGAN:
+            async for item in self._pingan_annual_reports(company, allowed_periods, targets, handled):
+                yield item
+            return
+        if name in {PICC, POST, TAIKANG}:
+            listing = {PICC: PICC_ANNUAL_REPORTS, POST: POST_ANNUAL_REPORTS, TAIKANG: TAIKANG_ANNUAL_REPORTS}[name]
+            async for item in self._static_annual_reports(company, listing, hosts, allowed_periods, targets, handled):
+                yield item
+            return
         for listing_url in CHINA_REPORTS:
             try:
                 page = await self._page(listing_url, hosts)
@@ -284,6 +340,175 @@ class CompanyRefresh:
                                    'full_report', body, 'application/pdf', {'securities_filing': report},
                                    period=period, provenance={'listing_url': listing_url, 'disclosed_on': row['date'],
                                                               'discovery_target': target})
+
+    async def _nci_securities(self, company, allowed_periods, targets, handled):
+        hosts = ('www.newchinalife.com', 'static-cdn.newchinalife.com')
+        try:
+            page = await self._page(NCI_REPORTS, hosts)
+        except Exception as error:
+            yield f'securities_listing:{NCI_REPORTS}:{error}'
+            return
+        soup = BeautifulSoup(page['html'], 'html.parser')
+        for anchor in soup.select('a[href]'):
+            href = anchor['href']
+            if not urlsplit(href).path.lower().endswith('.pdf'):
+                continue
+            raw = ' '.join(anchor.get_text(' ', strip=True).split())
+            date_match = re.search(r'(\d{4}-\d{2}-\d{2})', raw)
+            title = raw[:date_match.start()].strip() if date_match else raw
+            match = TITLE.search(title)
+            if not match or not title.startswith(NCI):
+                continue
+            period = filing_period(match)
+            if period not in allowed_periods:
+                continue
+            target = urljoin(page['url'], href)
+            if targets and target not in targets:
+                continue
+            if handled is not None:
+                handled.add(target)
+            disclosed_on = date_match[1] if date_match else None
+            async for obs in self._publish_securities_pdf(
+                company, target, period, hosts, NCI_REPORTS, disclosed_on, securities_code='601336',
+            ):
+                yield obs
+
+    async def _cpic_annual_reports(self, company, allowed_periods, targets, handled):
+        hosts = ('www.cpic.com.cn',)
+        try:
+            page = await self._page(CPIC_ANNUAL_REPORTS, hosts)
+        except Exception as error:
+            yield f'securities_listing:{CPIC_ANNUAL_REPORTS}:{error}'
+            return
+        soup = BeautifulSoup(page['html'], 'html.parser')
+        seen = set()
+        for anchor in soup.select('a[href]'):
+            href = anchor['href']
+            if not urlsplit(href).path.lower().endswith('.pdf'):
+                continue
+            title = ' '.join(anchor.get_text(' ', strip=True).split())
+            match = TITLE.search(title)
+            if not match or '年度信息披露报告' not in title:
+                continue
+            period = filing_period(match)
+            if period not in allowed_periods:
+                continue
+            target = urljoin(page['url'], href)
+            if target in seen:
+                continue
+            seen.add(target)
+            if targets and target not in targets:
+                continue
+            if handled is not None:
+                handled.add(target)
+            date_match = re.search(r'/(\d{4})/(\d{2})/(\d{2})/', urlsplit(target).path)
+            disclosed_on = f'{date_match[1]}-{date_match[2]}-{date_match[3]}' if date_match else None
+            async for obs in self._publish_securities_pdf(
+                company, target, period, hosts, CPIC_ANNUAL_REPORTS, disclosed_on,
+                report_scope='annual_disclosure_report',
+            ):
+                yield obs
+
+    async def _pingan_annual_reports(self, company, allowed_periods, targets, handled):
+        hosts = ('life.pingan.com', 'cdn.life.pingan.com')
+        try:
+            page = await self.gateway.fetch_page(PINGAN_ANNUAL_REPORTS, {'method': 'POST', 'followRedirects': False})
+            payload = json.loads(page['html'])
+            rows = payload.get('DATA') if isinstance(payload, dict) and payload.get('CODE') == '00' else None
+            if not isinstance(rows, list):
+                raise ValueError('missing_pingan_annual_listing')
+        except Exception as error:
+            yield f'securities_listing:{PINGAN_ANNUAL_REPORTS}:{error}'
+            return
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            title = (row.get('attachmentName') or '').strip()
+            match = TITLE.search(title)
+            if not match or '年度信息披露报告' not in title:
+                continue
+            period = filing_period(match)
+            if period not in allowed_periods:
+                continue
+            target = urljoin(page['url'], (row.get('attachmentDmzUrl') or '').strip())
+            if not urlsplit(target).path.lower().endswith('.pdf'):
+                continue
+            if targets and target not in targets:
+                continue
+            if handled is not None:
+                handled.add(target)
+            disclosed_on = (row.get('showTime') or '').strip()[:10] or None
+            async for obs in self._publish_securities_pdf(
+                company, target, period, hosts, PINGAN_ANNUAL_REPORTS, disclosed_on,
+                report_scope='annual_disclosure_report',
+            ):
+                yield obs
+
+    async def _static_annual_reports(self, company, listing_url, hosts, allowed_periods, targets, handled):
+        try:
+            page = await self._page(listing_url, hosts)
+        except Exception as error:
+            yield f'securities_listing:{listing_url}:{error}'
+            return
+        soup = BeautifulSoup(page['html'], 'html.parser')
+        seen = set()
+        for anchor in soup.select('a[href]'):
+            href = anchor['href']
+            if not urlsplit(href).path.lower().endswith('.pdf'):
+                continue
+            raw = ' '.join(anchor.get_text(' ', strip=True).split())
+            date_match = re.search(r'(\d{4}-\d{2}-\d{2})', raw)
+            title = raw[:date_match.start()].strip() if date_match else raw
+            match = TITLE.search(title)
+            if not match or '年度信息披露报告' not in title:
+                continue
+            period = filing_period(match)
+            if period not in allowed_periods:
+                continue
+            target = urljoin(page['url'], href.replace('//upload/', '/upload/'))
+            if target in seen:
+                continue
+            seen.add(target)
+            if targets and target not in targets:
+                continue
+            if handled is not None:
+                handled.add(target)
+            disclosed_on = date_match[1] if date_match else None
+            if disclosed_on is None:
+                path_date = re.search(r'/(\d{4})/(\d{2})[-/](\d{2})/', urlsplit(target).path)
+                if path_date:
+                    disclosed_on = f'{path_date[1]}-{path_date[2]}-{path_date[3]}'
+            async for obs in self._publish_securities_pdf(
+                company, target, period, hosts, listing_url, disclosed_on,
+                report_scope='annual_disclosure_report',
+            ):
+                yield obs
+
+    async def _publish_securities_pdf(self, company, target, period, hosts, listing_url, disclosed_on, *,
+                                      securities_code=None, report_scope='issuer_periodic_report'):
+        source = {}
+        try:
+            final, body = await self._pdf(target, hosts)
+            source = {'url': final, 'sha256': sha256(body).hexdigest(), 'sizeBytes': len(body)}
+            issuer = dict(company, securitiesCode=securities_code) if securities_code else dict(company)
+            report = await asyncio.to_thread(read_securities_filing, issuer, period, source, body)
+        except Exception as error:
+            kind = REASONS.get(str(error))
+            if isinstance(error, PdfReadError) or str(error) in INVALID_PDF:
+                kind = 'original_integrity'
+            yield {'reason': f'securities_report:{error}', 'target': target, 'report_period': period,
+                   'record_key': 'full_report', 'review_kind': kind, 'source': source}
+            return
+        if report['shareholders'] and not report['issues'] and not report['missing_fields']:
+            try:
+                yield await self._profile(company, 'shareholding', 'issuer_shareholders', final, period,
+                                          body, 'application/pdf', report['shareholders'], published=disclosed_on)
+            except Exception as error:
+                yield {'reason': f'shareholder_publication:{error}', 'target': target}
+        yield _observation('securities_quarterly_report', 'official_securities_filings', final,
+                           'full_report', body, 'application/pdf', {'securities_filing': report},
+                           period=period, provenance={'listing_url': listing_url, 'disclosed_on': disclosed_on,
+                                                      'discovery_target': target, 'report_scope': report_scope})
 
     async def catalog(self, company):
         adapter = CompanyRegistry(self.gateway).catalog_for(company, [])
@@ -356,6 +581,10 @@ class CompanyRefresh:
                                       'application/pdf', facts, published=data['publishDate'][:10])
 
     async def institutions(self, company, targets=(), handled=None):
+        if company['name'] == NCI:
+            async for item in self._nci_institutions(company, targets, handled):
+                yield item
+            return
         index = await self._page(AXA_NOTICES, REGISTRY[AXA])
         soup = BeautifulSoup(index['html'], 'html.parser')
         urls = list(dict.fromkeys(urljoin(index['url'], tag['href']) for tag in soup.find_all('a', href=True)
@@ -376,6 +605,34 @@ class CompanyRefresh:
                     continue
                 yield await self._profile(company, 'institution_event', 'official_license_notices', page['url'],
                                           urlsplit(url).path, _body(page), 'text/html', facts)
+            except Exception as error:
+                yield {'reason': f'institution_notice:{error}', 'target': url}
+
+    async def _nci_institutions(self, company, targets, handled):
+        hosts = ('www.newchinalife.com', 'static-cdn.newchinalife.com')
+        index = await self._page(NCI_NOTICES, hosts)
+        soup = BeautifulSoup(index['html'], 'html.parser')
+        urls = list(dict.fromkeys(
+            urljoin(index['url'], tag['href']) for tag in soup.select('a[href]')
+            if urlsplit(tag['href']).path.lower().endswith('.pdf')
+            and ('保险许可证' in tag.get_text(' ', strip=True) or '变更营业场所' in tag.get_text(' ', strip=True))
+        ))
+        if not urls:
+            yield 'institution_notice_listing_unconfirmed'
+        for url in urls[:10]:
+            if targets and url not in targets:
+                continue
+            if handled is not None:
+                handled.add(url)
+            try:
+                final, body = await self._pdf(url, hosts)
+                facts = await asyncio.to_thread(nci_institution_pdf_facts, body, company['name'])
+                if not facts:
+                    yield {'reason': 'institution_notice_unresolved', 'target': url,
+                           'record_key': urlsplit(url).path, 'source': {'sha256': sha256(body).hexdigest()}}
+                    continue
+                yield await self._profile(company, 'institution_event', 'official_license_notices', final,
+                                          urlsplit(final).path, body, 'application/pdf', facts)
             except Exception as error:
                 yield {'reason': f'institution_notice:{error}', 'target': url}
 

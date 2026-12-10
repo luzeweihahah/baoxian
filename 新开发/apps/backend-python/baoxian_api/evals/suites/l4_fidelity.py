@@ -1,7 +1,7 @@
 """Deterministic checks over trusted tool receipts and advisory text flags."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, DecimalException
 from enum import StrEnum
 import re
@@ -41,6 +41,7 @@ class ExpectedFact:
     state: FieldState
     value: str | int | Decimal | None = None
     cash_value: bool = False
+    tool: str = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,22 +109,48 @@ def _decimal(value):
     return amount
 
 
-def _check(expected, refs):
-    matches = refs.get(expected.tool_call_id, ())
-    if len(matches) != 1:
-        return "pending_review", "missing_or_ambiguous_tool_call"
-    ref = matches[0]
+def _bindings(ref, path):
     provenance = ref.get("facts", ())
-    bindings = [fact for fact in provenance if isinstance(fact, Mapping)
-                and _equal(fact.get("path"), expected.path)] if isinstance(provenance, (list, tuple)) else []
+    return [fact for fact in provenance if isinstance(fact, Mapping)
+            and _equal(fact.get("path"), path)] if isinstance(provenance, (list, tuple)) else []
+
+
+def _scope_matches(scope, expected):
+    return isinstance(scope, Mapping) and all(
+        key in scope and _equal(scope[key], value) for key, value in expected.items()
+    )
+
+
+def _check(expected, refs):
+    expected_scope = expected.scope.mapping()
+    call = refs.get(expected.tool_call_id)
+    if call is None:
+        semantic = [(tool, ref) for tool, ref in refs.values() if any(
+            _scope_matches(binding.get("scope"), expected_scope) for binding in _bindings(ref, expected.path)
+        )]
+        matches = [entry for entry in semantic if entry[0] == expected.tool]
+        if len(matches) > 1:
+            return "pending_review", "ambiguous_tool_call"
+        if not matches:
+            if semantic:
+                return "failed", "tool_mismatch"
+            # A sole call to the expected tool and field can expose a scope error.
+            matches = [(tool, ref) for tool, ref in refs.values()
+                       if tool == expected.tool and _bindings(ref, expected.path)]
+            if len(matches) != 1:
+                return "pending_review", "missing_or_ambiguous_tool_call"
+        call = matches[0]
+    tool, ref = call
+    if tool != expected.tool:
+        return "failed", "tool_mismatch"
+    bindings = _bindings(ref, expected.path)
     if len(bindings) != 1 or not isinstance(ref.get("payload"), (Mapping, list, tuple)):
         return "pending_review", "missing_or_ambiguous_field_binding"
     binding = bindings[0]
     scope = binding.get("scope")
-    expected_scope = expected.scope.mapping()
     if not isinstance(scope, Mapping) or not expected_scope.keys() <= scope.keys():
         return "pending_review", "incomplete_scope"
-    if not all(_equal(scope[key], value) for key, value in expected_scope.items()):
+    if not _scope_matches(scope, expected_scope):
         return "failed", "scope_mismatch"
     try:
         state = FieldState(binding.get("state"))
@@ -158,16 +185,26 @@ def assess_fidelity(
     supplies these bindings.
     """
     refs = {}
+    invalid = bool(receipt and receipt.get("turn_id") != turn_id)
     effects = receipt.get("tool_effects", ())
     if turn_id and receipt.get("turn_id") == turn_id and isinstance(effects, (list, tuple)):
         for effect in effects:
             ref = effect.get("result_ref") if isinstance(effect, Mapping) else None
-            if not isinstance(ref, Mapping) or ref.get("turn_id") != turn_id:
+            if not isinstance(effect, Mapping) or effect.get("turn_id", turn_id) != turn_id:
+                invalid = True
                 continue
-            call_id = ref.get("tool_call_id")
-            if isinstance(call_id, str) and call_id:
-                refs.setdefault(call_id, []).append(ref)
-    checks = tuple(FactCheck(fact.tool_call_id, fact.path, *_check(fact, refs)) for fact in expected)
+            if ref is None:
+                continue
+            call_id = ref.get("tool_call_id") if isinstance(ref, Mapping) else None
+            if (not isinstance(call_id, str) or not call_id or call_id in refs
+                or ref.get("turn_id") != turn_id
+                or effect.get("tool_call_id", call_id) != call_id):
+                invalid = True
+                continue
+            refs[call_id] = (effect.get("tool"), ref)
+    checks = tuple(FactCheck(fact.tool_call_id, fact.path, *(
+        ("failed", "invalid_tool_receipt_identity") if invalid else _check(fact, refs)
+    )) for fact in expected)
     verified = sum(check.status != "pending_review" for check in checks)
     if any(check.status == "failed" for check in checks):
         structured_status = "failed"

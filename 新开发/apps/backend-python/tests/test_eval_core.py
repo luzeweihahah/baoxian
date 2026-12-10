@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from baoxian_api.evals.models import (
     CaseStatus, EvalBudget, EvalCase, EvalResult, EvalSuiteSpec, ModelMode, ResourceMode,
@@ -196,6 +197,49 @@ class IsolationTests(unittest.TestCase):
 
 
 class BudgetTests(unittest.TestCase):
+    def test_resume_rejects_changed_code_identity_before_updating_archive(self):
+        from baoxian_api.evals.isolation import IsolationError
+        from baoxian_api.evals.runner import validate_resume
+
+        calls = []
+
+        def execute(case, context):
+            calls.append(case.case_id)
+            return EvalResult(CaseStatus.PASSED)
+
+        registry = SuiteRegistry()
+        registry.register(
+            EvalSuiteSpec("resume", (ResourceMode.FROZEN,), (ModelMode.REPLAY,)),
+            (EvalCase("one"), EvalCase("two")), execute,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runner = EvalRunner(registry, Path(directory))
+            with patch("baoxian_api.evals.runner._git_identity", return_value=("original", "clean")):
+                run = runner.run(budget=EvalBudget(max_cases=1))
+            original_meta = (run / "meta.json").read_bytes()
+            original_journal = (run / "cases.jsonl").read_bytes()
+            meta = json.loads(original_meta)
+            for field, identity in (
+                ("git_sha", ("another-commit", "clean")),
+                ("dirty_fingerprint", ("original", "different-diff")),
+            ):
+                with self.subTest(field=field):
+                    with patch("baoxian_api.evals.runner._git_identity", return_value=identity):
+                        with self.assertRaisesRegex(IsolationError, field):
+                            validate_resume(
+                                meta, suite_ids=("resume",), resource_mode=ResourceMode.FROZEN,
+                                model_mode=ModelMode.REPLAY, input_fingerprint=meta["input_fingerprint"],
+                                isolation=None,
+                            )
+                        with self.assertRaisesRegex(IsolationError, field):
+                            runner.run(resume=run, budget=EvalBudget(max_cases=2))
+                    self.assertEqual(calls, ["one"])
+                    self.assertEqual((run / "meta.json").read_bytes(), original_meta)
+                    self.assertEqual((run / "cases.jsonl").read_bytes(), original_journal)
+            with patch("baoxian_api.evals.runner._git_identity", return_value=("original", "clean")):
+                runner.run(resume=run, budget=EvalBudget(max_cases=2))
+            self.assertEqual(calls, ["one", "two"])
+
     def test_budget_counts_trigger_and_remaining_without_extra_adapter_calls(self):
         from unittest.mock import patch
         from baoxian_api.evals.report import read_cases
@@ -292,6 +336,40 @@ class RedactionTests(unittest.TestCase):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_cli_compare_rejects_loss_of_passed_deterministic_coverage(self):
+        from baoxian_api.evals.compare import compare_runs
+
+        registry = SuiteRegistry()
+        registry.register(
+            EvalSuiteSpec("coverage", (ResourceMode.FROZEN,), (ModelMode.REPLAY,)),
+            (EvalCase("one"),),
+            lambda case, context: EvalResult(CaseStatus.PASSED, deterministic_metrics={"accuracy": 1}),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runner = EvalRunner(registry, Path(directory))
+            with patch("baoxian_api.evals.runner._git_identity", return_value=("original", "clean")):
+                baseline, candidate = runner.run(), runner.run(budget=EvalBudget(max_cases=0))
+            journal = candidate / "cases.jsonl"
+            passed_row = json.loads((baseline / "cases.jsonl").read_text(encoding="utf-8"))
+            for status in (
+                "not_executed", "pending_review", "infra_error", "skipped", "budget_exceeded",
+                "budget_exhausted", "missing_row", "missing_journal",
+            ):
+                with self.subTest(status=status):
+                    if status == "missing_journal":
+                        journal.unlink()
+                    elif status == "missing_row":
+                        journal.write_text("", encoding="utf-8")
+                    elif status != "not_executed":
+                        journal.write_text(json.dumps(passed_row | {"status": status}) + "\n", encoding="utf-8")
+                    report = compare_runs(baseline, candidate)
+                    self.assertEqual(report.status, "regression")
+                    self.assertEqual(report.regressions, ("coverage/one",))
+                    self.assertNotIn("pass_rate", report.metrics)
+                    result = cli("compare", baseline, candidate, "--fail-on-regression")
+                    self.assertEqual(result.returncode, 2 if status.startswith("missing_") else 1, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["regressions"], ["coverage/one"])
+
     def test_cli_compare_synthetic_runs_passes_regression_gate(self):
         with tempfile.TemporaryDirectory() as directory:
             runs = []
@@ -306,7 +384,7 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Failures", result.stdout)
 
-    def test_only_paired_deterministic_regressions_fail_the_cli_gate(self):
+    def test_deterministic_score_or_coverage_loss_fails_the_cli_gate(self):
         def run(statuses, scores=(1, 0), model_mode=ModelMode.REPLAY, cases=None, tokens=1,
                 resource_mode=ResourceMode.FROZEN, deterministic_status=True):
             registry = SuiteRegistry()
@@ -341,7 +419,8 @@ class ComparisonTests(unittest.TestCase):
 
             infra = run(("infra_error", "pending_review"), tokens=50)
             result = cli("compare", baseline, infra, "--fail-on-regression")
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["regressions"], ["paired/one"])
             self.assertEqual(json.loads(result.stdout)["excluded_from_pass_rate"], ["paired/one", "paired/two"])
             subjective_baseline = run(("passed", "passed"), deterministic_status=False)
             subjective_candidate = run(("failed", "failed"), deterministic_status=False)

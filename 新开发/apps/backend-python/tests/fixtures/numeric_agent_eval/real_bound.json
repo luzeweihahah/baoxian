@@ -1,0 +1,461 @@
+[
+  {
+    "case_id": "51-p1-reverse-rate",
+    "group": "real_bound",
+    "acceptance": [
+      "AC-02"
+    ],
+    "review": "现用库 #51 友邦臻裕人生年金（分红型）费率表，每1000元年交保费对应基本保额，趸交 0 岁男/女。",
+    "input": {
+      "document_id": 51,
+      "pdf": "51.pdf",
+      "layout": "51.layout.json",
+      "pdf_sha256": "d9e7fff61837111001c3ecdb7bdb23baf4be6fd8856fddbb1e3224f7d58d2a2a",
+      "layout_sha256": "7c2fa20db1781f8131f6a294906ada78a2a439a3658ff061ce7b5d5ee1dee891",
+      "page_count": 1
+    },
+    "expected": {
+      "source_sha256": "d9e7fff61837111001c3ecdb7bdb23baf4be6fd8856fddbb1e3224f7d58d2a2a",
+      "observations": [
+        {
+          "source": {
+            "page": 1,
+            "table_id": "f3e73589a1bbcaa2ca31c6038e2610c24abf54f734399caa554adbaa34ce06ae",
+            "row": 1,
+            "column": 1
+          },
+          "conditions": {
+            "age": 0,
+            "sex": "male",
+            "payment_years": 0
+          },
+          "measure": {
+            "quantity": "sum_assured",
+            "denominator": "annual_premium",
+            "basis": 1000,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "11.5",
+          "value": "11.5"
+        },
+        {
+          "source": {
+            "page": 1,
+            "table_id": "f3e73589a1bbcaa2ca31c6038e2610c24abf54f734399caa554adbaa34ce06ae",
+            "row": 1,
+            "column": 2
+          },
+          "conditions": {
+            "age": 0,
+            "sex": "female",
+            "payment_years": 0
+          },
+          "measure": {
+            "quantity": "sum_assured",
+            "denominator": "annual_premium",
+            "basis": 1000,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "11.5",
+          "value": "11.5"
+        }
+      ]
+    }
+  },
+  {
+    "case_id": "80-p1-cash-value",
+    "group": "real_bound",
+    "acceptance": [
+      "AC-02"
+    ],
+    "review": "现用库 #80 友邦盈相伴终身寿险（分红型）现金价值表，每120元基本保额，3年交男 18岁第0/1/2年度。 第2、6页对照第60保单年度的交费期和性别；第7页覆盖打印零及第45/46年度相邻实值/空白。各页按独立表头标注。",
+    "input": {
+      "document_id": 80,
+      "pdf": "80.pdf",
+      "layout": "80.layout.json",
+      "pdf_sha256": "ceffaa68f8287c48c7e27ef0cf2a91b75e2027579786a4c7ecaa35bc2a29a801",
+      "layout_sha256": "ceb6fedcf0f699a847ea569a499b6579e1526469528876eb45586ecaeff5cb83",
+      "page_count": 20
+    },
+    "expected": {
+      "source_sha256": "ceffaa68f8287c48c7e27ef0cf2a91b75e2027579786a4c7ecaa35bc2a29a801",
+      "observations": [
+        {
+          "source": {
+            "page": 1,
+            "table_id": "7c8d82ac374d4b0f127ac5620b1a85455ee8d1a1533b4ebd1202966daae37e4d",
+            "row": 1,
+            "column": 1
+          },
+          "conditions": {
+            "age": 18,
+            "sex": "male",
+            "payment_years": 3,
+            "policy_year": 0
+          },
+          "measure": {
+            "quantity": "cash_value",
+            "denominator": "sum_assured",
+            "basis": 120,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "0",
+          "value": "0"
+        },
+        {
+          "source": {
+            "page": 1,
+            "table_id": "7c8d82ac374d4b0f127ac5620b1a85455ee8d1a1533b4ebd1202966daae37e4d",
+            "row": 2,
+            "column": 1
+          },
+          "conditions": {
+            "age": 18,
+            "sex": "male",
+            "payment_years": 3,
+            "policy_year": 1
+          },
+          "measure": {
+            "quantity": "cash_value",
+            "denominator": "sum_assured",
+            "basis": 120,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "9",
+          "value": "9"
+        },
+        {
+          "source": {
+            "page": 1,
+            "table_id": "7c8d82ac374d4b0f127ac5620b1a85455ee8d1a1533b4ebd1202966daae37e4d",
+            "row": 3,
+            "column": 1
+          },
+          "conditions": {
+            "age": 18,
+            "sex": "male",
+            "payment_years": 3,
+            "policy_year": 2
+          },
+          "measure": {
+            "quantity": "cash_value",
+            "denominator": "sum_assured",
+            "basis": 120,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "23",
+          "value": "23"
+        },
+        {
+          "source": {
+            "page": 2,
+            "table_id": "d104792752e7459da1deb6fc9c1a270584c89a95ff0ac938f7cc89f3e70c481f",
+            "row": 61,
+            "column": 1
+          },
+          "conditions": {
+            "age": 18,
+            "sex": "male",
+            "payment_years": 6,
+            "policy_year": 60
+          },
+          "measure": {
+            "quantity": "cash_value",
+            "denominator": "sum_assured",
+            "basis": 120,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "348",
+          "value": "348"
+        },
+        {
+          "source": {
+            "page": 6,
+            "table_id": "ee01a06f1a13e8b47d45149b6e9e45557ed3287e4d20ed3441c249a9d104f1f4",
+            "row": 61,
+            "column": 1
+          },
+          "conditions": {
+            "age": 18,
+            "sex": "female",
+            "payment_years": 3,
+            "policy_year": 60
+          },
+          "measure": {
+            "quantity": "cash_value",
+            "denominator": "sum_assured",
+            "basis": 120,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "331",
+          "value": "331"
+        },
+        {
+          "source": {
+            "page": 7,
+            "table_id": "bb287ca5a0f7c28b873090d7251aaa0032da0781873e7eb40c56b35ea167698b",
+            "row": 1,
+            "column": 2
+          },
+          "conditions": {
+            "age": 19,
+            "sex": "female",
+            "payment_years": 6,
+            "policy_year": 0
+          },
+          "measure": {
+            "quantity": "cash_value",
+            "denominator": "sum_assured",
+            "basis": 120,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "0",
+          "value": "0"
+        },
+        {
+          "source": {
+            "page": 7,
+            "table_id": "bb287ca5a0f7c28b873090d7251aaa0032da0781873e7eb40c56b35ea167698b",
+            "row": 46,
+            "column": 43
+          },
+          "conditions": {
+            "age": 60,
+            "sex": "female",
+            "payment_years": 6,
+            "policy_year": 45
+          },
+          "measure": {
+            "quantity": "cash_value",
+            "denominator": "sum_assured",
+            "basis": 120,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "1533",
+          "value": "1533"
+        },
+        {
+          "source": {
+            "page": 7,
+            "table_id": "bb287ca5a0f7c28b873090d7251aaa0032da0781873e7eb40c56b35ea167698b",
+            "row": 47,
+            "column": 43
+          },
+          "conditions": {
+            "age": 60,
+            "sex": "female",
+            "payment_years": 6,
+            "policy_year": 46
+          },
+          "measure": {
+            "quantity": "cash_value",
+            "denominator": "sum_assured",
+            "basis": 120,
+            "unit": "CNY"
+          },
+          "status": "blank",
+          "raw": "",
+          "value": null
+        }
+      ]
+    }
+  },
+  {
+    "case_id": "91-p1-per-hundred",
+    "group": "real_bound",
+    "acceptance": [
+      "AC-02"
+    ],
+    "review": "现用库 #91（原#341同版）友邦传世鑫选年金（分红型）费率表，每100元基本保额，0岁男/女。 第2、3、5、9页覆盖不同领取条件、交费期和性别；第5页年龄10/11为相邻实值/空白，第9页覆盖至88周岁。",
+    "input": {
+      "document_id": 91,
+      "pdf": "91.pdf",
+      "layout": "91.layout.json",
+      "pdf_sha256": "6f62d3539d7c86a6e80ab2286ff100d12357596d0bb08d9ea178a254bc2cdc67",
+      "layout_sha256": "7eb06be5f478befcfa76079ee74a2b4130db6644ff418f18132b337fc87f69ac",
+      "page_count": 14
+    },
+    "expected": {
+      "source_sha256": "6f62d3539d7c86a6e80ab2286ff100d12357596d0bb08d9ea178a254bc2cdc67",
+      "observations": [
+        {
+          "source": {
+            "page": 1,
+            "table_id": "b5b78a356de39b1e05a5f72d2428325783d3e0f57702e238f23e7f2e0418cc92",
+            "row": 1,
+            "column": 1
+          },
+          "conditions": {
+            "age": 0,
+            "sex": "male",
+            "payment_years": 0,
+            "coverage_to_age": 105,
+            "annuity_start_anniversary": 5
+          },
+          "measure": {
+            "quantity": "annual_premium",
+            "denominator": "sum_assured",
+            "basis": 100,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "56859.1",
+          "value": "56859.1"
+        },
+        {
+          "source": {
+            "page": 1,
+            "table_id": "b5b78a356de39b1e05a5f72d2428325783d3e0f57702e238f23e7f2e0418cc92",
+            "row": 1,
+            "column": 2
+          },
+          "conditions": {
+            "age": 0,
+            "sex": "female",
+            "payment_years": 0,
+            "coverage_to_age": 105,
+            "annuity_start_anniversary": 5
+          },
+          "measure": {
+            "quantity": "annual_premium",
+            "denominator": "sum_assured",
+            "basis": 100,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "56858.8",
+          "value": "56858.8"
+        },
+        {
+          "source": {
+            "page": 2,
+            "table_id": "2a2c3f075ac723d7dfd9f31843c8fed96f0bd7e2877a8f3f4a3bd36e67abae79",
+            "row": 51,
+            "column": 8
+          },
+          "conditions": {
+            "age": 50,
+            "sex": "female",
+            "payment_years": 10,
+            "coverage_to_age": 105,
+            "annuity_start_anniversary": 10
+          },
+          "measure": {
+            "quantity": "annual_premium",
+            "denominator": "sum_assured",
+            "basis": 100,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "3856.8",
+          "value": "3856.8"
+        },
+        {
+          "source": {
+            "page": 3,
+            "table_id": "2a932e5ca91e7df8ed5f32d38925afe89db80ae7a65b65721ed581d1e0e17cf4",
+            "row": 41,
+            "column": 5
+          },
+          "conditions": {
+            "age": 40,
+            "sex": "male",
+            "payment_years": 6,
+            "coverage_to_age": 105,
+            "annuity_start_anniversary": 15
+          },
+          "measure": {
+            "quantity": "annual_premium",
+            "denominator": "sum_assured",
+            "basis": 100,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "6063.7",
+          "value": "6063.7"
+        },
+        {
+          "source": {
+            "page": 9,
+            "table_id": "5f03c2d99564672af0cc4eb6d03e950b8c798c99c0ed94afe3b20089a5600077",
+            "row": 51,
+            "column": 4
+          },
+          "conditions": {
+            "age": 50,
+            "sex": "female",
+            "payment_years": 3,
+            "coverage_to_age": 88,
+            "annuity_start_anniversary": 10
+          },
+          "measure": {
+            "quantity": "annual_premium",
+            "denominator": "sum_assured",
+            "basis": 100,
+            "unit": "CNY"
+          },
+          "status": "blank",
+          "raw": "",
+          "value": null
+        },
+        {
+          "source": {
+            "page": 5,
+            "table_id": "a2abfac1307444f8abe4dc26a398db641fda82b65337e15957ea5fc35847e625",
+            "row": 11,
+            "column": 12
+          },
+          "conditions": {
+            "age": 10,
+            "sex": "female",
+            "payment_years": 20,
+            "coverage_to_age": 105,
+            "annuity_start_after_attained_age": 30
+          },
+          "measure": {
+            "quantity": "annual_premium",
+            "denominator": "sum_assured",
+            "basis": 100,
+            "unit": "CNY"
+          },
+          "status": "value",
+          "raw": "2418.1",
+          "value": "2418.1"
+        },
+        {
+          "source": {
+            "page": 5,
+            "table_id": "a2abfac1307444f8abe4dc26a398db641fda82b65337e15957ea5fc35847e625",
+            "row": 12,
+            "column": 12
+          },
+          "conditions": {
+            "age": 11,
+            "sex": "female",
+            "payment_years": 20,
+            "coverage_to_age": 105,
+            "annuity_start_after_attained_age": 30
+          },
+          "measure": {
+            "quantity": "annual_premium",
+            "denominator": "sum_assured",
+            "basis": 100,
+            "unit": "CNY"
+          },
+          "status": "blank",
+          "raw": "",
+          "value": null
+        }
+      ]
+    }
+  }
+]

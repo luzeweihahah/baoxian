@@ -30,6 +30,8 @@ VALID_PRODUCT_CATEGORIES = (
     "whole_life",
     "critical_illness",
     "medical",
+    "term_life",
+    "accident",
 )
 FORBIDDEN_PROMISE_PHRASES = (
     "保证分红",

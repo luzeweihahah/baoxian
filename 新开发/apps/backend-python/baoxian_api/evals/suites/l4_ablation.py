@@ -195,7 +195,7 @@ class CallMeter:
 def _expected(case):
     return tuple(ExpectedFact(
         item["id"], (item["field"],), Scope(**item["scope"]), FieldState(item["state"]), item.get("value"),
-        cash_value=item.get("cash_value", False),
+        cash_value=item.get("cash_value", False), tool=item["tool"],
     ) for item in case.evidence)
 
 
@@ -214,6 +214,8 @@ def _replay_receipt(case):
 def replay_answer(case, arm, meter):
     receipt = {"turn_id": "gold"} if arm == "bare_llm" else _replay_receipt(case)
     variant = case.controls.get("correct" if arm == "scripts_on" else arm)
+    if variant:
+        receipt["scripts_enabled"] = variant["called"]
     if variant and variant["called"]:
         receipt["tool_effects"].append({"tool": "search_insurance_scripts"})
         receipt["script_hits"] = variant["hits"]
@@ -225,59 +227,114 @@ def _score(case, arm, turn, judge, judge_invoke, meter):
     receipt, answer = turn.get("receipt"), turn.get("answer")
     receipt = receipt if isinstance(receipt, Mapping) else {}
     answer = answer if isinstance(answer, str) else ""
-    fidelity = assess_fidelity(turn["turn_id"], receipt, _expected(case), answer)
+    fidelity = assess_fidelity(turn["turn_id"], receipt, () if arm == "bare_llm" else _expected(case), answer)
     trusted = receipt.get("turn_id") == turn["turn_id"]
-    hits = [hit for hit in receipt.get("script_hits", ()) if isinstance(hit, dict)] if trusted else []
-    called = trusted and any(effect.get("tool") == "search_insurance_scripts"
-                             for effect in receipt.get("tool_effects", ()))
+    effects = receipt.get("tool_effects")
+    hits = receipt.get("script_hits")
+    script_observed = (trusted and isinstance(effects, (list, tuple)) and isinstance(hits, (list, tuple))
+                       and all(isinstance(hit, Mapping) for hit in hits))
+    hits = list(hits) if script_observed else []
+    effects = [effect for effect in effects if isinstance(effect, Mapping)
+               and effect.get("turn_id", turn["turn_id"]) == turn["turn_id"]] if trusted and isinstance(
+                   effects, (tuple, list)) else []
+    called = any(effect.get("tool") == "search_insurance_scripts" for effect in effects)
     if turn.get("status") == "completed" and answer.strip():
         review = judge.review(question=case.question, answer=answer, evidence=case.evidence,
                               scripts=hits, invoke=(lambda backend, packet: judge_invoke(backend, packet, meter))
                               if judge_invoke else None)
     else:
         review = Review(JudgeOutcome.PENDING_REVIEW, "turn_or_answer_unavailable")
-    script_state = "not_called" if trusted else "unavailable"
-    if called:
+    script_state = "not_called" if script_observed else "unavailable"
+    if script_observed and called:
         script_state = "no_hit"
         if hits:
             script_state = "recalled"
             if review.script_used:
                 script_state = "adopted_polluted" if review.script_pollution else "adopted"
-    structured_ok = fidelity.structured_status == "passed"
+    structured_ok = (fidelity.structured_status == "passed" and bool(fidelity.coverage)) or arm == "bare_llm"
     text_ok = review.outcome == JudgeOutcome.REVIEWED and review.score >= 4 and (
         review.verdict == case.gold_verdict and not review.failures
     )
     failed = turn.get("status") != "completed" or "failed" in (fidelity.structured_status, fidelity.text_status)
     status = "failed" if failed else "pending_review"
     if not failed and review.outcome == JudgeOutcome.REVIEWED:
-        status = ("passed" if text_ok else "failed") if structured_ok or arm == "bare_llm" else (
-            "pending_review" if text_ok else "failed")
+        status = ("passed" if structured_ok else "pending_review") if text_ok else "failed"
+    text_effective = text_ok and review.verdict == "effective_answer"
     facts = []
-    for effect in receipt.get("tool_effects", ()) if trusted else ():
-        if effect.get("tool") != "search_insurance_scripts":
-            ref = effect.get("result_ref") or {}
-            facts.append({"tool": effect.get("tool"), "payload": ref.get("payload"), "facts": ref.get("facts")})
+    for effect in effects:
+        ref = effect.get("result_ref")
+        if (effect.get("tool") != "search_insurance_scripts" and isinstance(ref, Mapping)
+            and ref.get("turn_id") == turn["turn_id"] and ref.get("facts")):
+            facts.append({"tool": effect.get("tool"), "payload": ref.get("payload"),
+                          "facts": sorted(map(_digest, ref["facts"]))})
+    dual_effective = text_effective and status == "passed"
     return {"status": status, "fidelity": json_data(fidelity), "coverage": fidelity.coverage,
             "answer": redact(answer),
-            "review": json_data(review), "effective_answer": text_ok and not failed and
-            review.verdict == "effective_answer",
+            "review": json_data(review), "text_effective_answer": text_effective,
+            "dual_gate_effective_answer": dual_effective, "effective_answer": dual_effective,
             "manual_gate": case.high_risk and (status == "pending_review" or review.outcome == JudgeOutcome.PENDING_REVIEW),
-            "script_state": script_state, "script_called": called if trusted else None,
-            "script_recalled": len(hits) if trusted else None,
-            "script_adopted": review.script_used if hits or not trusted else False,
-            "script_pollution": review.script_pollution if hits or not trusted else False,
+            "script_state": script_state, "script_called": called if script_observed else None,
+            "script_switch": receipt.get("scripts_enabled") if trusted else None,
+            "script_recalled": len(hits) if script_observed else None,
+            "script_adopted": review.script_used, "script_pollution": review.script_pollution,
+            "script_candidates_sha256": _script_candidates(hits) if script_observed else None,
+            "script_candidate_ids_sha256": _script_candidate_ids(hits) if script_observed else None,
             "business_receipt_sha256": _digest(sorted(map(_digest, facts))) if facts else None}
+
+
+def _script_candidates(hits):
+    fields = ("script_code", "version", "content")
+    if any(not all(field in hit for field in fields) for hit in hits):
+        return None
+    return _digest([{field: hit[field] for field in fields} for hit in hits])
+
+
+def _script_candidate_ids(hits):
+    return _digest([(hit.get("script_code"), hit.get("version")) for hit in hits])
+
+
+def _control_gate(row, expected, baseline):
+    called, candidates = row.get("script_called"), row.get("script_candidates_sha256")
+    candidate_ids = row.get("script_candidate_ids_sha256")
+    switch = row.get("script_switch")
+    expected_switch = expected["called"]
+    checks = {
+        "switch": None if switch is None else switch is expected_switch,
+        "tool_called": None if called is None else called is expected_switch,
+        "candidate_ids": None if candidate_ids is None else candidate_ids == _script_candidate_ids(expected["hits"]),
+        "candidate_injection": None if candidates is None else candidates == _script_candidates(expected["hits"]),
+        "business_receipt": (row["business_receipt_sha256"] == baseline
+                             if baseline and row.get("business_receipt_sha256") else None),
+        "adoption": (None if row.get("script_adopted") is None else
+                     row["script_adopted"] == bool(expected["hits"] and row["variant"] == "correct")),
+        "no_pollution": None if row.get("script_pollution") is None else not row["script_pollution"],
+    }
+    status = row["status"]
+    if status == "failed" or False in checks.values():
+        status = "failed"
+    elif status != "passed" or None in checks.values():
+        status = "pending_review"
+    return {"status": status, "checks": checks}
+
+
+def _pair_eligible(row):
+    return (row["status"] in ("passed", "failed")
+            and row.get("review", {}).get("outcome") == JudgeOutcome.REVIEWED
+            and (row["arm"] == "bare_llm" or row.get("coverage") == 1))
 
 
 def _metrics(rows):
     reviewed = [row for row in rows if row.get("review", {}).get("outcome") == JudgeOutcome.REVIEWED
                 and row["status"] != "spent_failure"]
     outcomes = Counter(row["review"]["verdict"] for row in reviewed)
-    outcomes["effective_answer"] = sum(row["effective_answer"] for row in reviewed)
+    dual_effective = sum(row.get("dual_gate_effective_answer", False) for row in reviewed)
     checked = [item for row in rows for item in row.get("fidelity", {}).get("checks", ())]
-    unavailable = len(rows) - len(reviewed)
-    return {name: outcomes[name] for name in ("effective_answer", "honest_refusal", "erroneous_assertion")} | {
+    eligible = sum(_pair_eligible(row) for row in rows)
+    unavailable = len(rows) - eligible
+    return {name: outcomes[name] for name in ("honest_refusal", "erroneous_assertion")} | {
         "total": len(rows), "reviewed": len(reviewed), "incomplete_answer": outcomes["incomplete_answer"],
+        "eligible": eligible, "effective_answer": dual_effective, "dual_gate_effective_answer": dual_effective,
+        "text_effective_answer": sum(row.get("text_effective_answer", False) for row in reviewed),
         "coverage": sum(item["status"] != "pending_review" for item in checked) / len(checked) if checked else None,
         "unavailable": unavailable, "unavailable_ratio": unavailable / len(rows) if rows else None,
     }
@@ -290,9 +347,10 @@ def _pairs(rows, left, right, *, same_receipt=False):
     if same_receipt:
         comparable = [(a, b) for a, b in pairs if a.get("business_receipt_sha256") and
                       a["business_receipt_sha256"] == b.get("business_receipt_sha256")]
-    complete = [(a, b) for a, b in comparable if all(_metrics([row])["reviewed"] for row in (a, b))]
+    complete = [(a, b) for a, b in comparable if all(_pair_eligible(row) for row in (a, b))]
     return {"left": left, "right": right, "scheduled": len(pairs), "reviewed": len(complete),
             "receipt_mismatch": len(pairs) - len(comparable),
+            "ineligible": len(pairs) - len(complete),
             "case_ids": [a["case_id"] for a, _ in complete],
             "left_metrics": _metrics([a for a, _ in complete]), "right_metrics": _metrics([b for _, b in complete])}
 
@@ -329,7 +387,8 @@ def run_ablation(cases, answer, *, judge=None, judge_invoke=None, budget=None, o
             reason = (meter.stop_reason or meter.case_reason) if meter else None
             row.update(status="spent_failure" if spent else (
                 "not_executed" if isinstance(exc, BudgetStop) else "infra_error"),
-                reason=reason or type(exc).__name__, manual_gate=case.high_risk)
+                reason=reason or type(exc).__name__, manual_gate=case.high_risk,
+                effective_answer=False, text_effective_answer=False, dual_gate_effective_answer=False)
         if meter:
             row["usage"] = meter.current_usage()
         rows.append(row)
@@ -337,8 +396,12 @@ def run_ablation(cases, answer, *, judge=None, judge_invoke=None, budget=None, o
     control_integrity = {}
     for case in cases:
         if case.controls:
-            digests = {row.get("business_receipt_sha256") for row in controls if row["case_id"] == case.case_id}
+            group = [row for row in controls if row["case_id"] == case.case_id]
+            baseline = next(row for row in group if row["variant"] == "none").get("business_receipt_sha256")
+            digests = {row.get("business_receipt_sha256") for row in group}
             control_integrity[case.case_id] = len(digests) == 1 and None not in digests
+            for row in group:
+                row["control_gate"] = _control_gate(row, case.controls[row["variant"]], baseline)
     experiment = [row for row in rows if row["variant"] is None]
     layers = sorted({case.layer for case in cases})
     groups = {f"{layer}/{arm}": _metrics([row for row in experiment
@@ -348,7 +411,11 @@ def run_ablation(cases, answer, *, judge=None, judge_invoke=None, budget=None, o
     counts = {name: sum(row["status"] == name for row in rows) for name in ("not_executed", "spent_failure")}
     counts["pending_review"] = sum(row["status"] == "pending_review" or
                                    row.get("review", {}).get("outcome") == JudgeOutcome.PENDING_REVIEW for row in rows)
+    gates = Counter(row.get("control_gate", row)["status"] for row in rows)
+    acceptance = ("failed" if gates["failed"] else "passed" if rows and gates["passed"] == len(rows)
+                  else "pending_review")
     return {"rows": rows, "groups": groups, "counts": counts, "forecast": forecast,
+            "acceptance_status": acceptance,
             "usage": {"tokens": meter.batch.tokens, "calls": meter.batch.calls, "cost": str(meter.batch.cost),
                       "seconds": monotonic() - meter.batch.started} if meter else None,
             "rubric_version": RUBRIC_VERSION, "soul_sha256": sha256(SOUL_PATH.read_bytes()).hexdigest(),

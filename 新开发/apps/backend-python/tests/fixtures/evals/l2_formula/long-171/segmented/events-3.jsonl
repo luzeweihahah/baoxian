@@ -1,0 +1,5 @@
+{"type":"tool_result","truncated":true}
+{"type":"model_payload","direction":"input","complete":true,"attempt_id":"a3","sha256":"07edbd84f77cb17a2c3ce8d7925b8e2b08ec4de8480e7d8df7e4848400f6b74b"}
+{"type":"model_payload","direction":"output","complete":true,"attempt_id":"a3","sha256":"4401d70e267a73d0155316f465abddb83b38e8ba4ceb3e0fca9a23f93965448a"}
+{"type":"usage","input_tokens":23,"output_tokens":7,"cached_tokens":3,"cost":0.02}
+{"type":"attempt_end","status":"completed","elapsed_seconds":2.5,"attempt_id":"a3"}

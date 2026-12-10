@@ -1,0 +1,281 @@
+{
+  "identity": {
+    "product_id": 432,
+    "document_id": 1583,
+    "source": "新华人寿保险股份有限公司新宝贝少儿定期重大疾病保险（互联网）(34页长条款)",
+    "document_version_id": "83de3e38e1bf8f6458edf92fceeb288b76bfedfc7c64c12beec2c416e13f9d30",
+    "source_sha256": "82f122abc152a92dcb3afa93ca235872052d28926189607b2d6c77d63afa0f5c",
+    "layout_sha256": "c2106dacd8f03200b730c77dabef7a312d247742ed711a72dc116321fe24697d",
+    "layout_version": "document-content-v1"
+  },
+  "tier": "long_original",
+  "items": [
+    {
+      "id": "waiting_period_days",
+      "result_key": "waiting_period_days",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "waiting_period",
+            "days": 90,
+            "inclusive": true
+          },
+          "dependencies": [],
+          "common_formula_bindings": [
+            {
+              "id": "event_timing",
+              "version": 1,
+              "variant": "event_window"
+            }
+          ]
+        }
+      },
+      "evidence": [
+        {
+          "page": 1,
+          "reference": {
+            "block_id": "4f2726712b864abc101ba84563defc343151950a3ce097ad8da5e0f77d186b4d"
+          },
+          "quote": "自本合同生效（或合同效力恢复）之日起 90 日（含）为等待期。"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "90日等待期",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "death_benefit",
+      "result_key": "death_benefit",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "premium_paid_refund",
+            "mutually_exclusive_with": [
+              "severe_illness_benefit"
+            ]
+          },
+          "dependencies": [],
+          "common_formula_bindings": [
+            {
+              "id": "premium_paid",
+              "version": 1,
+              "variant": "actual_paid"
+            }
+          ]
+        }
+      },
+      "evidence": [
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "94f83f89d9e87d3225200d16e663751aa381b8df9a565696f154bf2504489cac"
+          },
+          "quote": "被保险人身故，我们按本合同实际交纳的保险费给付身故保险金，本合同终止。"
+        },
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "ac69e5a44c57399ddd8adc1e3efc80e181134b5f7d945ceb515d4dc0fefcd7c0"
+          },
+          "quote": "重度疾病保险金和身故保险金，我们在保险期间内仅给付一项，给付其中任意一项后，本"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "身故保险金（实际交纳保费且与重疾互斥）",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "mild_illness_benefit",
+      "result_key": "mild_illness_benefit",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "ratio_of_sum_assured",
+            "ratio": "0.20",
+            "max_per_disease": 1,
+            "max_total_times": 5
+          },
+          "dependencies": [],
+          "common_formula_bindings": []
+        }
+      },
+      "evidence": [
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "18aaee84264ade2f2a39198e87e61808b5992f8c4e54125f5c1b1f9b35091f9e"
+          },
+          "quote": "次发生本合同所指的轻度疾病，且未发生本合同所指的重度疾病，我们按基本保险金额的 20%"
+        },
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "3139e8ff73a02dd06f3a07dd57130d7c44790862599cab0f97700e6455ceeace"
+          },
+          "quote": "付轻度疾病保险金次数以五次为限，累计给付次数达到五次时，本项保险责任终止。"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "轻度疾病保险金（20%基本保额，累计5次）",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "severe_overrides_mild_moderate",
+      "result_key": "severe_overrides_mild_moderate",
+      "expected": {
+        "review_status": "supported",
+        "definition": {
+          "expression": {
+            "op": "priority_override",
+            "winner": "severe_illness_benefit",
+            "suppressed": [
+              "mild_illness_benefit",
+              "moderate_illness_benefit"
+            ]
+          },
+          "dependencies": [],
+          "common_formula_bindings": []
+        }
+      },
+      "evidence": [
+        {
+          "page": 1,
+          "reference": {
+            "block_id": "09166047a74bb80c619bbe4c1fddf3efe2a9bda3cd92298f212229fdf14b673d"
+          },
+          "quote": "合同所指的重度疾病和轻度疾病，或重度疾病和中度疾病，或重度疾病、中度疾病和轻度疾病，"
+        },
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "ed4b32766265aaf09b30448400d8e00fd6ecc5cc09839555ed06e0276e698ccc"
+          },
+          "quote": "我们按上述规定承担给付重度疾病保险金责任，不承担给付轻度疾病保险金或中度疾病保险金"
+        }
+      ],
+      "data_cells": [],
+      "coverage": {
+        "topic": "重疾与轻中症同时发生仅给付重疾",
+        "status": "terms_covered"
+      }
+    },
+    {
+      "id": "moderate_illness_benefit",
+      "result_key": "moderate_illness_benefit",
+      "expected": {
+        "definition": {
+          "expression": {
+            "op": "ratio_of_sum_assured",
+            "ratio": "0.50",
+            "max_per_disease": 1,
+            "max_total_times": 2
+          }
+        }
+      },
+      "evidence": [
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "04360da3f8849ec0fb2915ce1a9813c3c386d1cb69292584fe8e846acc9c8147"
+          },
+          "quote": "（2）中度疾病保险金"
+        },
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "1331c4e76f27e101f0a718ce7a4f54199641505e45a01a0d8213bd567a843653"
+          },
+          "quote": "被保险人因意外伤害原因或于等待期后因疾病原因，由本公司认可医院的专科医生确诊初"
+        },
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "243393d6056c036b75e233b21a6f2843025b39b79cb3b6a81303844e24a6bf9d"
+          },
+          "quote": "次发生本合同所指的中度疾病，且未发生本合同所指的重度疾病，我们按基本保险金额的 50%"
+        },
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "bce803f7ea5eb356c40c2d00576499c0c5162be5e3f1d613bdcbaedabd8826e2"
+          },
+          "quote": "给付中度疾病保险金。"
+        },
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "a7fc42f784885d6c5183c57da4bf7fcb425913d37234668c1eed8fbd27dca8bd"
+          },
+          "quote": "在本合同保险期间内，我们对每种中度疾病给付中度疾病保险金次数以一次为限，累计给"
+        },
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "f4f42308c546159bd5493dc58099860d3ae9831d4d2a34fafa43ed8bc8286ecd"
+          },
+          "quote": "付中度疾病保险金次数以两次为限，累计给付次数达到两次时，本项保险责任终止。"
+        },
+        {
+          "page": 2,
+          "reference": {
+            "block_id": "21c30e792988b078ec29317077228e46f7115f1908f58bf7321cb2cc2a6d5641"
+          },
+          "quote": "病，我们仅对其中一种中度疾病按上述规定承担给付中度疾病保险金责任。"
+        }
+      ]
+    },
+    {
+      "id": "minor_death_benefit_limit",
+      "result_key": "minor_death_benefit_limit",
+      "expected": {
+        "definition": {
+          "expression": {
+            "op": "regulatory_cap",
+            "applies_before_adulthood": true,
+            "limit_source": "insurance_regulator",
+            "applies_to_total": true
+          }
+        }
+      },
+      "evidence": [
+        {
+          "page": 34,
+          "reference": {
+            "block_id": "c58a8279d1aa14ea30645e27f7cff87e52ee52cdbdcb55597dc449dc27bd6914"
+          },
+          "quote": "第七条 未成年人身故保险金限制"
+        },
+        {
+          "page": 34,
+          "reference": {
+            "block_id": "6bee9f37ad4cb23afc57f27291989bcdf1e5e4be5c67963b30b24802268d1df5"
+          },
+          "quote": "为未成年人投保的人身保险，在被保险人成年之前，因被保险人身故给付的保险金总和不"
+        },
+        {
+          "page": 34,
+          "reference": {
+            "block_id": "6262c62ef6dbca5f2d6d93dbaf9c962c55a9e926ecfdd1095502168bcd322073"
+          },
+          "quote": "得超过国务院保险监督管理机构规定的限额，身故给付的保险金额总和约定也不得超过前述限"
+        },
+        {
+          "page": 34,
+          "reference": {
+            "block_id": "c5208e85f824278048c5bad7584533976484c58c62e5014a7b73e7fc43a4ad6d"
+          },
+          "quote": "额。"
+        }
+      ]
+    }
+  ]
+}
