@@ -256,7 +256,6 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
                           illustration_rate_reader or illustration_reader)
     started_at = time.monotonic()
 
-
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, error: RequestValidationError):
         return JSONResponse(status_code=400, content={"code": "validation_error", "message": "请求参数无效", "details": [{"path": ".".join(str(part) for part in issue["loc"] if part not in ("body", "path", "query")), "message": issue["msg"]} for issue in error.errors()]})

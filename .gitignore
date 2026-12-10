@@ -57,20 +57,3 @@ local_files/
 
 /新开发/.venv-python/
 /新开发/.runtime/
-
-# Local rule-onboarding workdirs and logs
-/新开发/apps/backend-python/rules/_probe/
-/新开发/apps/backend-python/rules/_backup/
-/新开发/apps/backend-python/rules/_drafts/
-/新开发/apps/backend-python/load.log
-/新开发/backend-test.log
-/新开发/backend-test2.log
-/新开发/unit-test.log
-
-# Rule package intermediates
-/新开发/apps/backend-python/rules/**/layout_*.json
-/新开发/apps/backend-python/rules/**/spec.draft.json
-
-# Local approval/commit audit artifacts (DB rule_review is authoritative)
-/新开发/apps/backend-python/rules/**/approval.json
-/新开发/apps/backend-python/rules/**/commit.json

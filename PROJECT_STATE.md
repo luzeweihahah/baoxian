@@ -252,18 +252,6 @@ Orca Run run_4829a4baac52 完成新书 v1.1 历史响应复算，公式 skill �
 
 021 窄口径真实 Flash 联验独立读回四项核心责任和一条现价构成规则，65 处证据及 4 个现价分段引用可读。固定 Hermes 及公式、归一回归 52 项通过。缺红利折算依据的状态和原件临界时点仍待独立审查。验收清单、运行及 SQL 回执位于 `新开发/.runtime/formula-unified-e2e/021-核心责任验收.md`。
 
-## 产品计算规则与接入工具（2026-11-24）
-
-- 规则包位于 `新开发/apps/backend-python/rules/`。生产规则：`RX-ZXB-2025`（瑞鑫尊享）、`JXB-2026`（嘉享保 2026 版，15 年期 / 3、5 年交）、`XYXB-2025`（鑫耀相伴 2025 版）。候选规则：`candidates/FZET3-2025`、`candidates/XYB-2025`、`candidates/XYH-2025`，状态 `review`，未审批入库。
-- 规则目录说明、加载命令和验算摘要见 [rules/README.md](新开发/apps/backend-python/rules/README.md)。
-- 计算链路：规则文件 `product.json` + `formulas.json` + `tables/*.csv`；数据库镜像为 `product_calculation` / `calculation_formula` / `calculation_parameter_table` / `calculation_parameter_value`；接口为 `/api/calculation/products` 和 `/api/calculation/quote`；测算页在 Web「测算」。
-- 新增 `rules_onboard` 工具：`prefill`（从四类 PDF 生成 spec/layout）、`prepare`（抽表、生成公式、验算、输出 `mapping.json` / `review.md` / `issues.json`）、`approve`（写 `rule_review` 审批记录）、`commit`（校验审批、验算和文件 hash 后入库）。`prepare` 自动取费率表与现价表的期间/交费交集，缺现价数据的产品会阻塞而不是猜测。
-- 新增 `sql/004_rule_review.sql` 和 `scripts/apply_rule_review_schema.py`；Docker 空库 schema 同步包含 `rule_review`。
-- 本次 5 个产品的验算：`XYXB-2025` 4,515 组 / 150,915 年 / 905,490 项、官方演示 11/11；`JXB-2026` 172 组 / 2,580 格 / 15,480 项、无 15 年期官方演示；`FZET3-2025` 1,258 组 / 171,096 项、演示 5/5；`XYB-2025` 1,536 组 / 224,208 项、演示 41/41；`XYH-2025` 3,244 组 / 618,338 项、演示 15/15。全量差异为 0。
-- 已知边界：`JXB-2026` 的 20/30 年期和 10 年交缺官方现价表；`XYH-2025` 分红/累积红利未纳入；候选规则需人工 `approve` 后才能 `commit`；全表验算证明计算器与参数表一致，官方演示用于外部锚定，新增产品至少应录入一组演示。
-- 计算相关测试 54 项通过（含审批闸门、hash 失效、两套公式模板、期间/交费矩阵、性别年龄上限）；前端生产构建通过。
-
-
 ## Python 后端与运行状态
 
 后端 API 与 Worker 使用 Python，前端使用 TypeScript。用户明确要求保留 BullMQ。专用注册现已覆盖中国人寿、友邦、平安、太保、泰康、新华、中邮、工银安盛、人保寿险和阳光。详细接口契约以[接口契约与副作用映射](新开发/docs/0.项目整体/后端Python接口与测试行为映射.md)为准。
