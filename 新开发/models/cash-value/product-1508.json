@@ -1,13 +1,13 @@
 {
   "product": {
-    "termsno": "ccc76268-4157-4f7e-9fee-241fc131053c",
     "product_id": 1508,
-    "index_record_id": 1518,
-    "company_id": 1,
     "company_name": "中国人寿保险股份有限公司",
     "product_name": "国寿附加康安两全保险",
     "filing_number": null,
-    "index_source_url": "https://tiaokuan.iachina.cn/#/index"
+    "company_id": 1,
+    "index_record_id": "ccc76268-4157-4f7e-9fee-241fc131053c",
+    "termsno": null,
+    "index_source_url": null
   },
   "documents": [
     {
@@ -40,7 +40,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -3747,7 +3747,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -8858,7 +8858,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -12381,7 +12381,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -15904,7 +15904,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -20441,7 +20441,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -24146,7 +24146,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -27669,7 +27669,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -30934,7 +30934,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -33334,7 +33334,7 @@
             "unit": "CNY",
             "basis": {
               "amount": "1000",
-              "denominator": "main_contract_sum_assured"
+              "denominator": "basic_amount"
             },
             "blanks": {},
             "domain": {
@@ -36822,7 +36822,7 @@
         },
         "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625",
         "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-        "parameter_sha256": "4cb67600de84527ed844a0231a1a66ca129c25d68e83ef3e5b8c2775221664a0"
+        "parameter_sha256": "ebf66e5ddcf471f522607d823f36f9e3690bb9377413092af46b22a72b2c41c3"
       },
       "evidence": [
         {
@@ -36980,7 +36980,7 @@
       },
       "review_status": "supported",
       "created_at": "2026-12-10T00:52:22Z",
-      "updated_at": "2026-12-10T03:46:41Z",
+      "updated_at": "2026-12-10T11:06:39Z",
       "evidence_pages": [
         {
           "document_id": 77,
