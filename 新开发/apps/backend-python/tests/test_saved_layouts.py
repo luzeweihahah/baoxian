@@ -1,8 +1,10 @@
 import asyncio
+from contextlib import closing
 import hashlib
 from dataclasses import replace
 from io import BytesIO
 import json
+import sqlite3
 import unittest
 from unittest.mock import patch
 
@@ -115,6 +117,37 @@ class SavedLayoutsTests(unittest.TestCase):
         self.assertEqual([item['state'] for item in replay.json()['items']], ['reused'] * 4)
         self.assertEqual(sum(key.startswith('documents/') for key in self.storage.reads), 4)
 
+    def test_batch_pdf_media_types_are_filtered_by_the_selection_query(self):
+        rows = self.rows + [
+            dict(self.rows[0], id=5, mime_type='application/pdfx'),
+            dict(self.rows[0], id=6, mime_type='text/html'),
+            dict(self.rows[0], id=7, mime_type=None),
+            dict(self.rows[0], id=8, mime_type='application/pdf', link_status='historical'),
+        ]
+
+        def query(_, sql, args):
+            with closing(sqlite3.connect(':memory:')) as db:
+                db.row_factory = sqlite3.Row
+                db.create_function('SUBSTRING_INDEX', 3, lambda value, delimiter, count:
+                                   None if value is None else delimiter.join(value.split(delimiter)[:count]))
+                db.execute('CREATE TABLE product (id INTEGER PRIMARY KEY)')
+                db.execute('INSERT INTO product VALUES (12)')
+                db.execute(
+                    'CREATE TABLE document (id INTEGER, product_id INTEGER, type TEXT, mime_type TEXT,'
+                    ' sha256 TEXT, storage_key TEXT, link_status TEXT)'
+                )
+                db.executemany(
+                    'INSERT INTO document VALUES (:id, 12, :type, :mime_type, :sha256, :storage_key, :link_status)',
+                    [{'link_status': 'current', **row} for row in rows],
+                )
+                selected = [dict(row) for row in db.execute(sql.replace('%s', '?'), args)]
+                self.assertEqual([row['id'] for row in selected], [1, 2, 3, 4])
+                return selected
+
+        with patch.object(self.service, '_query', side_effect=query):
+            response = self.client.post(self.batch, headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item['state'] for item in response.json()['items']], ['saved'] * 4)
 
     def test_saved_layout_rejects_corruption_and_uses_the_latest_source(self):
         row = self.rows[1]
