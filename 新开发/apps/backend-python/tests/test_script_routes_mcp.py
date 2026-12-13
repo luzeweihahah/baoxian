@@ -131,12 +131,19 @@ class ScriptRoutesAndProjectionTests(unittest.TestCase):
         self.assertIn("detail: Literal['current_solvency', 'solvency_history', 'coverage'] | None = None", query_src)
         self.assertIn("company_materials_agent_result(", route_src)
 
-    def test_mcp_tool_registration_source_declares_search_insurance_scripts_and_detail_paging(self):
-        mcp_src = (Path(__file__).resolve().parents[1] / "baoxian_api" / "insurance_mcp.py").read_text(encoding="utf-8")
-        self.assertIn("async def search_insurance_scripts(", mcp_src)
-        self.assertIn("detail: Literal['current_solvency', 'solvency_history', 'coverage'] | None = None", mcp_src)
-        self.assertEqual(mcp_src.count("@server.business_tool("), 25)
-
+    def test_registered_tools_are_read_only_for_acquisition_and_offer_pagination(self):
+        import asyncio
+        from baoxian_api.insurance_mcp import build_server
+        async def registered():
+            async with httpx.AsyncClient(base_url='http://127.0.0.1') as api:
+                return {tool.name:tool for tool in await build_server(api).list_tools()}
+        tools=asyncio.run(registered())
+        self.assertIn('search_insurance_scripts',tools)
+        self.assertFalse({'submit_company_document_task','get_crawl_task'} & tools.keys())
+        props=tools['get_insurance_company_materials'].inputSchema['properties']
+        self.assertIn('offset',props)
+        self.assertIn('detail',props)
+        self.assertIn('coverage',str(props['detail']))
 
 if __name__ == "__main__":
     unittest.main()

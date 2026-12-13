@@ -56,6 +56,7 @@ def _check_saved_layout(body, row):
             or not isinstance(layout.get('pages'), list)
             or (kind in NUMERIC_LAYOUT_TYPES and not isinstance(layout.get('tables'), list))):
         raise LayoutStorageError('已保存的解析结果与资料版本不符，请重新解析')
+    return layout
 
 
 def _layout_status(layout):

@@ -1,4 +1,3 @@
-import asyncio
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -12,9 +11,11 @@ import httpx
 from baoxian_api.dividend.aia import CATALOG_URL, COMPANY, RATES_URL
 from baoxian_api.dividend.history import AiaDividendHistoryProcessor, read_dividend_original
 from baoxian_api.dividend.history_store import MySQLDividendHistory
-from baoxian_api.dividend.history_worker import _storage, dividend_worker, enqueue_dividend_history
+from baoxian_api.company_gateway import CompanyHttpGateway
+from baoxian_api.dividend.acquisition import DividendAcquisition
+from baoxian_api.dividend.history_worker import _storage
 from baoxian_api.official_catalog import CatalogReader
-from baoxian_api.queue import BullMQTaskQueue
+from baoxian_api.settings import DEFAULTS
 from test_aia_adapter import catalog_page
 from test_dividend_aia import PRODUCT, SERIES, block, body
 from test_dividend_product_matching import FixtureCatalog, product, row, terms, FILING_A
@@ -90,12 +91,11 @@ class AiaDividendHistoryTests(unittest.IsolatedAsyncioTestCase):
             await read_dividend_original(storage, disclosure['source'])
 
 
-@unittest.skipUnless(os.getenv('TEST_DIVIDEND_DATABASE_URL'), 'requires isolated dividend schema, Redis, and MinIO')
+@unittest.skipUnless(os.getenv('TEST_DIVIDEND_DATABASE_URL'), 'requires isolated dividend schema and MinIO')
 class DividendWorkerIntegrationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_queue_publishes_versions_and_retains_the_last_good_query(self):
+    async def test_acquisition_publishes_versions_and_retains_the_last_good_query(self):
         suffix = uuid4().hex[:12]
         env = {**os.environ, 'DATABASE_URL': os.environ['TEST_DIVIDEND_DATABASE_URL'],
-               'REDIS_URL': os.environ['TEST_DIVIDEND_REDIS_URL'], 'DIVIDEND_QUEUE_NAME': f'xs04-{suffix}',
                'MINIO_BUCKET': f"{os.environ['TEST_DIVIDEND_BUCKET_PREFIX']}-{suffix}"}
         store = MySQLDividendHistory(env['DATABASE_URL'])
         storage = _storage(env)
@@ -142,78 +142,68 @@ class DividendWorkerIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     product_ids.append(cursor.lastrowid)
             return product_ids
 
-        queue = BullMQTaskQueue(env['REDIS_URL'], env['DIVIDEND_QUEUE_NAME'])
+        async with httpx.AsyncClient(transport=httpx.MockTransport(product_catalog)) as client:
+            limiter = AsyncMock()
+            gateway = CompanyHttpGateway(client, lambda: DEFAULTS, limiter.wait)
+            acquisition = DividendAcquisition(store, storage, gateway, limiter, fetch=fetch)
+            async def collect():
+                return await acquisition.process(company_id)
+            initial = await collect()
+            self.assertEqual(initial['status'], 'completed')
+            unresolved, = store.read(company_id, name=series)
+            self.assertEqual(unresolved['association'][0]['productIds'], [])
+            product_ids = add_products()
+            self.assertEqual(store.read(company_id, product_id=product_ids[0]), [])
 
-        async def collect():
-            job = await enqueue_dividend_history(queue, company_id)
-            async with asyncio.timeout(30):
-                while await job.getState() not in {'completed', 'failed'}:
-                    await asyncio.sleep(.05)
-            finished = await queue.queue.getJob(job.id)
-            self.assertEqual(await finished.getState(), 'completed', finished.failedReason)
-            return finished.returnvalue
+            associated = await collect()
+            self.assertEqual(associated['status'], 'completed')
+            self.assertEqual([item['id'] for item in store.read(company_id, product_id=product_ids[0])],
+                             [associated['snapshots'][0]['id']])
+            self.assertEqual([item['created'] for item in associated['snapshots']], [True, True])
+            linked, old = store.read(company_id, name=series, history=True)
+            self.assertEqual((linked['version'], old['version']), (2, 1))
+            self.assertEqual((linked['current'], old['current']), (True, False))
+            self.assertEqual(old['id'], unresolved['id'])
+            self.assertEqual(old['association'], unresolved['association'])
+            self.assertEqual(linked['association'][0]['productIds'], product_ids)
+            self.assertEqual(linked['source']['sha256'], old['source']['sha256'])
+            self.assertEqual(linked['source']['storageKey'], old['source']['storageKey'])
+            self.assertEqual(await read_dividend_original(storage, linked['source']), first)
 
-        try:
-            async with httpx.AsyncClient(transport=httpx.MockTransport(product_catalog)) as client:
-                async with dividend_worker(env, client=client, fetch=fetch):
-                    initial = await collect()
-                    self.assertEqual(initial['status'], 'completed')
-                    unresolved, = store.read(company_id, name=series)
-                    self.assertEqual(unresolved['association'][0]['productIds'], [])
-                    product_ids = add_products()
-                    self.assertEqual(store.read(company_id, product_id=product_ids[0]), [])
-
-                    associated = await collect()
-                    self.assertEqual(associated['status'], 'completed')
-                    self.assertEqual([item['id'] for item in store.read(company_id, product_id=product_ids[0])],
-                                     [associated['snapshots'][0]['id']])
-                    self.assertEqual([item['created'] for item in associated['snapshots']], [True, True])
-                    linked, old = store.read(company_id, name=series, history=True)
-                    self.assertEqual((linked['version'], old['version']), (2, 1))
-                    self.assertEqual((linked['current'], old['current']), (True, False))
-                    self.assertEqual(old['id'], unresolved['id'])
-                    self.assertEqual(old['association'], unresolved['association'])
-                    self.assertEqual(linked['association'][0]['productIds'], product_ids)
-                    self.assertEqual(linked['source']['sha256'], old['source']['sha256'])
-                    self.assertEqual(linked['source']['storageKey'], old['source']['storageKey'])
-                    self.assertEqual(await read_dividend_original(storage, linked['source']), first)
-
-                    repeat = await collect()
-                    self.assertFalse(repeat['catalog']['created'])
-                    self.assertEqual([item['created'] for item in repeat['snapshots']], [False, False])
-                    self.assertEqual([item['id'] for item in repeat['snapshots']],
-                                     [item['id'] for item in associated['snapshots']])
-                    responses.update({series: revised, names[1]: body({'error': 'unavailable'})})
-                    partial = await collect()
-                    self.assertEqual(partial['status'], 'partial')
-                    self.assertEqual(partial['failures'][0]['productName'], names[1])
-                    latest, previous, old = store.read(company_id, name=series, history=True)
-                    self.assertEqual((latest['version'], previous['version'], old['version']), (3, 2, 1))
-                    self.assertEqual((latest['current'], previous['current']), (True, False))
-                    self.assertEqual(latest['source']['url'], previous['source']['url'])
-                    self.assertNotEqual(latest['source']['storageKey'], previous['source']['storageKey'])
-                    self.assertEqual(await read_dividend_original(storage, latest['source']), revised)
-                    self.assertEqual(await read_dividend_original(storage, previous['source']), first)
-                    self.assertEqual(await read_dividend_original(storage, partial['failures'][0]), responses[names[1]])
-                    matched, = store.read(company_id, product_id=product_ids[0])
-                    kept, = store.read(company_id, name=names[1])
-                    self.assertEqual(matched['id'], latest['id'])
-                    self.assertEqual(matched['association'][0]['productIds'], product_ids)
-                    self.assertEqual(len(matched['rows']), 1)
-                    self.assertEqual(len(latest['rows']), 2)
-                    self.assertEqual(latest['association'][1]['status'], 'ambiguous')
-                    self.assertEqual(matched['rows'][0]['locator'], '/0/yearAccountList/0/bonusRate')
-                    self.assertEqual(json.loads(revised)[0]['yearAccountList'][0]['bonusRate'],
-                                     matched['rows'][0]['rates']['cash']['raw'])
-                    self.assertEqual(kept['version'], 2)
-                    self.assertEqual(await read_dividend_original(storage, kept['source']), second)
-                    self.assertEqual([record['rates']['cash']['status'] for record in kept['rows']],
-                                     ['published', 'not_applicable'])
-                    responses[series] = first
-                    await collect()
-                    active, = store.read(company_id, name=series)
-                    self.assertEqual(active['id'], previous['id'])
-        finally:
-            await queue.close()
+            repeat = await collect()
+            self.assertFalse(repeat['catalog']['created'])
+            self.assertEqual([item['created'] for item in repeat['snapshots']], [False, False])
+            self.assertEqual([item['id'] for item in repeat['snapshots']],
+                             [item['id'] for item in associated['snapshots']])
+            responses.update({series: revised, names[1]: body({'error': 'unavailable'})})
+            partial = await collect()
+            self.assertEqual(partial['status'], 'partial')
+            self.assertEqual(partial['failures'][0]['productName'], names[1])
+            latest, previous, old = store.read(company_id, name=series, history=True)
+            self.assertEqual((latest['version'], previous['version'], old['version']), (3, 2, 1))
+            self.assertEqual((latest['current'], previous['current']), (True, False))
+            self.assertEqual(latest['source']['url'], previous['source']['url'])
+            self.assertNotEqual(latest['source']['storageKey'], previous['source']['storageKey'])
+            self.assertEqual(await read_dividend_original(storage, latest['source']), revised)
+            self.assertEqual(await read_dividend_original(storage, previous['source']), first)
+            self.assertEqual(await read_dividend_original(storage, partial['failures'][0]), responses[names[1]])
+            matched, = store.read(company_id, product_id=product_ids[0])
+            kept, = store.read(company_id, name=names[1])
+            self.assertEqual(matched['id'], latest['id'])
+            self.assertEqual(matched['association'][0]['productIds'], product_ids)
+            self.assertEqual(len(matched['rows']), 1)
+            self.assertEqual(len(latest['rows']), 2)
+            self.assertEqual(latest['association'][1]['status'], 'ambiguous')
+            self.assertEqual(matched['rows'][0]['locator'], '/0/yearAccountList/0/bonusRate')
+            self.assertEqual(json.loads(revised)[0]['yearAccountList'][0]['bonusRate'],
+                             matched['rows'][0]['rates']['cash']['raw'])
+            self.assertEqual(kept['version'], 2)
+            self.assertEqual(await read_dividend_original(storage, kept['source']), second)
+            self.assertEqual([record['rates']['cash']['status'] for record in kept['rows']],
+                             ['published', 'not_applicable'])
+            responses[series] = first
+            await collect()
+            active, = store.read(company_id, name=series)
+            self.assertEqual(active['id'], previous['id'])
         self.assertEqual(received, [(CATALOG_URL, {}), (RATES_URL, {'productName': series}),
                                     (RATES_URL, {'productName': names[1]})] * 5)

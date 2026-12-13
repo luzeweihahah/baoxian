@@ -1,3 +1,4 @@
+import CompanyDossier from './CompanyDossier';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { authHeaders, readError } from './api';
@@ -25,6 +26,7 @@ const emptyForm: CompanyForm = {
 };
 
 export default function CompaniesPage({ token }: { token: string }) {
+  const [selected,setSelected]=useState<Company>();
   const [items, setItems] = useState<Company[]>([]);
   const [page, setPage] = useState(0);
   const [form, setForm] = useState<CompanyForm>(emptyForm);
@@ -258,6 +260,7 @@ export default function CompaniesPage({ token }: { token: string }) {
 
       {busy && <p className="muted">处理中…</p>}
 
+      {selected&&<CompanyDossier key={selected.id} id={selected.id} name={selected.name} token={token} onClose={()=>setSelected(undefined)} />}
       <table>
         <thead>
           <tr>
@@ -296,6 +299,7 @@ export default function CompaniesPage({ token }: { token: string }) {
                 <td>{company.notes ?? '—'}</td>
                 <td>
                   <div className="actions">
+                    <button type="button" className="secondary" onClick={()=>setSelected(company)}>档案与披露</button>
                     <button
                       type="button"
                       className="secondary"

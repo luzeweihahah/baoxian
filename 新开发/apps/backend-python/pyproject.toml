@@ -18,6 +18,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+independent-audit = [
+  "opencv-python-headless==5.1.0.95",
+  "numpy==2.4.6; python_version < '3.12'",
+  "numpy==2.5.5; python_version >= '3.12'",
+]
 mcp = ["mcp==1.29.1"]
 ocr-measure = ["psutil==7.2.2"]
 ocr = [
@@ -38,7 +43,7 @@ build-backend = "setuptools.build_meta"
 include = ["baoxian_api", "baoxian_api.*"]
 
 [tool.setuptools.package-data]
-"baoxian_api" = ["illustration_rules.json", "benefit_bindings.json"]
+"baoxian_api" = ["illustration_rules.json", "benefit_bindings.json", "formula_templates.json"]
 "baoxian_api.dividend" = ["evidence.json"]
 "baoxian_api.agent_runtime" = [
   "skills/*/SKILL.md",

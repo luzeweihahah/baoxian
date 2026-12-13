@@ -4,7 +4,8 @@ from unicodedata import normalize
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .documents import DocumentNotFoundError, LayoutStorageError, TEXT_LAYOUT_TYPES, TextLayoutError, UnsupportedTextDocumentError
+from .documents import DocumentNotFoundError, LayoutStorageError, TEXT_LAYOUT_TYPES, SavedLayoutNotFoundError
+from .published_materials import read_text
 
 
 class ProductDocumentRead(BaseModel):
@@ -67,11 +68,11 @@ async def read_product_document(documents, product, request):
     if source['type'] not in TEXT_LAYOUT_TYPES or source.get('mimeType') != 'application/pdf':
         return {'code': 'unsupported_text_document', 'error': '请选择正式条款或说明书 PDF。'}
     try:
-        layout = await documents.get_parsed_content(request.document_id, prefer_saved=True)
-    except (DocumentNotFoundError, UnsupportedTextDocumentError):
-        return {'code': 'document_unavailable', 'error': '该版本原件暂不可读。'}
-    except TextLayoutError as error:
-        return {'code': 'document_parse_failed', 'error': '无法解析该版本原件。', 'reason': str(error)}
+        layout = await read_text(documents, product['id'], request.document_id)
+    except (DocumentNotFoundError, SavedLayoutNotFoundError):
+        return {'code': 'document_not_ready', 'error': '当前版本暂无已发布正文，请由外部 Codex 完成接入。'}
+    except (ValueError, KeyError, TypeError):
+        return {'code': 'document_storage_unavailable', 'error': '发布清单无效。'}
     except LayoutStorageError:
         return {'code': 'document_storage_unavailable', 'error': '暂时无法读取原件或解析结果。'}
 

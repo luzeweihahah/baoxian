@@ -6,6 +6,12 @@
 
 现行后端 API 和 Worker 使用 Python，前端使用 TypeScript。项目范围、验收边界及未决问题见 [PROJECT_STATE.md](../PROJECT_STATE.md)。业务契约与验收记录见[开发文档](docs/README.md)。
 
+## 本机入口
+
+[实际运行版与回退](docs/0.项目整体/本机生产切换.md) · [产品范围](docs/0.项目整体/产品解析与演示清单-20261213.md) · [对话与只读工具](docs/0.项目整体/保险Agent对话HTTP契约.md)
+
+正式服务支持试算、按年查看、证据和有登记的给付核算。公司披露与外部采集请走开发中台。开发中台负责资料、公司披露和任务，候选不对正式用户开放。以下是开发环境操作。
+
 ## 运行与测试
 
 从仓库根目录进入 `新开发/`，准备 Node.js 24、pnpm（版本见 `package.json`）、Python 3.11 及以上和 Docker。本机开发回归使用 Windows x64 CPython 3.14，固定 Hermes 冒烟也使用 3.14。
@@ -13,7 +19,7 @@
 1. 按 [Docker 说明](infrastructure/docker/README.md)启动 MySQL、Redis 和 MinIO。空卷会初始化两套业务库和两套隔离测试库。
 2. 将工作区的 `.env.example` 复制为 `.env`。如只想试用本地协会样本，将 `ASSOCIATION_SOURCE` 设为 `fixture`。
 3. 运行 `pnpm install --frozen-lockfile` 和 `python -m venv .venv-python`。Windows 可用 `py -3.14 -m venv .venv-python` 显式选版本，再运行 `.venv-python\Scripts\python.exe -m pip install ./apps/backend-python`。Linux 或 macOS 使用 `.venv-python/bin/python -m pip install ./apps/backend-python`。API 和 Worker 启动器固定使用该目录中的解释器。
-4. 在三个终端分别运行 `pnpm dev:api`、`pnpm dev:worker` 与 `pnpm dev:web`。浏览器打开 `http://127.0.0.1:5173`，前端默认代理到 `127.0.0.1:3001`。
+4. 本机正式演示和问答已使用 5173 和 3001。与正式服务并行开发时，设置 API_PORT=3002 启动 API，网页端设置 API_PROXY_TARGET=http://127.0.0.1:3002 并运行 `pnpm dev:web --port 5174`。仅查看中台请勿启动采集任务。独立开发环境中，在三个终端分别运行 `pnpm dev:api`、`pnpm dev:worker` 与 `pnpm dev:web`。浏览器打开 `http://127.0.0.1:5173`，前端默认代理到 `127.0.0.1:3001`。
 
 - 前端测试：`pnpm test`；类型检查：`pnpm typecheck`；构建：`pnpm build:web`。
 - 后端完整测试：用同一解释器安装 `'./apps/backend-python[mcp,ocr,ocr-measure]'`，进入 `apps/backend-python`，运行 `..\..\.venv-python\Scripts\python.exe -X utf8 -m unittest discover -s tests -v`。OCR 扫描 PDF 推理需配置固定权重。固定 Hermes 和真实样本测试各有独立配置。
@@ -57,7 +63,7 @@ L4 黄金场景、Judge 和配对 Ablation 的运行入口见 [L4 评测说明](
 
 ## 保险 Agent 的本机 MCP 入口
 
-WorkBuddy 默认使用业务 MCP 查询产品、试算和保存方案。需要用 WorkBuddy 续接网页的 Hermes 会话时，可另配可选助手连接器。依赖与 stdio 配置见[保险对话 HTTP 契约](docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)。
+WorkBuddy 默认使用业务 MCP 查询产品、试算和保存方案。网页对话由 API 连接原生 Gateway。依赖与 stdio 配置见[保险对话 HTTP 契约](docs/0.项目整体/保险Agent对话HTTP契约.md#本机-mcp-与-workbuddy)。
 
 ## 数值表 PDF 解析
 
@@ -65,38 +71,13 @@ WorkBuddy 默认使用业务 MCP 查询产品、试算和保存方案。需要�
 
 表格内容为 `tables[].grid` 二维数组。位置上的 `[原文, 跨行数, 跨列数]` 记录合并锚点及普通格，`-1` 表示被合并覆盖，`null` 表示未记录的位置。空字符串和文本形式的零继续区分。页面、坐标轴、上下文和续表关系沿用旧版 layout。结构为 `partial` 或 `fragment` 的表仍需复核，片段可保留原始文字和位置。配置本地 OCR 后，扫描及混合页可尝试识别格网，结果保留该页识别证据与复核状态。无可用格网的文档有失败诊断。
 
-本地归一器用 Agent 提交的业务绑定把选定 layout 转成可按条件查询的观测，同时保留分段、行列范围和原件坐标。参见 [本地数值表统一模型](docs/0.项目整体/本地数值表统一模型.md)。
+本地归一器用 Agent 提交的业务绑定把选定 layout 直接转成可按条件查询的 numeric-table-v2 分段矩阵，行视图按需迭代，同时保留分段、行列范围和原件坐标。参见 [本地数值表统一模型](docs/0.项目整体/本地数值表统一模型.md)。
 
-## Hermes 本地数值表任务
+## 外部 Codex 接入与本机 Hermes 消费
 
-在配置了独立 `HERMES_HOME` 的 Python 进程中，使项目后端及其依赖、[固定 Hermes 源码](docs/0.项目整体/Hermes-Agent接入规格.md)及上游锁定依赖可导入。由调用方传入已获授权的模型配置，字段沿用 Hermes `AIAgent` 参数。一个任务目录绑定同一任务 ID 和同一份 PDF/layout，按顺序运行该目录的后续任务可使用已保存的修订。
+按[接入和发布操作说明](docs/0.项目整体/外部Codex资料接入.md)执行。产品采集、解析、业务标注、独立核验、返修和发布由外部 Codex 使用后端命令完成。本机对话、原生网关和业务 MCP 读取已发布快照。旧版采集开关不再授予工具。没有完成移交的产品会报告资料缺口。
 
-Windows 下可直接传入普通绝对或相对路径，任务产物使用系统的扩展路径读写。
-
-Hermes 默认发现原生工具与项目工具。项目工具按引用读取布局和原页，在任务目录写入修订及提交结果。受控冒烟只启用项目工具。
-
-```python
-from baoxian_api.agent_runtime.runtime import read_numeric_table_task, run_numeric_table_task
-
-inputs = {"pdf": "table.pdf", "layout": "table.layout.json", "task_dir": ".runtime/numeric-task-1"}
-report = run_numeric_table_task(
-    task_id="numeric-task-1",
-    goal="核对原页，将可确认的数值表归一化，记录未决区域。",
-    provider_config=provider_config,  # 调用方配置的 model、provider 等参数
-    **inputs,
-)
-if report["submitted_this_run"]:
-    saved = read_numeric_table_task(**inputs)
-```
-
-`run.json` 保存任务状态和 Hermes 工具回执。`result.json` 保存已提交表、所用 layout 版本及证据，修订位于 `revisions/`。回读结果包含 `submission`、对应的 `versions` 及当前版本。Hermes 正常结束时，有完整或部分提交分别返回 `completed` 或 `partial`，无提交返回 `incomplete`。失败或中断后可查看 `hermes` 诊断与已有产物，`submitted_this_run` 标记本轮是否保存提交。
-
-在仓库根目录运行以下 PowerShell 命令，可通过固定版本的 Hermes 和本地假模型重放受控样本。提供 `--real-samples` 可同时验证指定样本的原页回查及修订。
-
-```powershell
-& $hermesPython -I -X utf8 '新开发/scripts/hermes-smoke.py' --runtime --source $hermesSource `
-  --backend-deps $backendSitePackages --run-dir $newRunDirectory
-```
+以下解析接口属于管理端。保存解析布局或登记单项数值产物后，还需要通过产品级核验发布。
 
 ## 条款与说明书 PDF 解析
 
@@ -168,14 +149,14 @@ python -X utf8 -m baoxian_api.evals run --suite l3_tools --resource-mode isolate
 
 ## 产品公式提取
 
-从后端目录运行下列命令，使用已入索引的协会记录号和已归属的文档。设置产品库、运行库与 MinIO 连接。已有产品库需先应用增量迁移。Hermes 的模型连接参数由本地 provider JSON 提供。
+从后端目录运行下列命令，使用已入索引的协会记录号和已归属的文档。设置产品库、运行库与 MinIO 连接。已有产品库需先应用增量迁移。外部 Codex 可通过标准输入输出逐次调用工具，或使用 --plan 传入调用序列。
 
 ```powershell
-python -m baoxian_api.formula_workflow extract TERMSNO --hermes-source HERMES_SOURCE --provider-config PROVIDER.json --output-dir RUNS --compare-brochure
+python -m baoxian_api.formula_workflow extract TERMSNO --plan CALLS.json --output-dir RUNS --compare-brochure
 python -m baoxian_api.formula_workflow read PRODUCT_ID
 ```
 
-提取命令在任务目录留存回执和实际复核的原页。查询返回 MySQL 的公式记录和已校验的 layout 引用。指定 `--document-id` 可限定提取范围，也可查询指定文档的历史记录。 [接入规格](docs/0.项目整体/Hermes公式提取接入方案.md) · [产品库增量迁移](apps/backend-python/sql/002_product_formula.sql)
+提取命令在任务目录留存回执和实际复核的原页。查询返回 MySQL 的公式记录和已校验的 layout 引用。指定 `--document-id` 可限定提取范围，也可查询指定文档的历史记录。 [接入规格](docs/0.项目整体/外部Codex资料接入.md) · [产品库增量迁移](apps/backend-python/sql/002_product_formula.sql)
 
 ## 工作区目录
 

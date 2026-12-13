@@ -1,4 +1,4 @@
-"""Task-scoped Hermes formula extraction. Return a validated draft for the caller to save."""
+"""Task-scoped external Codex formula extraction. Return a validated draft for the caller to save."""
 
 import asyncio
 from collections import defaultdict
@@ -8,7 +8,6 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from math import isfinite
-import os
 from pathlib import Path
 from threading import RLock
 from time import monotonic
@@ -17,8 +16,10 @@ from ..association_layouts import _read_verified_object
 from ..product_formulas import _formula_payload, _id, _reading_scope
 from .artifacts import _range
 from .formula_fitting import check_interpolation
-from .hermes_host import run_hermes
+from ..codex_session import run_external
 from .numeric_tables import normalize_numeric_tables
+from .numeric_table_model import iter_observations, observation_count
+from itertools import islice
 
 
 SKILL_NAME = 'insurance-formula-extraction'
@@ -115,27 +116,11 @@ def _page(item):
 
 
 def _stage_skill():
-    # The host contract requires a caller-owned, isolated Hermes home.
-    home = os.environ.get('HERMES_HOME')
-    if not home:
-        raise ValueError('isolated_hermes_home_required')
     if not (SKILL_PATH / 'SKILL.md').is_file():
         raise ValueError('formula_skill_missing')
-    files = {}
-    for source in sorted(SKILL_PATH.rglob('*.md')):
-        relative = source.relative_to(SKILL_PATH)
-        destination = Path(home) / 'skills' / SKILL_NAME / relative
-        body = source.read_bytes()
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with destination.open('xb') as file:
-                file.write(body)
-        except FileExistsError:
-            if destination.read_bytes() != body:
-                raise ValueError(f'formula_skill_conflict: {relative.as_posix()}') from None
-        files[relative.as_posix()] = sha256(body).hexdigest()
-    staged_skill = Path(home) / 'skills' / SKILL_NAME / 'SKILL.md'
-    return files, staged_skill.read_text(encoding='utf-8')
+    files = {path.relative_to(SKILL_PATH).as_posix(): sha256(path.read_bytes()).hexdigest()
+             for path in sorted(SKILL_PATH.rglob('*.md'))}
+    return files, (SKILL_PATH / 'SKILL.md').read_text(encoding='utf-8')
 
 
 class _ScopedNumericLayout:
@@ -441,6 +426,8 @@ class _FormulaTask:
 
     def normalize_formula_table(self, document_id, segments, unresolved=()):
         item = self._document(document_id)
+        if document_id in self.published_document_ids:
+            raise ValueError('use_published_numeric_table')
         if item['type'] == 'rate_table':
             raise ValueError('rate_table_is_read_only')
         if (item.get('layout_schema') != 'mapping-input-v1' or item['layout'] is None
@@ -450,7 +437,7 @@ class _FormulaTask:
         batch = normalize_numeric_tables(_ScopedNumericLayout(item, layout), version_id=item['layout_sha256'],
                                          segments=segments, unresolved=unresolved)
         checked = set()
-        for observation in batch['observations']:
+        for observation in iter_observations(batch):
             sources = [observation['source'], *observation['axis_sources'].values()]
             sources.extend(source['covered_cell'] for source in list(sources) if source and 'covered_cell' in source)
             for source in sources:
@@ -466,10 +453,10 @@ class _FormulaTask:
                 if 'context_id' in ref or 'table_id' in ref:
                     self._reference({'document_id': document_id, 'page': ref['page'], 'reference': ref})
         normalization_id = len(self.normalizations) + 1
-        self.normalizations.append((document_id, batch))
+        self.normalizations.append((document_id, batch, None))
         return {'status': batch['status'], 'normalization_id': normalization_id,
-                'observation_count': len(batch['observations']), 'unresolved_count': len(batch['unresolved']),
-                'sample': batch['observations'][:5], 'unresolved_sample': batch['unresolved'][:5]}
+                'observation_count': observation_count(batch), 'unresolved_count': len(batch['unresolved']),
+                'sample': list(islice(iter_observations(batch), 5)), 'unresolved_sample': batch['unresolved'][:5]}
 
     def read_published_numeric_table(self, artifact_id, segment, offset=0):
         """Read a page of a caller-authorized business segment."""
@@ -485,17 +472,15 @@ class _FormulaTask:
         key = (artifact_id, segment)
         normalization_id = self.published_batches.get(key)
         if normalization_id is None:
-            observations = [row for row in batch['observations'] if row['segment'] == segment]
             normalization_id = len(self.normalizations) + 1
-            self.normalizations.append((artifact['source']['document_id'], {'observations': observations}))
+            self.normalizations.append((artifact['source']['document_id'], batch, segment))
             self.published_batches[key] = normalization_id
             self.published_dependencies[normalization_id] = {
                 **{key: artifact['source'][key] for key in ('document_id', 'source_sha256', 'layout_version',
                                                             'layout_sha256', 'layout_revision_id', 'payload_sha256')},
                 'artifact_id': artifact_id, 'segment': segment,
             }
-        observations = self.normalizations[normalization_id - 1][1]['observations']
-        page_observations = observations[offset:offset + 20]
+        page_observations = list(iter_observations(batch, segment, offset=offset, limit=20))
         document_id = artifact['source']['document_id']
         if self.documents[document_id]['type'] == 'rate_table':
             for observation in page_observations:
@@ -504,7 +489,7 @@ class _FormulaTask:
                 self.read_pages[document_id].add(page)
                 self.table_ranges[document_id, page, table_id].append((row, row + 1, column, column + 1))
         return {'normalization_id': normalization_id, 'segment': scope,
-                'observation_count': len(observations), 'observations': page_observations}
+                'observation_count': observation_count(batch, segment), 'observations': page_observations}
 
     def validate_cash_value_fit(self, normalization_id, segment, axis, conditions, holdout, absolute_tolerance,
                                 additional_normalization_ids=()):
@@ -516,13 +501,15 @@ class _FormulaTask:
         document_id = self.normalizations[normalization_id - 1][0]
         batches = []
         for item in ids:
-            other_document, batch = self.normalizations[item - 1]
+            other_document, batch, selected = self.normalizations[item - 1]
             if other_document != document_id:
                 raise ValueError('normalizations_require_same_document')
-            batches.append(batch)
+            batches.append((batch, selected))
         if self.documents[document_id]['type'] != 'cash_value_table':
             raise ValueError('cash_value_table_required')
-        observations = (observation for batch in batches for observation in batch['observations'])
+        # The fitter handles unknown fixed dimensions as unresolved source points.
+        # A strict cell-query filter would hide those rows rather than reject them.
+        observations = (row for batch, selected in batches for row in iter_observations(batch, selected))
         check = check_interpolation(observations, segment, axis, conditions, holdout, absolute_tolerance)
         item = self.documents[document_id]
         receipt = {'fit_id': len(self.checks) + 1, 'normalization_id': normalization_id,
@@ -578,7 +565,7 @@ class _FormulaTask:
         )
 
     def _cites_published_segment(self, normalization_id, evidence):
-        document_id, batch = self.normalizations[normalization_id - 1]
+        document_id, batch, selected = self.normalizations[normalization_id - 1]
         for citation in evidence:
             ref = citation['reference']
             if citation['document_id'] != document_id or 'table_id' not in ref:
@@ -588,7 +575,7 @@ class _FormulaTask:
             if any(source['page'] == citation['page'] and source['table_id'] == ref['table_id']
                    and (rows is None or rows[0] <= source['row'] < rows[1])
                    and (columns is None or columns[0] <= source['column'] < columns[1])
-                   for source in (row['source'] for row in batch['observations'])):
+                   for source in (row['source'] for row in iter_observations(batch, selected))):
                 return True
         return False
 
@@ -752,13 +739,13 @@ class _FormulaTask:
         return tools
 
 
-async def run_formula_extraction(prepared, *, task_id, provider_config, input_service=None,
+async def run_formula_extraction(prepared, *, task_id, session_config, input_service=None,
                                  output_dir=None, compare_brochure=False, task_goal=None):
-    """Run one isolated Hermes turn against F1 input without writing product formulas.
+    """Run one isolated external Codex turn against F1 input without writing product formulas.
 
     The optional F1 input_service supplies verified originals. The output directory, when
     present, receives original page images for inspection. The last accepted draft is
-    returned with Hermes status and the actual reads. The caller owns any database write.
+    returned with external Codex status and the actual reads. The caller owns any database write.
     """
     loop = asyncio.get_running_loop()
 
@@ -799,7 +786,7 @@ async def run_formula_extraction(prepared, *, task_id, provider_config, input_se
                   'its required evidence. Read rate tables through the published numeric tool as supporting '
                   'evidence. Use brochure illustrations for coverage evidence and test cash-value fits against '
                   'the original table when in scope.')
-        config = dict(provider_config)
+        config = dict(session_config)
         if task.has_cash:
             for key, value in _CASH_BUDGET.items():
                 config.setdefault(key, value)
@@ -812,27 +799,34 @@ async def run_formula_extraction(prepared, *, task_id, provider_config, input_se
         if budget:
             context_budget = json.dumps(budget)
             message += f' Turn budget: {context_budget}. Reserve time to submit reviewed results and remaining gaps.'
-        enabled = config.get('enabled_toolsets')
-        if enabled is not None and 'skills' not in enabled:
-            config['enabled_toolsets'] = [*enabled, 'skills']
         if 'run_budget_seconds' in budget:
             task.deadline = monotonic() + budget['run_budget_seconds']
         task.record_progress('turn_started', result={'status': 'running'})
-        hermes = run_hermes(message, system, config, task_id, task.tools())
-        native_reason = hermes.get('turn', {}).get('turn_exit_reason')
+        def view(arguments):
+            path = arguments.get('file_path') or 'SKILL.md'
+            if arguments.get('name') != SKILL_NAME or path not in skill_files:
+                return {'status': 'failed', 'reason': 'unknown_skill_file'}
+            return {'success': True, 'content': (SKILL_PATH / path).read_text(encoding='utf-8')}
+
+        skill = {'schema': {'name': 'skill_view', 'description': 'Read local formula instructions',
+                            'parameters': {'type': 'object', 'required': ['name'], 'properties': {
+                                'name': {'const': SKILL_NAME}, 'file_path': {'enum': sorted(skill_files)}}}},
+                 'handler': view}
+        external = run_external(message, system, config, task_id, [skill, *task.tools()])
+        native_reason = external.get('turn', {}).get('turn_exit_reason')
         budget_exit = None
         if task.deadline is not None and monotonic() >= task.deadline:
             budget_exit = 'wall_clock_budget_exhausted'
         elif isinstance(native_reason, str) and native_reason.startswith('max_iterations_reached'):
             budget_exit = 'iteration_budget_exhausted'
-        task.record_progress('turn_finished', result={'status': hermes['status'], 'reason': budget_exit or native_reason})
+        task.record_progress('turn_finished', result={'status': external['status'], 'reason': budget_exit or native_reason})
         # Native skill_view includes the source text in the tool receipt.
         loaded = any(call['name'] == 'skill_view' and isinstance(call.get('arguments'), dict)
                      and call['arguments'].get('name') == SKILL_NAME and not call['arguments'].get('file_path')
                      and isinstance(call.get('result'), dict) and call['result'].get('success') is True
                      and call['result'].get('content') == skill_text
-                     for call in hermes['tool_calls'])
-        return {'task_id': task_id, 'sources': task.list_formula_sources(), 'hermes': hermes,
+                     for call in external['tool_calls'])
+        return {'task_id': task_id, 'sources': task.list_formula_sources(), 'external': external,
                 'skill': {'name': SKILL_NAME, 'files': skill_files, 'loaded': loaded},
                 'reads': task.reads, 'cash_value_checks': task.checks, 'draft': task.draft,
                 'budget': {**budget, 'elapsed_seconds': round(monotonic() - task.started, 3), 'exit_reason': budget_exit},

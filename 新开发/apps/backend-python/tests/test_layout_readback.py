@@ -16,10 +16,12 @@ from pypdf import PdfReader, PdfWriter
 from baoxian_api import numeric_artifacts
 from baoxian_api.app import create_app
 from baoxian_api.documents import DocumentService
-from baoxian_api.illustration import prepare_reader
+from baoxian_api.codex_release import staging_reader as prepare_reader
 from baoxian_api.numeric_artifacts import NumericTableArtifactRepository
 from baoxian_api.numeric_contract import canonical_json, digest
 from baoxian_api.storage import MinioStorage
+from baoxian_api.agent_runtime.numeric_tables import normalize_layout
+from baoxian_api.agent_runtime.numeric_table_model import observation_count, iter_observations
 from test_numeric_contract import publication
 from test_numeric_pdf_layout import pdf_with_content, text_at
 
@@ -52,20 +54,16 @@ def rate_publication(layout, product_id, document_id):
     measure.update(quantity='annual_premium')
     coords = {'age': 34, 'sex': 'female', 'payment_years': 3}
     segment.update(conditions=coords, regions=[])
-    template, = result['observations']
-    result['observations'] = observations = []
-    for i, table in enumerate(layout['tables']):
-        table_id, page = table['table_id'], table['page']
-        rows, columns = table['row_count'], table['column_count']
-        segment['regions'].append({'table_id': table_id, 'rows': [0, rows], 'columns': [0, columns],
-                                   'exclude_rows': []})
-        for y, row in enumerate(table['grid']):
-            for x, slot in enumerate(row):
-                raw = slot[0]
-                observations.append(dict(template, region_index=i, raw=raw, value=raw,
-                                         measure=measure, direction={'from': 'sum_assured', 'to': 'annual_premium'},
-                                         source={'table_id': table_id, 'page': page, 'row': y, 'column': x},
-                                         conditions=coords if not observations else {**coords, 'age': 130}))
+    bindings = [{'id': 's', 'conditions': coords, 'measure': measure, 'regions': [
+        {'table_id': t['table_id'], 'mode': 'cross', 'rows': [0, t['row_count']],
+         'columns': [0, t['column_count']]} for t in layout['tables']]}]
+    regions = bindings[0]['regions']
+    first = regions[0]
+    rest = [dict(first, rows=[0, 1], columns=[1, first['columns'][1]]),
+            dict(first, rows=[1, first['rows'][1]]), *regions[1:]]
+    bindings[0]['regions'] = [dict(first, rows=[0, 1], columns=[0, 1])]
+    bindings.append(dict(id='other', conditions={**coords, 'age': 130}, measure=measure, regions=rest))
+    result = normalize_layout(layout, revision_id=snapshot, segments=bindings)
     return source, body, result
 
 
@@ -169,9 +167,9 @@ class LayoutReadbackTests(unittest.TestCase):
         with self.subTest('saved requests'):
             self.assertEqual(saved_operations, (0, 6))
         with self.subTest('trial requests'):
-            self.assertEqual(trial_operations, (0, 12))
+            self.assertEqual(trial_operations, (0, 6))
         with self.subTest('trial validations'):
-            self.assertEqual(trial_validations, 1)
+            self.assertEqual(trial_validations, 0)
 
         def quote():
             response = self.client.post(self.premium, headers=self.token, json=self.conditions)
@@ -185,14 +183,19 @@ class LayoutReadbackTests(unittest.TestCase):
         for key, original in ((layout_key, body), (payload_key, payload)):
             with self.subTest(corrupted=key):
                 asyncio.run(self.writer.put(key, b'!' + original[1:], 'application/json'))
-                self.assertEqual(quote()['issue'], 'rate_unavailable')
+                if key == payload_key:
+                    self.assertEqual(quote()['issue'], 'rate_unavailable')
+                else:
+                    self.assertEqual(Decimal(quote()['annual_premium']), Decimal('125'))
+                    with self.assertRaises(ValueError):
+                        asyncio.run(repository.read(self.product_id, artifact_id, include_layout=True))
                 asyncio.run(self.writer.put(key, original, 'application/json'))
                 self.assertEqual(Decimal(quote()['annual_premium']), Decimal('125'))
 
         self.sql('UPDATE numeric_table_artifact SET observation_count=0 WHERE id=%s', (artifact_id,))
         self.assertEqual(quote()['issue'], 'rate_unavailable')
         self.sql('UPDATE numeric_table_artifact SET observation_count=%s WHERE id=%s',
-                 (len(result['observations']), artifact_id))
+                 (observation_count(result), artifact_id))
         self.sql('UPDATE document SET sha256=%s WHERE id=%s', ('0' * 64, self.document_id))
         self.assertEqual(quote()['issue'], 'rate_unavailable')
         self.assertEqual(self.client.get(self.saved, headers=self.token).status_code, 404)

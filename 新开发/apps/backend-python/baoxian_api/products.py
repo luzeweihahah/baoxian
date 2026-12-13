@@ -164,7 +164,8 @@ def list_company_catalog_products(database, company_id, *, product_id=None, incl
 
 
 class MySQLProductService(MySQLCompanyService):
-    def __init__(self, database_url, crawl_database_url):
+    def __init__(self, database_url, crawl_database_url, *, published_ids=None):
+        self.published_ids = published_ids
         super().__init__(database_url)
         self._crawl = MySQLCompanyService(crawl_database_url)
 
@@ -193,6 +194,12 @@ class MySQLProductService(MySQLCompanyService):
                 cursor.execute('SELECT category_code,COUNT(*) AS n FROM product GROUP BY category_code')
                 return {row['category_code']: row['n'] for row in cursor.fetchall()}
 
+    def illustration_candidate_ids(self):
+        if self.published_ids is not None:
+            return self.published_ids()
+        # A caller with a custom reader has no pointer index. Do not exclude valid snapshots.
+        return None
+
     def list(self, company_id=None, status=None, q=None, integration_status=None, limit=None, offset=None, material_type=None, material_status=None, product_id=None):
         sql = """SELECT p.*, c.name AS company_name,
             CASE WHEN p.integration_status IN ('completed', 'partial_failed') THEN
@@ -216,8 +223,16 @@ class MySQLProductService(MySQLCompanyService):
                 conditions.append('COALESCE(p.confirmed_sales_status, p.sales_status) = %s')
                 args.append(status)
         if q and q.strip():
-            conditions.append('COALESCE(p.confirmed_name, p.name) LIKE %s')
-            args.append('%' + q.strip() + '%')
+            key = q.strip().removeprefix('#').strip()
+            if key.isdecimal() and len(key) <= 20:
+                conditions.append('p.id = %s')
+                args.append(int(key))
+            elif len(key) == 36 and key.count('-') == 4:
+                conditions.append('p.association_record_id = %s')
+                args.append(key)
+            else:
+                conditions.append('COALESCE(p.confirmed_name, p.name) LIKE %s')
+                args.append('%' + q.strip() + '%')
         if material_status is not None:
             selected = (material_type,) if material_type else tuple(MATERIAL_LABELS)
             placeholders = ','.join(['%s'] * len(selected))
@@ -239,7 +254,7 @@ class MySQLProductService(MySQLCompanyService):
                     conditions.append('p.id NOT IN (' + ','.join(['%s'] * len(ids)) + ')')
                     args.extend(sorted(ids))
             else:
-                ids = {product_id for product_id, _ in links} if material_status == 'downloaded' else {row['product_id'] for row in statuses if row['status'] == material_status and (row['product_id'], row['type']) not in links}
+                ids = {product_id for product_id, _ in links} if material_status == 'downloaded' else {row['product_id'] for row in statuses if row['status'] == material_status and (material_status == 'attribution_pending' or (row['product_id'], row['type']) not in links)}
                 if ids:
                     conditions.append('p.id IN (' + ','.join(['%s'] * len(ids)) + ')')
                     args.extend(sorted(ids))

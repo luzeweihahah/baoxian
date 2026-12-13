@@ -37,7 +37,7 @@ class ProfileLaunch:
 def prepare_loopback_profile(
     *, isolation: EvalIsolationConfig, subject: str, source: Path, dependencies: Path,
     api_origin: str, model_base_url: str, model: str, gateway_port: int,
-    gateway_key: str, mcp_token: str, crawl_enabled: bool = False,
+    gateway_key: str, mcp_token: str,
     python: str = sys.executable, mcp_python: str = sys.executable, mcp_dependencies: Path | None = None,
 ) -> ProfileLaunch:
     """Prepare one fresh HERMES_HOME and the explicit command/env to start or restart it."""
@@ -63,7 +63,7 @@ def prepare_loopback_profile(
         backend = os.pathsep.join((backend, str(mcp_dependencies.resolve())))
     (home / "config.yaml").write_text(render_isolated_config_yaml(
         python_executable=mcp_python, mcp_base_url=api_origin, mcp_client_token=mcp_token,
-        crawl_enabled=crawl_enabled, mcp_pythonpath=backend,
+        mcp_pythonpath=backend,
         model_default=model, model_provider="custom", model_base_url=model_base_url,
     ), encoding="utf-8")
 

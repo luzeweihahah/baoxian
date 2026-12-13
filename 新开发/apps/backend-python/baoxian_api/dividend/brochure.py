@@ -9,7 +9,6 @@ import re
 import unicodedata
 
 import pdfplumber
-from pdfminer.pdfexceptions import PDFException
 
 from ..association_detail import normalize_filing_number
 from ..conversation_materials import document_reference
@@ -134,8 +133,25 @@ def printed_rows(pdf, case, method):
     return rows_by_year
 
 
-def read_brochure(body, parsed, source, filing, case_id, method, conditions, year):
-    digest = sha256(body).hexdigest()
+def compile_brochure(body):
+    """Called by the external publisher for previously reviewed dividend mappings."""
+    evidence = BROCHURES.get(sha256(body).hexdigest())
+    if not evidence:
+        return {}
+    result = {}
+    with pdfplumber.open(BytesIO(body)) as pdf:
+        for case in evidence['cases']:
+            methods = {case['method']}
+            if case.get('cash_reference'):
+                methods.add('take_cash')
+            result[case['id']] = dict(scenario=checked_text(pdf, case['scenario']),
+                                      notes=[checked_text(pdf, note) for note in case['notes']],
+                                      series={m:printed_rows(pdf,case,m) for m in sorted(methods)})
+    return result
+
+
+def read_brochure(compiled, parsed, source, filing, case_id, method, conditions, year):
+    digest = parsed['source_sha256']
     ref = {
         **document_reference(source), 'sha256': digest,
         'parsed_path': f'/api/documents/{source["documentId"]}/parsed-content',
@@ -165,13 +181,11 @@ def read_brochure(body, parsed, source, filing, case_id, method, conditions, yea
         return {**result, 'status': 'dividend_method_mismatch'}
     if any(key not in case['inputs'] or case['inputs'][key] != value for key, value in conditions.items()):
         return {**result, 'status': 'case_conditions_mismatch'}
-    try:
-        with pdfplumber.open(BytesIO(body)) as pdf:
-            result['scenario_evidence'] = checked_text(pdf, case['scenario'])
-            result['footnotes'] = [checked_text(pdf, note) for note in case['notes']]
-            rows = printed_rows(pdf, case, result['method'])
-    except (ValueError, TypeError, IndexError, PDFException) as error:
-        return {**result, 'status': 'brochure_evidence_unresolved', 'reason': str(error)}
+    saved = compiled.get(case_id, {})
+    if result['method'] not in saved.get('series', {}):
+        return {**result, 'status':'brochure_evidence_unresolved'}
+    result['scenario_evidence'], result['footnotes'] = saved['scenario'], saved['notes']
+    rows = {int(k):v for k,v in saved['series'][result['method']].items()}
     result['available_years'] = sorted(rows)
     if year not in rows:
         return {**result, 'status': 'policy_year_missing'}

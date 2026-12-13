@@ -19,6 +19,7 @@ from baoxian_api.insurance_conversation import ConversationService, Conversation
 from baoxian_api.insurance_service import InsuranceService
 from baoxian_api.products import ProductNotFoundError
 from test_illustration import KEY, RULE, TABLE
+from numeric_fixtures import rate_result
 
 
 def lookup(definition, *, table_key, age, year):
@@ -45,10 +46,8 @@ async def read(product_id):
 
 RATE = dict(
     artifact_id=9, source=dict(product_id=382),
-    result=dict(document_type='premium_rate', observations=[dict(
-        conditions=dict(age=0, sex='male', payment_years=1), status='value', value='2500', source={},
-        measure=dict(quantity='sum_assured', denominator='annual_premium', basis=1000, unit='CNY'),
-    )]),
+    result=rate_result([(dict(age=0, sex='male', payment_years=1), '2500')],
+        measure=dict(quantity='sum_assured', denominator='annual_premium', basis=1000, unit='CNY')),
 )
 
 

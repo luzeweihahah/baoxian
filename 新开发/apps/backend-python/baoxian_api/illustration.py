@@ -1,12 +1,13 @@
 """Read-only annual illustrations. Monetary values retain source precision."""
-import asyncio
 from decimal import Decimal
 import re
 from typing import Literal
 
+from .agent_runtime.numeric_table_model import iter_observations
 from .cash_value_model import KIND
 from .external_cash_value import is_cash_model
 from .illustration_rules import binding, apply_reviewed
+from .published_materials import prepare_reader as prepare_reader
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -84,57 +85,6 @@ def read_external(definition, **coordinates):
     return lookup(definition, **coordinates)
 
 
-def prepare_reader(documents, database_url, *, include_formulas=True):
-    from .formula_inputs import FormulaInputService
-    from .formula_workflow import read_product_formulas
-    from .product_formulas import MySQLProductFormulaRepository
-    inputs = FormulaInputService(documents)
-    repository = MySQLProductFormulaRepository(database_url)
-
-    async def read_formulas(product_id, numeric=None):
-        if include_formulas:
-            return await read_product_formulas(inputs, repository, product_id, numeric_repository=numeric)
-        return []
-
-    try:
-        from .numeric_artifacts import NumericTableArtifactRepository
-    except ModuleNotFoundError as exc:
-        if exc.name != __package__ + '.numeric_artifacts':
-            raise
-        numeric = None
-    else:
-        numeric = NumericTableArtifactRepository(documents, current_only=True)
-
-    async def read(product_id):
-        if numeric is None:
-            return dict(formulas=await read_formulas(product_id), rates=[],
-                        gaps=['当前后端未安装归一费率产物读取模块'])
-        formulas = await read_formulas(product_id, numeric)
-        from pymysql.err import ProgrammingError
-        try:
-            records = await asyncio.to_thread(documents._query, documents.product, """
-                SELECT a.id FROM numeric_table_artifact a JOIN document d
-                  ON a.document_id=d.id AND a.product_id=d.product_id AND a.source_sha256=d.sha256
-                WHERE a.product_id=%s AND d.type='rate_table' AND d.link_status='current'
-                ORDER BY a.id
-            """, (product_id,))
-        except ProgrammingError as error:
-            if error.args[0] != 1146:
-                raise
-            return dict(formulas=formulas, rates=[], gaps=['当前产品库缺少数值产物登记表'])
-        rates, failures = [], []
-        from .documents import LayoutStorageError
-        for record in records:
-            try:
-                artifact = await numeric.read(product_id, record['id'])
-                if artifact:
-                    rates.append(artifact)
-            except (ValueError, LayoutStorageError):
-                failures.append(f"费率产物 {record['id']} 未通过读回校验")
-        return dict(formulas=formulas, rates=rates, gaps=failures)
-    return read
-
-
 def money(value):
     return format(value, 'f') if value is not None else None
 
@@ -158,7 +108,8 @@ def _rate_observations(product_id, rates, coordinates):
     for artifact in rates:
         if artifact['source']['product_id'] != product_id or artifact['result']['document_type'] != 'premium_rate':
             continue
-        for obs in artifact['result']['observations']:
+        known = {key: value for key, value in coordinates.items() if value is not None}
+        for obs in iter_observations(artifact['result'], conditions=known):
             measure = obs['measure']
             if measure['unit'] != 'CNY' or {measure['denominator'], measure['quantity']} != {premium_quantity, 'sum_assured'}:
                 continue
@@ -166,6 +117,10 @@ def _rate_observations(product_id, rates, coordinates):
 
 
 def _find_rate(product_id, rates, coordinates):
+    # The quote interface counts one actual payment. Native table axes retain
+    # the canonical zero code for lump sum; it is distinct from annual pay 1.
+    if coordinates.get('payment_mode') == 'single':
+        coordinates = {**coordinates, 'payment_years': 0}
     missing = [key for key, value in coordinates.items() if value is None]
     known = {key: value for key, value in coordinates.items() if value is not None}
     askable_axes = OPTIONAL_RATE_AXES.union(missing)
@@ -208,7 +163,7 @@ def resolve_rate(product_id, rates, coords, premium, basic):
 
     measure = obs['measure']
     source = dict(**artifact['source'], artifact_id=artifact['artifact_id'], cell=obs['source'],
-                  measure=measure, rate=obs['value'], conditions=coords)
+                  measure=measure, rate=obs['value'], conditions=obs['conditions'])
     premium_per_basic = measure['quantity'] in ('annual_premium', 'single_premium')
     if premium is None and basic is not None:
         premium = basic * value / basis if premium_per_basic else basic * basis / value
@@ -229,6 +184,7 @@ def illustration(product_id, snapshot, conditions, lookup=read_external, *, year
     premium_field = 'single_premium' if conditions.is_single else 'annual_premium'
     given_premium = getattr(conditions, premium_field)
     if include_cash and conditions.table_key is None and conditions.sex and coords['payment_years']:
+        prefer_verified_curve = bool(snapshot.get('cash_values'))
         sex = {'male': '男', 'female': '女'}[conditions.sex]
         keys = {key for rule in rules if supported(product_id, rule)
                 and is_cash_model(rule['definition'])
@@ -236,6 +192,9 @@ def illustration(product_id, snapshot, conditions, lookup=read_external, *, year
                 if table.get('sex') == sex and table.get('payment_years') == coords['payment_years']
                 and table.get('table_type') == '现金价值'
                 and table.get('payment_mode', 'annual') == mode
+                and (not prefer_verified_curve or (
+                    table.get('calculation') == 'piecewise_linear_age'
+                    and str(conditions.age) in table.get('domain', {})))
                 and (not conditions.is_single or all(coords.get(k) == v for k, v in table.get('rate_conditions', {}).items()))
                 and table.get('rate_conditions', {}).get('care_max_years') == conditions.care_max_years}
         if len(keys) == 1:
@@ -298,8 +257,13 @@ def illustration(product_id, snapshot, conditions, lookup=read_external, *, year
     needed = None if years is None else set(years)
     if needed is not None and exit_year is not None:
         needed.add(exit_year)
-    result = (_cash(product_id, rules, effective, lookup, needed, rate_source=rate_source) if include_cash else
-              dict(product_id=product_id, table_keys=[], missing=[], rows=[], gaps=[], status='partial'))
+    cash_values = snapshot.get('cash_values', [])
+    if include_cash and cash_values and (conditions.table_key is None or conditions.table_key.startswith('numeric:')):
+        from .numeric_illustration import cash_table_values
+        result = cash_table_values(product_id, cash_values, effective, needed)
+    else:
+        result = (_cash(product_id, rules, effective, lookup, needed, rate_source=rate_source) if include_cash else
+                  dict(product_id=product_id, table_keys=[], missing=[], rows=[], gaps=[], status='partial'))
     if rate_source:
         result['rate_source'] = rate_source
     if rate_issue and not missing_rate:
@@ -345,7 +309,8 @@ def illustration(product_id, snapshot, conditions, lookup=read_external, *, year
             exit_row = next((r for r in result['rows'] if r.get('policy_year', r['source_year']) == year), {})
             surrender = conditions.scenario == 'surrender'
             year_end = conditions.exit_timing == 'year_end'
-            addition_selected = result.get('source', {}).get('table_type') in ADDITION_TABLE_TYPES
+            addition_selected = (result.get('source', {}).get('table_type') in ADDITION_TABLE_TYPES
+                                 or result.get('source', {}).get('cash_value_complete') is False)
             result['exit'] = dict(scenario=conditions.scenario, year=year,
                                   time='年末，已发生给付后' if year_end else '事件当日',
                                   amount=exit_row.get('cash_value' if surrender else 'death_benefit')
@@ -357,6 +322,8 @@ def illustration(product_id, snapshot, conditions, lookup=read_external, *, year
                 result['exit']['amount_kind'] = 'gross_cash_value'
             elif surrender and (basis_gap := result.get('source', {}).get('cash_value_basis', {}).get('gap')):
                 result['exit']['gap'] = basis_gap
+            elif surrender and result.get('source', {}).get('cash_value_complete') is False:
+                result['exit']['gap'] = '所选表为现金价值组成，尚未核定全额退保口径'
     if needed is not None:
         result['rows'] = [row for row in result['rows'] if row.get('policy_year', row['source_year']) in needed]
     return result

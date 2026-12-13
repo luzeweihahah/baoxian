@@ -55,20 +55,25 @@ class MaterialDocuments(DocumentService):
             BT /F1 10 Tf 40 90 Td (No payment for the excluded events.) Tj ET
         ''')
         self.digest = sha256(self.pdf).hexdigest()
-        pdf = self.pdf
+        from baoxian_api.documents import _parse_text_layout
+        from baoxian_api.published_materials import pointer, object_key, SCHEMA
+        layout = saved or json.dumps(_parse_text_layout(self.pdf,51,'terms',self.digest)).encode()
+        key = sha256(layout).hexdigest()
+        release = json.dumps(dict(schema=SCHEMA, product_id=382, documents={'51':['clause',self.digest]},
+                                  texts={'51':key})).encode()
+        sha = sha256(release).hexdigest()
+        objects = {pointer(382):json.dumps({'release':sha}).encode(),
+                   object_key(382,sha):release, object_key(382,key):layout}
 
         class Storage:
-            async def exists(self, key):
-                return saved is not None
-
-            async def get(self, key):
-                return {'body': saved if key.startswith('layouts/') else pdf}
+            async def get_if_present(self, key):
+                return {'body': objects[key]} if key in objects else None
 
         super().__init__('mysql://localhost/product', 'mysql://localhost/crawl', Storage())
 
-    def _query(self, database, sql, args):
-        return [dict(id=52, type='clause', mime_type='application/pdf', sha256=self.digest,
-                     storage_key='documents/historical.pdf')] if args == (52,) else []
+    async def _current_layout_documents(self, product_id):
+        return [dict(id=51, type='clause', sha256=self.digest)]
+
 
 
 class ConversationMaterialsTests(unittest.TestCase):
@@ -80,7 +85,7 @@ class ConversationMaterialsTests(unittest.TestCase):
         diagnosis = service.diagnose_product_materials(382)
         self.assertEqual(diagnosis['current_documents'][0]['document_id'], 51)
         self.assertEqual(diagnosis['historical_documents'][0]['document_id'], 52)
-        read_args = dict(document_id=52, section='1.2', page=1)
+        read_args = dict(document_id=51, section='1.2', page=1)
         request = ProductDocumentRead(**read_args)
         self.assertEqual(asyncio.run(service.read_product_document(383, request))['code'], 'document_outside_product')
         direct = asyncio.run(service.read_product_document(382, request))
@@ -88,8 +93,8 @@ class ConversationMaterialsTests(unittest.TestCase):
         self.assertEqual(direct, handlers['read_product_document'](read_args))
         self.assertEqual(diagnosis, handlers['diagnose_product_materials']({}))
         self.assertEqual(direct['source_sha256'], documents.digest)
-        self.assertEqual(direct['document']['snapshot_id'], 18)
-        self.assertEqual(direct['chunks'][0]['file_url'], '/api/documents/52/file#page=1')
+        self.assertEqual(direct['document']['snapshot_id'], 17)
+        self.assertEqual(direct['chunks'][0]['file_url'], '/api/documents/51/file#page=1')
 
     def test_diagnosis_keeps_disclosure_official_result_and_document_versions_separate(self):
         tools = ConversationTools(MaterialProducts(), None, None, None, {})
@@ -113,23 +118,23 @@ class ConversationMaterialsTests(unittest.TestCase):
         self.assertEqual(receipt['current_documents'][0]['document_id'], 51)
         self.assertEqual(receipt['historical_documents'][0]['snapshot_id'], 18)
 
-    def test_document_reads_selected_historical_pdf_and_cites_the_exact_page(self):
+    def test_document_reads_published_pdf_and_cites_the_exact_page(self):
         documents = MaterialDocuments()
         tools = ConversationTools(MaterialProducts(), None, None, 382, {}, documents=documents)
         handlers = tools_by_name(tools)
         read = handlers['read_product_document']
         self.assertEqual(read({'document_id': 990})['code'], 'document_outside_product')
-        receipt = read({'document_id': 52, 'section': '1.2', 'page': 1})
+        receipt = read({'document_id': 51, 'section': '1.2', 'page': 1})
         self.assertEqual((receipt['document']['version_status'], receipt['source_sha256']),
-                         ('historical', documents.digest))
+                         ('current', documents.digest))
         chunk, = receipt['chunks']
         self.assertIn('No payment for the excluded events.', chunk['raw_text'])
-        self.assertEqual(chunk['file_url'], '/api/documents/52/file#page=1')
+        self.assertEqual(chunk['file_url'], '/api/documents/51/file#page=1')
         self.assertTrue(chunk['source_spans'])
         self.assertEqual(tools.receipt()['evidence'][0]['pages'], [1])
-        self.assertEqual(read({'document_id': 52, 'page': 2})['code'], 'page_out_of_range')
+        self.assertEqual(read({'document_id': 51, 'page': 2})['code'], 'page_out_of_range')
         handlers['select_insurance_product']({'product_id': 383})
-        self.assertEqual(read({'document_id': 52})['code'], 'document_outside_product')
+        self.assertEqual(read({'document_id': 51})['code'], 'document_outside_product')
         self.assertEqual(tools.receipt()['evidence'], [])
 
     def test_embedded_chat_readback_preserves_citation_and_rejects_wrong_saved_hash(self):
@@ -137,11 +142,11 @@ class ConversationMaterialsTests(unittest.TestCase):
             def __call__(self, message, instructions, conversation_id, turn_id, checkpoint, tools, **kwargs):
                 handlers = {item['schema']['name']: item['handler'] for item in tools}
                 versions = handlers['diagnose_product_materials']({})
-                document_id = versions['historical_documents'][0]['document_id']
+                document_id = versions['current_documents'][0]['document_id']
                 result = handlers['read_product_document']({'document_id': document_id, 'page': 1})
                 return self.complete(conversation_id, checkpoint, message, json.dumps(result, ensure_ascii=False))
 
-        saved = json.dumps(dict(schema='document-content-v1', document_id=52, source_sha256='0' * 64)).encode()
+        saved = json.dumps(dict(schema='document-content-v1', document_id=51, source_sha256='0' * 64)).encode()
         documents = MaterialDocuments(saved=saved)
         runner = Runner()
         with tempfile.TemporaryDirectory() as directory:
@@ -150,13 +155,11 @@ class ConversationMaterialsTests(unittest.TestCase):
                              illustration_lookup=lookup, conversation_service=service)
             with TestClient(app, headers={'Authorization': 'Bearer test'}) as api:
                 response = api.post('/api/insurance/chat', json={'request_id': 'materials', 'product_id': 382,
-                                                                'message': '查旧版 PDF 第一页'})
+                                                                'message': '查当前版本 PDF 第一页'})
                 self.assertEqual(response.status_code, 200, response.text)
                 turn = response.json()
                 content = json.loads(turn['answer'])
-                self.assertEqual(content['source_sha256'], documents.digest)
-                self.assertTrue(content['chunks'])
-                evidence, = turn['evidence']
-                self.assertEqual((evidence['document_id'], evidence['pages'], evidence['snapshot_id']), (52, [1], 18))
+                self.assertEqual(content['code'], 'document_storage_unavailable')
+                self.assertFalse(turn['evidence'])
                 repeat = api.get(f"/api/insurance/conversations/{turn['conversation_id']}").json()
                 self.assertEqual(repeat['turns'][0]['evidence'], turn['evidence'])

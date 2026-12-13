@@ -245,7 +245,6 @@ class NativePureMcpMatrix(unittest.TestCase):
         from baoxian_api.agent_runtime.gateway_client import GatewayClient, GatewayError, GatewayRefusal
         from baoxian_api.app import create_app
         from baoxian_api.client_credentials import ClientCredentials
-        from baoxian_api.conversation_crawl import TenantCrawlAccess
         from baoxian_api.products import ProductNotFoundError
         from baoxian_api.tasks import TaskNotFoundError, TaskSubmissionConflictError
 
@@ -349,10 +348,8 @@ class NativePureMcpMatrix(unittest.TestCase):
                 return catalog[pid]
 
             products = SimpleNamespace(get=get_product, list=lambda *, company_id: list(catalog.values()))
-            crawl_access = TenantCrawlAccess(tasks, companies, products, {"eval": {"client-writer"}},
-                                            credentials=credentials)
             api_app = create_app(internal_api_token="fixture", client_credentials=credentials,
-                                 crawl_access=crawl_access, product_service=products,
+                                 product_service=products,
                                  dividend_history=SimpleNamespace(read=lambda *_args, **_filters: []))
             listener = stack.enter_context(socket.socket())
             listener.bind(("127.0.0.1", 0))
@@ -387,7 +384,6 @@ class NativePureMcpMatrix(unittest.TestCase):
                     mcp_python=os.environ.get("BAOXIAN_TEST_INSURANCE_PYTHON", sys.executable),
                     mcp_dependencies=Path(os.environ["BAOXIAN_TEST_INSURANCE_DEPS"])
                     if os.environ.get("BAOXIAN_TEST_INSURANCE_DEPS") else None,
-                    crawl_enabled=True,
                 )
                 clients[subject] = GatewayClient(f"http://127.0.0.1:{port}", key, timeout=8)
                 stack.callback(clients[subject].close)
@@ -468,18 +464,9 @@ class NativePureMcpMatrix(unittest.TestCase):
             self.assertNotEqual(launches["reader"].home, launches["writer"].home)
             self.assertNotIn(ids["writer"], {row["id"] for row in clients["reader"].list_sessions()["data"]})
 
-            run("reader", ids["reader"], "fixture-crawl", "reader-crawl")
-            self.assertEqual(len(tasks.rows), 0)
-            run("writer", ids["writer"], "fixture-crawl", "writer-crawl")
-            run("writer", ids["writer"], "fixture-crawl", "writer-repeated-crawl")
-            run("writer", ids["writer"], "fixture-crawl-conflict", "writer-changed-crawl")
-            self.assertEqual(len(tasks.rows), 1)
-            for subject, expected in (("reader", "crawl_write_forbidden"), ("writer", "request_conflict")):
-                archived = clients[subject].read_session_history(ids[subject], order="oldest")["data"]
-                self.assertIn(expected, [row for row in archived if row["role"] == "tool"][-1]["content"])
-            run("reader", ids["reader"], "fixture-crawl-read", "reader-foreign-crawl")
-            archived = clients["reader"].read_session_history(ids["reader"], order="oldest")["data"]
-            self.assertIn("task_not_found", [row for row in archived if row["role"] == "tool"][-1]["content"])
+            for tool in exposed_tools:
+                self.assertNotIn(tool.split('__')[-1],{'submit_company_document_task','get_crawl_task'})
+            self.assertEqual(len(tasks.rows),0)
 
             reader = clients["reader"]
             for mark, expected in (

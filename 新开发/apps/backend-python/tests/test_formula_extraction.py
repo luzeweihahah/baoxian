@@ -8,6 +8,7 @@ from unittest.mock import create_autospec, patch
 from baoxian_api.agent_runtime import formula_extraction
 from baoxian_api.documents import DocumentService
 from baoxian_api.storage import MinioStorage
+from numeric_fixtures import rate_result
 
 
 def document(number, kind, layout, *, expected=1):
@@ -31,15 +32,15 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
         home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict('os.environ', {'HERMES_HOME': home}))
 
-    async def run_task(self, documents, script, *, provider_config=None, **options):
-        with patch.object(formula_extraction, 'run_hermes') as host:
+    async def run_task(self, documents, script, *, session_config=None, **options):
+        with patch.object(formula_extraction, 'run_external') as host:
             def turn(message, system, config, task_id, tools):
                 result = script(message, {tool['schema']['name']: tool['handler'] for tool in tools})
                 return {'status': 'completed', 'tool_calls': result or []}
             host.side_effect = turn
             return await formula_extraction.run_formula_extraction(
                 {'product_id': 20, 'termsno': 'test-termsno', 'documents': documents},
-                task_id='f3-test', provider_config=provider_config or {}, **options,
+                task_id='f3-test', session_config=session_config or {}, **options,
             )
 
     async def test_receipt_uses_the_skill_text_staged_before_the_turn(self):
@@ -82,8 +83,8 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
     def test_rate_table_is_read_only_and_requires_a_published_artifact(self):
         clause = text_document(3, 'clause', '年龄误报时按实付和应付保费的比例给付。')
         rate = document(6, 'rate_table', {'schema': 'mapping-input-v1', 'pages': [{'page': 1}],
-                                         'tables': [{'table_id': 'rate-grid', 'page': 1, 'column_count': 2,
-                                                     'grid': [[['9.76', 1, 1], ['10.50', 1, 1]]]}]})
+                                         'tables': [{'table_id': 'rate', 'page': 1, 'column_count': 1,
+                                                     'grid': [[['9.76', 1, 1]], [['10.50', 1, 1]]]}]})
         prepared = {'product_id': 20, 'documents': [clause, rate]}
         task = formula_extraction._FormulaTask(prepared, None, None, 'rate-table')
         with self.assertRaisesRegex(ValueError, 'published_rate_table_required'):
@@ -92,27 +93,29 @@ class FormulaExtractionTests(unittest.IsolatedAsyncioTestCase):
 
         source = {'document_id': 6, 'source_sha256': 'a' * 64, 'layout_version': 'mapping-input-v1',
                   'layout_sha256': 'b' * 64, 'layout_revision_id': 'c' * 64, 'payload_sha256': 'd' * 64}
-        cell = {'page': 1, 'table_id': 'rate-grid', 'row': 0, 'column': 0}
+        native = rate_result([({'age': 30, 'sex': 'male'}, '9.76'),
+                              ({'age': 31, 'sex': 'male'}, '10.50')])
+        native['segments'][0]['id'] = 'rate'
+        native['segments'][1]['id'] = 'other-rate'
+        cell = {'page': 1, 'table_id': 'rate', 'row': 0, 'column': 0}
         prepared['published_numeric'] = {
-            21: {'source': source, 'result': {'segments': [{'id': 'rate'}, {'id': 'other-rate'}],
-                                              'observations': [{'segment': 'rate', 'value': '9.76',
-                                                                'source': cell},
-                                                               {'segment': 'other-rate', 'value': '10.50',
-                                                                'source': {**cell, 'column': 1}}]}},
+            21: {'source': source, 'result': native},
         }
         task = formula_extraction._FormulaTask(prepared, None, None, 'published-rate-table')
         published = task.read_published_numeric_table(21, 'rate')
         self.assertEqual(published['observations'][0]['value'], '9.76')
+        self.assertEqual(published['observations'][0]['source'], cell)
+        self.assertEqual(published['observations'][0]['conditions'], {'age': 30, 'sex': 'male'})
         with self.assertRaisesRegex(ValueError, 'rate_table_requires_published_read'):
             task.read_formula_layout(6, page=1)
         with self.assertRaisesRegex(ValueError, 'rate_table_requires_published_read'):
             task.read_formula_original(6, page=1)
-        with self.assertRaisesRegex(ValueError, 'rate_table_is_read_only'):
+        with self.assertRaisesRegex(ValueError, 'use_published_numeric_table'):
             task.normalize_formula_table(6, [])
         with self.assertRaisesRegex(ValueError, 'rate_table_formula_outside_scope'):
             task.submit_formula_draft([{'document_id': 6, 'evidence': []}], [])
         with self.assertRaisesRegex(ValueError, 'evidence_reference_not_read'):
-            task._reference({'document_id': 6, 'page': 1, 'reference': {**cell, 'column': 1}})
+            task._reference({'document_id': 6, 'page': 1, 'reference': {**cell, 'row': 1}})
         task.read_formula_layout(3, page=1)
         evidence = [{'document_id': 3, 'page': 1, 'reference': {'block_id': 'block-3'},
                      'quote': '按实付和应付保费的比例给付', 'role': 'primary'},

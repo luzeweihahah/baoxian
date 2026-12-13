@@ -6,6 +6,7 @@ from .benefits import calculate_benefits
 from .benefit_requirements import discover_benefit_requirements
 from .conversation_materials import ProductDocumentRead, material_diagnostics, read_product_document
 from .illustration import RateConditions, read_external, supported
+from .illustration_coverage import ProductCoverageQuery, catalog_coverage
 from .illustration_rules import digest
 from .illustration_tools import calculate_premium
 from .product_distribution import DistributionSalesStatus, summarize_distribution
@@ -43,6 +44,9 @@ class InsuranceService:
     def get_product(self, product_id: int):
         return self._products.get(product_id)
 
+    def product_coverage(self, query: ProductCoverageQuery):
+        return catalog_coverage(self._products, self.read_snapshot, self._lookup, product_identity, query)
+
     def product_distribution(self, company_id: int, *, sales_status: DistributionSalesStatus | None = None,
                              reviews=None):
         rows = self._products.list(company_id=company_id)
@@ -53,7 +57,7 @@ class InsuranceService:
         return material_diagnostics(self.get_product(product_id))
 
     async def read_product_document(self, product_id: int, request: ProductDocumentRead):
-        """Read a version linked to this product, reusing or creating a parsed layout."""
+        """Read a published version without invoking the ingestion pipeline."""
         product = await to_thread(self.get_product, product_id)
         return await read_product_document(self._documents, product, request)
 
@@ -76,7 +80,7 @@ class InsuranceService:
             for rule in rules if supported(product_id, rule)
             and (formula_id is None or rule['id'] == formula_id)
         ]
-        return dict(product_id=product_id, formulas=formulas[:10])
+        return dict(product_id=product_id, formulas=formulas)
 
     def calculate(self, product_id: int, projection, data: RateConditions, *, snapshot=None):
         """Run an illustration_tools projection and return (raw result, tool output).

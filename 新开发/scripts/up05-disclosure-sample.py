@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 
@@ -15,11 +14,9 @@ from baoxian_api.company_disclosures import AiaCompanyDisclosures, ChinaLifeComp
 from baoxian_api.company_gateway import CompanyHttpGateway
 from baoxian_api.company_material_coverage import CompanyMaterialCoverage
 from baoxian_api.dividend.aia import COMPANY as AIA, fetch_public_aia
-from baoxian_api.dividend.chinalife import COMPANY as CHINA_LIFE
+from baoxian_api.dividend.chinalife import COMPANY as CHINA_LIFE, ChinaLifeDividendHistoryProcessor
 from baoxian_api.dividend.history import AiaDividendHistoryProcessor, read_dividend_original
 from baoxian_api.dividend.history_store import MySQLDividendHistory
-from baoxian_api.dividend.history_worker import dividend_worker, enqueue_dividend_history
-from baoxian_api.queue import BullMQTaskQueue
 from baoxian_api.storage import MinioStorage
 
 
@@ -111,26 +108,7 @@ def _coverage(store, company_id, year):
     return [{key: value for key, value in part.items() if key != 'items'} for part in response['scopes']]
 
 
-async def _queued_china_life(company_id, database_url, redis_port, client, storage):
-    queue_name = f'up05-live-{uuid4().hex[:12]}'
-    redis_url = f'redis://:baoxian_redis_dev@127.0.0.1:{redis_port}/1'
-    env = {'DATABASE_URL': database_url, 'REDIS_URL': redis_url, 'DIVIDEND_QUEUE_NAME': queue_name}
-    queue = BullMQTaskQueue(redis_url, queue_name)
-    try:
-        async with dividend_worker(env, client=client, storage=storage):
-            job = await enqueue_dividend_history(queue, company_id, selections=CHINA_LIFE_SELECTION)
-            async with asyncio.timeout(90):
-                while await job.getState() not in {'completed', 'failed'}:
-                    await asyncio.sleep(.2)
-            finished = await queue.queue.getJob(job.id)
-            if await finished.getState() == 'failed':
-                raise RuntimeError(finished.failedReason)
-            return {**finished.returnvalue, 'queue': queue_name, 'jobId': job.id}
-    finally:
-        await queue.close()
-
-
-async def _run(output, mysql_port, minio_port, redis_port):
+async def _run(output, mysql_port, minio_port):
     # Use only the disposable Compose project named in the acceptance instructions.
     database_url = f'mysql://baoxian:baoxian_dev@127.0.0.1:{mysql_port}/baoxian_product_test'
     store = MySQLDividendHistory(database_url)
@@ -146,9 +124,13 @@ async def _run(output, mysql_port, minio_port, redis_port):
             'retryAttempts': 2, 'domainIntervalMs': 500, 'requestTimeoutMs': 30_000,
         }, throttle)
         aia_processor = AiaDividendHistoryProcessor(store.publish, storage, _empty_identity, fetch=_bounded_aia_fetch)
+        china_processor = ChinaLifeDividendHistoryProcessor(
+            store, storage, client, wait_for_domain=lambda host: throttle(host, 500),
+            retry=gateway.retry_transport,
+        )
         receipts = {
             aia: await aia_processor.process(aia, AIA_NAMES),
-            china_life: await _queued_china_life(china_life, database_url, redis_port, client, storage),
+            china_life: await china_processor.process(china_life, CHINA_LIFE_SELECTION),
         }
         results = {}
         for company_id, label, service in [
@@ -197,12 +179,11 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--mysql-port', type=int, required=True)
     parser.add_argument('--minio-port', type=int, required=True)
-    parser.add_argument('--redis-port', type=int, required=True)
     args = parser.parse_args()
-    if min(args.mysql_port, args.minio_port, args.redis_port) < 40000:
+    if min(args.mysql_port, args.minio_port) < 40000:
         parser.error('pass the dedicated high ports of the isolated Compose project')
     args.output.mkdir(parents=True, exist_ok=True)
-    asyncio.run(_run(args.output, args.mysql_port, args.minio_port, args.redis_port))
+    asyncio.run(_run(args.output, args.mysql_port, args.minio_port))
 
 
 if __name__ == '__main__':

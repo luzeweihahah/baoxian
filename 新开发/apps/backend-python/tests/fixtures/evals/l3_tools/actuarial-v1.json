@@ -171,27 +171,72 @@
           "source_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
         },
         "result": {
+          "schema": "numeric-table-v2",
+          "source_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
           "document_type": "premium_rate",
-          "observations": [
+          "document_version_id": "fixture",
+          "base_version_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "version_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "complete",
+          "physical_tables": [
             {
-              "status": "value",
+              "table_id": "rate",
+              "page": 1,
+              "row_count": 1,
+              "column_count": 1
+            }
+          ],
+          "contexts": [],
+          "segments": [
+            {
+              "id": "rate-0",
               "conditions": {
                 "age": 21,
                 "sex": "male",
                 "payment_years": 3
               },
-              "value": "2",
-              "source": {
-                "page": 1
-              },
               "measure": {
-                "unit": "CNY",
-                "denominator": "sum_assured",
                 "quantity": "annual_premium",
+                "denominator": "sum_assured",
+                "unit": "CNY",
                 "basis": 10
-              }
+              },
+              "evidence": [],
+              "regions": [
+                {
+                  "table_id": "rate",
+                  "mode": "enumerated",
+                  "rows": [
+                    0,
+                    1
+                  ],
+                  "columns": [
+                    0,
+                    1
+                  ],
+                  "exclude_rows": [],
+                  "evidence": [],
+                  "row_axes": [],
+                  "column_axes": [],
+                  "column_conditions": {},
+                  "axis_values": {
+                    "rows": {},
+                    "columns": {}
+                  },
+                  "cells": [
+                    [
+                      "2"
+                    ]
+                  ],
+                  "spans": {}
+                }
+              ],
+              "not_applicable": [
+                "—"
+              ]
             }
-          ]
+          ],
+          "unresolved": []
         }
       }
     ]

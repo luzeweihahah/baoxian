@@ -66,10 +66,45 @@ def _has_header_or_context(table):
     return any(re.search(r'年度|年龄|性别|保险期间|保障期间|缴费|交费', str(c.get('raw_text', ''))) for c in row)
 
 
-def _match(parent, child, scale):
+def _enumerated_axes(table):
+    labels = {
+        'sex': r'(?:被保险人)?性别|sex',
+        'year': r'保单年度(?:末)?|保单年数|year',
+        'payment': r'(?:交费|缴费)(?:期间|期|年期)(?:[（(]年交[)）])?|paymentterm',
+        'age': r'投保年龄(?:[（(]周?岁[)）])?|age',
+    }
+    axes = {}
+    for cell in table.get('cells', []):
+        if cell['row_index'] not in table.get('header_rows_candidate', ()):
+            continue
+        text = re.sub(r'\s+', '', cell['raw_text'])
+        for axis, pattern in labels.items():
+            if re.fullmatch(pattern, text, re.I):
+                axes[axis] = cell['column_index']
+    return axes if axes.keys() == labels.keys() and len(set(axes.values())) == len(labels) else None
+
+
+def _year_restarts_at_condition_switch(parent, child, axes):
+    if not axes or 'ocr_min_confidence' in parent or 'ocr_min_confidence' in child:
+        return False
+    fields = []
+    for table, row in ((parent, parent['row_count']-1), (child, 0)):
+        cells = {cell['column_index']: cell['raw_text'].strip() for cell in table.get('cells', [])
+                 if cell['row_index'] == row}
+        values = {name: cells.get(column, '') for name, column in axes.items()}
+        if (not re.fullmatch(r'[男女]性?|[mf]|male|female', values['sex'], re.I)
+                or not all(re.fullmatch(r'\d+(?:年交|岁)?', values[name])
+                           for name in ('year', 'payment', 'age'))):
+            return False
+        fields.append(values)
+    before, after = fields
+    return after['year'] == '1' and any(before[name] != after[name] for name in ('sex', 'payment', 'age'))
+
+
+def _match(parent, child, scale, axes=None):
     edges = _axis(parent)
     before, after = _row_head(parent, True), _row_head(child)
-    if not edges or not _progresses(before, after):
+    if not edges or not (_progresses(before, after) or _year_restarts_at_condition_switch(parent, child, axes)):
         return None
     if 'ocr_min_confidence' in parent or 'ocr_min_confidence' in child:
         # OCR continuations require an observed numeric row axis on both sides.
@@ -144,12 +179,40 @@ def _recover(table, edges, matrix, *, temporary=False):
     return result
 
 
+def _restore_linked_body_rows(parent, child):
+    marked = child.get('header_rows_candidate', [])
+    if not marked or 0 not in marked:
+        return
+    last = _row_head_cell(parent, last=True)
+    if (not last or last['row_index'] != parent['row_count'] - 1
+            or not re.fullmatch(r'\d+', last['raw_text'].strip())):
+        return
+    heads, numeric_rows = {}, set()
+    for cell in child.get('cells', []):
+        row, column = cell['row_index'], cell['column_index']
+        value = cell['raw_text'].strip()
+        if column == 0 and re.fullmatch(r'\d+', value):
+            heads[row] = int(value)
+        elif column and re.fullmatch(r'[-+]?\d+(?:[,.]\d+)*[%％]?', value):
+            numeric_rows.add(row)
+    next_value = int(last['raw_text']) + 1
+    following = min(2, child['row_count'])
+    if following < 2 or not all(heads.get(i) == next_value + i and i in numeric_rows for i in range(following)):
+        return
+    restored = {i for i in marked if heads.get(i) == next_value + i and i in numeric_rows}
+    child['header_rows_candidate'] = [i for i in marked if i not in restored]
+    for cell in child['cells']:
+        if cell['row_index'] in restored:
+            cell['header_candidate'] = False
+
+
 def bind_continuations(layout, *, temporary=False):
     """Use adjacent physical pages; preserve uncertain candidates without binding."""
     # Compact extraction owns these temporary tables and can bind in place.
     out = layout if temporary else deepcopy(layout)
     tables = out.get('tables', [])
     pages = {p['page_number']: p for p in out.get('pages', [])}
+    enumerated_axes = {t['table_id']: axes for t in tables if (axes := _enumerated_axes(t))}
     for number in sorted(pages):
         if number-1 not in pages:
             continue
@@ -174,7 +237,7 @@ def bind_continuations(layout, *, temporary=False):
                 if ('ocr_min_confidence' in parent or 'ocr_min_confidence' in child) and (
                         pages[number - 1].get('rotation') != pages[number].get('rotation')):
                     continue
-                match = _match(parent, child, scale)
+                match = _match(parent, child, scale, enumerated_axes.get(parent['table_id']))
                 if match is not None:
                     matches.append((match[0], parent, match[1]))
             if matches:
@@ -194,8 +257,12 @@ def bind_continuations(layout, *, temporary=False):
                 recovered = _recover(child, edges, pages[number].get('native_to_standard', [1, 0, 0, 1, 0, 0]), temporary=temporary)
                 child.clear(); child.update(recovered)
             child['continuation_of'] = parent['table_id']
+            if parent['table_id'] in enumerated_axes:
+                enumerated_axes[child['table_id']] = enumerated_axes[parent['table_id']]
             if 'ocr_min_confidence' in child:
                 child['header_rows_candidate'] = []
+            else:
+                _restore_linked_body_rows(parent, child)
             child['continuation_status'] = 'linked'
             child['continuation_evidence'] = {'policy': POLICY, 'parent_page': number-1,
                 'previous_row_head': _row_head(parent, True), 'current_row_head': _row_head(child),

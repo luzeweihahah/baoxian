@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import httpx
 
@@ -53,21 +53,6 @@ class MemoryObjects:
 
 
 class ChinaLifeDividendTest(unittest.IsolatedAsyncioTestCase):
-    async def test_dedicated_worker_passes_selections_to_legal_entity_dispatch(self):
-        from baoxian_api.worker import DIVIDEND_JOB, create_dividend_worker
-
-        acquisition = SimpleNamespace(process=AsyncMock(return_value={'status': 'completed'}))
-        release = AsyncMock()
-        lock = SimpleNamespace(acquire=AsyncMock(return_value=release))
-        with patch('baoxian_api.worker.Worker') as constructor:
-            create_dividend_worker('test', 'redis://test', acquisition, lock)
-        consume = constructor.call_args.args[1]
-        selection = {'productCode': 'SJJ', 'reportYear': 2025}
-        job = SimpleNamespace(name=DIVIDEND_JOB, data={'companyId': 9, 'productSelections': [selection]})
-        self.assertEqual(await consume(job, None), {'status': 'completed'})
-        acquisition.process.assert_awaited_once_with(9, names=None, selections=[('SJJ', 2025)])
-        release.assert_awaited_once()
-
     def test_dividend_scope_is_validated_against_the_legal_issuer(self):
         from baoxian_api.dividend.acquisition import dividend_request
         from baoxian_api.dividend.chinalife import COMPANY

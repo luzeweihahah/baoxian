@@ -78,5 +78,6 @@ class L3ToolsTest(unittest.TestCase):
             self.assertTrue(all(row["returned"] == [] and "arguments" not in row for row in skips))
             self.assertEqual(scripts["index_version"], TOKENIZER_VERSION)
             self.assertEqual(results["workbuddy_sdk"]["gateway"], "disabled")
-            self.assertEqual(results["tenant_security"]["different_subject"]["get_crawl_task"], 404)
+            self.assertEqual(results["tenant_security"]["different_subject"]["read_insurance_result"], 404)
+            self.assertEqual(results["workbuddy_sdk"]["optional_tools"], 0)
             self.assertEqual(list(isolation.state_dir.iterdir()), [])

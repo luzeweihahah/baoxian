@@ -2,10 +2,8 @@ import hashlib
 import json
 import os
 import tempfile
-import threading
 import unittest
 from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 from uuid import uuid4
@@ -95,10 +93,10 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         if isinstance(processor, Mock):
             processor.record_catalog_outcomes = AsyncMock()
         with tempfile.TemporaryDirectory() as directory, patch(
-            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+            'baoxian_api.agent_runtime.upstream.run_external', side_effect=model,
         ):
             return await run_upstream(
-                '获取友邦产品资料', scope=scope, task_id='product-probe', provider_config={},
+                '获取友邦产品资料', scope=scope, task_id='product-probe', session_config={},
                 output_dir=Path(directory) / 'task', company_service=Mock(list=Mock(return_value=[scope.company])),
                 product_services=ProductServices(products, association or Mock(), AiaAdapter(gateway), processor, Mock()),
             )
@@ -189,7 +187,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
              for kind in ('clause', 'rate_table', 'cash_value_table', 'prospectus')],
         )
 
-    async def test_worker_and_hermes_use_same_exact_filing_before_acquiring(self):
+    async def test_worker_and_external_use_same_exact_filing_before_acquiring(self):
         from baoxian_api.agent_runtime.upstream import ProductScope
         from baoxian_api.aia_adapter import AiaAdapter
         from baoxian_api.company_worker import CompanyDocumentProcessor
@@ -428,12 +426,12 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
              'verified_aia_company_required', {'disclosure_gateway': Mock()}),
         ]
         with tempfile.TemporaryDirectory() as directory, patch(
-            'baoxian_api.agent_runtime.upstream.run_hermes', return_value={'status': 'completed'},
+            'baoxian_api.agent_runtime.upstream.run_external', return_value={'status': 'completed'},
         ) as host:
             for scope, records, reason, resources in cases:
                 with self.subTest(scope=scope, records=records), self.assertRaisesRegex(ValueError, reason):
                     await run_upstream('获取官网资料', scope=scope, task_id='foreign-company',
-                                       provider_config={}, output_dir=Path(directory) / type(scope).__name__,
+                                       session_config={}, output_dir=Path(directory) / type(scope).__name__,
                                        company_service=Mock(list=Mock(return_value=records)), **resources)
             host.assert_not_called()
 
@@ -455,17 +453,17 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             return {'status': 'completed', 'turn': {'final_response': '索引已核对'}, 'tool_calls': []}
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+            'baoxian_api.agent_runtime.upstream.run_external', side_effect=model,
         ):
             output = Path(directory) / 'task'
             result = await run_upstream(
-                '核对产品资料', scope=scope, task_id='test-index', provider_config={}, output_dir=output,
+                '核对产品资料', scope=scope, task_id='test-index', session_config={}, output_dir=output,
                 company_service=Mock(list=Mock(return_value=[scope.company])),
                 product_services=ProductServices(products, Mock(), Mock(), Mock(), Mock()),
             )
             self.assertEqual(json.loads((output / result['manifestPath']).read_text(encoding='utf-8')), result)
 
-        self.assertEqual(result['hermes']['status'], 'completed')
+        self.assertEqual(result['external']['status'], 'completed')
         self.assertEqual(result['delivery']['catalogGaps'], [{'productId': 7, 'status': 'unsearched'}])
         products.get.assert_called_once_with(7)
 
@@ -510,11 +508,11 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             return {'status': 'completed'}
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+            'baoxian_api.agent_runtime.upstream.run_external', side_effect=model,
         ):
             receipt = await run_upstream(
                 '核对产品费率', scope=ProductScope(company, (7,)), task_id='third-adapter',
-                provider_config={}, output_dir=Path(directory) / 'task',
+                session_config={}, output_dir=Path(directory) / 'task',
                 company_service=Mock(list=Mock(return_value=[company])),
                 product_services=ProductServices(products, Mock(), registry, processor, Mock()),
             )
@@ -546,11 +544,11 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             return {'status': 'completed', 'tool_calls': []}
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+            'baoxian_api.agent_runtime.upstream.run_external', side_effect=model,
         ):
             result = await run_upstream(
                 '核对更正后的产品', scope=ProductScope(company, (7,)), task_id='corrected',
-                provider_config={}, output_dir=Path(directory) / 'task',
+                session_config={}, output_dir=Path(directory) / 'task',
                 company_service=Mock(list=Mock(return_value=[company])),
                 product_services=ProductServices(products, Mock(), catalog, Mock(), Mock()),
             )
@@ -563,16 +561,16 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         from baoxian_api.agent_runtime.upstream import DisclosureScope, run_upstream
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            'baoxian_api.agent_runtime.upstream.run_hermes',
+            'baoxian_api.agent_runtime.upstream.run_external',
             return_value={'status': 'interrupted', 'tool_calls': []},
         ):
             result = await run_upstream(
                 '取得概况和两期偿付能力报告', scope=DisclosureScope(132, ('2026-Q2', '2026-Q3')),
-                task_id='interrupted', provider_config={}, output_dir=Path(directory) / 'task',
+                task_id='interrupted', session_config={}, output_dir=Path(directory) / 'task',
                 company_service=Mock(list=Mock(return_value=[_aia_company(132)])),
                 disclosure_gateway=Mock(),
             )
-        self.assertEqual(result['hermes']['status'], 'interrupted')
+        self.assertEqual(result['external']['status'], 'interrupted')
         self.assertEqual(result['delivery']['coverage'], [
             {'kind': 'profile', 'status': 'unsearched'},
             {'kind': 'solvency', 'period': '2026-Q2', 'status': 'unsearched'},
@@ -602,7 +600,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             return {'status': 'completed'}
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+            'baoxian_api.agent_runtime.upstream.run_external', side_effect=model,
         ), patch('baoxian_api.agent_runtime.upstream.AiaCompanyDisclosures') as disclosures:
             output = Path(directory) / 'task'
             deliveries = output / 'd'
@@ -621,7 +619,7 @@ class UpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             disclosures.return_value.acquire = AsyncMock(side_effect=acquire)
             result = await run_upstream(
                 '收集友邦偿付能力报告', scope=DisclosureScope(132, ('2026-Q3',)),
-                task_id='retry', provider_config={}, output_dir=output, disclosure_gateway=Mock(),
+                task_id='retry', session_config={}, output_dir=output, disclosure_gateway=Mock(),
                 company_service=Mock(list=Mock(return_value=[_aia_company(132)])),
             )
             delivery = json.loads((output / result['manifestPath']).read_bytes())['delivery']
@@ -639,65 +637,27 @@ def _call(call_id, name, **arguments):
 
 @contextmanager
 def _controlled_provider(step):
-    requests, errors = [], []
+    from io import StringIO
+    output, requests = StringIO(), []
 
-    class Model(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            receipts = {message['tool_call_id']: json.loads(message['content']) for message in body['messages']
-                        if message['role'] == 'tool'}
-            requests.append(body)
-            try:
-                action = step(len(requests) - 1, receipts)
-            except Exception as error:
-                errors.append(error)
-                self.send_error(400, 'Unexpected tool receipt')
+    def respond():
+        results = {}
+        header = json.loads(output.getvalue().splitlines()[0])
+        for index in range(30):
+            requests.append(header)
+            action = step(index, results)
+            if isinstance(action, str):
+                yield json.dumps({'finish':True})
                 return
-            message = {'role': 'assistant', 'content': action if isinstance(action, str) else None}
-            finish = 'stop'
-            if isinstance(action, list):
-                message['tool_calls'] = action
-                finish = 'tool_calls'
-            header = {'id': f'controlled-{len(requests)}', 'created': 1, 'model': 'upstream-loopback'}
-            if body.get('stream'):
-                if finish == 'tool_calls':
-                    message['tool_calls'] = [dict(call, index=index) for index, call in enumerate(action)]
-                chunks = [
-                    {'choices': [{'index': 0, 'delta': message, 'finish_reason': None}]},
-                    {'choices': [{'index': 0, 'delta': {}, 'finish_reason': finish}]},
-                ]
-                raw = ''.join(f'data: {json.dumps({**header, "object": "chat.completion.chunk", **chunk})}\n\n'
-                              for chunk in chunks) + 'data: [DONE]\n\n'
-                content_type = 'text/event-stream'
-            else:
-                raw = json.dumps({**header, 'object': 'chat.completion',
-                                  'choices': [{'index': 0, 'message': message, 'finish_reason': finish}]})
-                content_type = 'application/json'
-            payload = raw.encode('utf-8')
-            self.send_response(200)
-            self.send_header('Content-Type', content_type)
-            self.send_header('Content-Length', str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            for call in action:
+                item = call['function']
+                yield json.dumps(dict(name=item['name'],arguments=json.loads(item['arguments'])))
+                results[call['id']] = json.loads(output.getvalue().splitlines()[-1])['result']
+        raise AssertionError('external acquisition did not terminate')
 
-    with ThreadingHTTPServer(('127.0.0.1', 0), Model) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield {
-                'provider': 'custom', 'api_mode': 'chat_completions',
-                'base_url': f'http://127.0.0.1:{server.server_port}/v1', 'model': 'upstream-loopback',
-                'api_key': 'loopback-fake-key', 'enabled_toolsets': [], 'max_iterations': 12,
-                'run_budget_seconds': 90, 'skip_memory': True, 'skip_context_files': True,
-            }, requests
-        finally:
-            server.shutdown()
-            thread.join()
-        if errors:
-            raise errors[0]
+    with patch('sys.stdin',respond()), patch('sys.stdout',output):
+        yield {'transport':'stdio'}, requests
+
 
 
 class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -711,11 +671,10 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.output = Path(directory.name) / 't'
 
     def assert_delivery(self, result, requests, names):
-        self.assertEqual(result['hermes']['status'], 'completed', result['hermes'])
-        self.assertEqual(result['hermes']['cleanup'], {'agent_closed': True, 'tools_released': True, 'errors': []})
+        self.assertEqual(result['external']['status'], 'completed', result['external'])
         self.assertEqual(set(result['tools']), names)
         for request in requests:
-            self.assertEqual({tool['function']['name'] for tool in request['tools']}, names)
+            self.assertEqual({tool['name'] for tool in request['tools']}, names)
         manifest = self.output / result['manifestPath']
         self.assertEqual(json.loads(manifest.read_bytes()), result)
         if os.getenv('BAOXIAN_UPSTREAM_KEEP_EVIDENCE') == '1':
@@ -767,7 +726,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(cleanup)
         return product_url, crawl_url, name, company, tuple(product_ids), task_id
 
-    async def test_hermes_tools_write_and_read_latest_official_result_with_current_source(self):
+    async def test_external_tools_write_and_read_latest_official_result_with_current_source(self):
         from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
         from baoxian_api.aia_adapter import AiaAdapter
         from baoxian_api.company_worker import CompanyDocumentProcessor
@@ -837,15 +796,15 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             })
             return {'status': 'completed'}
 
-        with patch('baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model):
+        with patch('baoxian_api.agent_runtime.upstream.run_external', side_effect=model):
             await run_upstream(
                 '获取友邦产品资料', scope=ProductScope(company, (product_id,), crawl_task_id=task_id),
-                task_id='official-result', provider_config={}, output_dir=self.output,
+                task_id='official-result', session_config={}, output_dir=self.output,
                 company_service=Mock(list=Mock(return_value=[company])),
                 product_services=ProductServices(products, Mock(), AiaAdapter(gateway), processor, Mock()),
             )
 
-    @unittest.skipUnless(os.getenv('BAOXIAN_UPSTREAM_SMOKE') == '1', 'requires the isolated pinned Hermes and test databases')
+    @unittest.skipUnless(os.getenv('BAOXIAN_UPSTREAM_SMOKE') == '1', 'requires the isolated test databases')
     async def test_product_loop_follows_catalog_receipts_and_reads_back_partial_delivery(self):
         import httpx
         from fastapi.testclient import TestClient
@@ -955,7 +914,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             with _controlled_provider(step) as (config, requests):
                 result = await run_upstream('获取已选产品的资料',
                                             scope=ProductScope(company, selected_ids, ('life',), crawl_task_id),
-                                            task_id='upstream-product', provider_config=config, output_dir=self.output,
+                                            task_id='upstream-product', session_config=config, output_dir=self.output,
                                             company_service=MySQLCompanyService(product_url),
                                             product_services=services)
 
@@ -1001,10 +960,10 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
         bound = TaskArtifacts(self.output / handoff['pdfPath'], self.output / handoff['layoutPath'], self.output / 'bind')
         self.assertEqual(bound.source_sha256, digest)
         self.assertEqual(bound.read_layout()['document_version_id'], handoff['documentVersionId'])
-        print(f'Product Hermes requests={len(requests)} PDF={digest} layout={handoff["layoutSha256"]} '
+        print(f'Product external requests={len(requests)} PDF={digest} layout={handoff["layoutSha256"]} '
               f'documentVersionId={handoff["documentVersionId"]}')
 
-    @unittest.skipUnless(os.getenv('BAOXIAN_UPSTREAM_SMOKE') == '1', 'requires the isolated pinned Hermes and test databases')
+    @unittest.skipUnless(os.getenv('BAOXIAN_UPSTREAM_SMOKE') == '1', 'requires the isolated test databases')
     @unittest.skipUnless(os.getenv('BAOXIAN_AIA_DISCLOSURE_FIXTURES'), 'requires the bounded T03 official captures')
     async def test_disclosure_loop_reads_official_profile_and_report_versions(self):
         import httpx
@@ -1055,7 +1014,7 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
                                                            'requestTimeoutMs': 1000}, wait)
             with _controlled_provider(step) as (config, requests):
                 result = await run_upstream('获取友邦概况和偿付能力报告', scope=DisclosureScope(132, ('2026-Q2', '2026-Q3')),
-                                            task_id='upstream-disclosure', provider_config=config, output_dir=self.output,
+                                            task_id='upstream-disclosure', session_config=config, output_dir=self.output,
                                             company_service=Mock(list=Mock(return_value=[_aia_company(132)])),
                                             disclosure_gateway=gateway)
 
@@ -1083,4 +1042,4 @@ class RealUpstreamRuntimeTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(tuple(facts[key]['value'] for key in ('coreSolvencyRatio', 'comprehensiveSolvencyRatio')), ratios)
             self.assertEqual([rating['period'] for rating in facts['riskRatings']], periods)
-        print(f'Disclosure Hermes requests={len(requests)} acquired=4, hashes verified')
+        print(f'Disclosure external requests={len(requests)} acquired=4, hashes verified')

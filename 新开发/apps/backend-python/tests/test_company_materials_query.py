@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 from baoxian_api.app import create_app
 from baoxian_api.company_dossier import RetainedSecuritiesFilings
 from baoxian_api.company_materials import CompanyMaterials, RetainedSolvencyReports
-from baoxian_api.conversation_crawl import TenantCrawlAccess
 from baoxian_api.identity import TenantPrincipal, tenant_owner_key
 from baoxian_api.insurance_conversation import ConversationService, ConversationTools
 from baoxian_api.insurance_mcp import build_server
@@ -439,32 +438,19 @@ class CompanyMaterialsQueryTests(unittest.TestCase):
         peer = TenantPrincipal(tenant_id='first', principal_id='peer', client_id='web')
         credentials = Mock()
         credentials.resolve.side_effect = {'owner': owner, 'other': other, 'peer': peer}.get
-        receipts = {}
-
-        async def create(company, selected, *, submission):
-            receipt = dict(id=4, type='company_documents', status='queued',
-                           scope=dict(company=company, products=selected))
-            receipts[4] = (submission.owner_key, receipt)
-            return receipt
-
-        def get(task_id, *, owner_key=None):
-            stored_owner, receipt = receipts.get(task_id, (None, None))
-            if receipt is None or owner_key not in (None, stored_owner):
-                raise TaskNotFoundError(task_id)
-            return receipt
-
-        tasks.create_company_task = AsyncMock(side_effect=create)
-        tasks.replay_company_submission = AsyncMock(return_value=None)
+        from baoxian_api.identity import tenant_owner_key
+        task_id = 4
+        def get(key, *, owner_key=None):
+            if key != task_id or owner_key not in (None, tenant_owner_key(owner)):
+                raise TaskNotFoundError(key)
+            return dict(id=key,type='company_documents',status='queued',
+                        scope=dict(company=registry.list()[0],products=[products.get(1)]))
         tasks.get.side_effect = get
-        access = TenantCrawlAccess(tasks, registry, products, {'first': {'web'}}, credentials=credentials)
-        app = create_app(internal_api_token='test', company_materials=service,
-                         client_credentials=credentials, crawl_access=access)
-
+        app=create_app(internal_api_token='test',company_materials=service,client_credentials=credentials)
         with TestClient(app) as api:
-            response = api.post('/api/insurance/crawl-tasks', headers={'Authorization': 'Bearer owner'},
-                                json={'product_ids': [1], 'request_id': 'test-batch'})
-            self.assertEqual(response.status_code, 202, response.text)
-            task_id = response.json()['task_id']
+            response=api.post('/api/insurance/crawl-tasks',headers={'Authorization':'Bearer owner'},
+                              json={'product_ids':[1],'request_id':'test-batch'})
+            self.assertEqual(response.status_code,403,response.text)
             params = {'receipt_id': task_id, 'categories': 'product_catalog'}
             response = api.get(PATH, params=params, headers={'Authorization': 'Bearer owner'})
             self.assertEqual(response.status_code, 200, response.text)

@@ -6,37 +6,6 @@ from .company_refresh import REFRESH_JOB
 from .tasks import UPSTREAM_TASK
 
 
-DIVIDEND_JOB = 'company_dividend_history'
-
-
-def create_dividend_worker(queue_name, redis_url, acquisition, company_lock):
-    async def consume(job, token):
-        if job.name != DIVIDEND_JOB:
-            raise ValueError(f'不支持的红利队列作业：{job.name}')
-        company_id = job.data.get('companyId')
-        if type(company_id) is not int or company_id <= 0:
-            raise ValueError('红利任务缺少有效的 companyId')
-        names = job.data.get('productNames')
-        if names is not None and (not isinstance(names, list) or not names
-                                  or any(not isinstance(name, str) or not name.strip() for name in names)):
-            raise ValueError('红利任务的 productNames 必须为非空名称列表')
-        selected = job.data.get('productSelections')
-        selections = None
-        if selected is not None:
-            if (names is not None or not isinstance(selected, list) or not selected
-                    or any(not isinstance(item, dict) or not {'productCode', 'reportYear'} <= item.keys()
-                           for item in selected)):
-                raise ValueError('国寿红利任务须单独指定 productSelections')
-            selections = [(item['productCode'], item['reportYear']) for item in selected]
-        release = await company_lock.acquire(f'dividend:{company_id}')
-        try:
-            return await acquisition.process(company_id, names=names, selections=selections)
-        finally:
-            await release()
-
-    return Worker(queue_name, consume, {'connection': redis_url, 'concurrency': 1})
-
-
 def create_worker(queue_name, redis_url, tasks, processors, concurrency=1, company_lock=None, refresh_scheduler=None, schedule_service=None, worker_options=None, source_refresh=None):
     async def consume(job, token):
         if job.name == 'task_state_recovery_check':

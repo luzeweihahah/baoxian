@@ -1,0 +1,36 @@
+{
+  "product_id": 17,
+  "revision": "17-normal-illustration-preview-v3",
+  "column_evidence": {
+    "c07":null, "c08":{"key":"17-purchase-addition","source":"brochure","page":3,"lines":[37,38],"first_sentence":true},
+    "c09":null, "c10":null, "c11":null, "c12":null, "c13":null
+  },
+  "rules": {
+    "normal.death": {
+      "title": "基本身故保险金",
+      "branches": [
+        {"id":"under_18","when":["lt",["fact","age","integer"],18],"amount":["max",["fact","paid","decimal"],["fact","cash","decimal"]]},
+        {"id":"adult_before_payment_end","when":["lt",["fact","year","integer"],["fact","payment_years","integer"]],"amount":["max",["mul",["fact","paid","decimal"],["fact","ratio","decimal"]],["fact","cash","decimal"]]},
+        {"id":"adult_from_payment_end","when":true,"amount":["max",["mul",["fact","paid","decimal"],["fact","ratio","decimal"]],["fact","cash","decimal"],["mul",["fact","basic","decimal"],["pow",["decimal","1.0175"],["sub",["fact","year","integer"],1]]]]}
+      ],
+      "evidence": [
+        {"key":"17-death-under18","source":"brochure","page":2,"lines":[6,7,8]},
+        {"key":"17-death-before","source":"brochure","page":2,"lines":[9,10,11,12,14]},
+        {"key":"17-death-after","source":"brochure","page":2,"lines":[15,16,17,18,20,21]},
+        {"key":"17-death-ratios","source":"brochure","page":2,"table_id":"365cf5f6fbdcb03d79a2a96d28f429cce05d21345af15bc6788cf25ee57d7069"}
+      ]
+    },
+    "normal.addition_death": {
+      "title":"累积交清增额身故保险金",
+      "branches": [
+        {"id":"under_18_or_before_payment_end","when":["or",["lt",["fact","age","integer"],18],["lt",["fact","year","integer"],["fact","payment_years","integer"]]],"amount":["fact","addition_cash","decimal"]},
+        {"id":"adult_from_payment_end","when":true,"amount":["max",["fact","addition_cash","decimal"],["mul",["fact","cumulative_addition","decimal"],["pow",["decimal","1.0175"],["sub",["fact","year","integer"],1]]]]}
+      ],
+      "evidence":[
+        {"key":"17-addition-death-before","source":"brochure","page":4,"lines":[2,3,4,5]},
+        {"key":"17-addition-death-after","source":"brochure","page":4,"lines":[6,7,8,9]},
+        {"key":"17-addition-death-rate","source":"brochure","page":4,"table_id":"18175bb648bbf3ad8225fad698862aad4c9402e953f29e046fd80ddfe4180e8f"}
+      ]
+    }
+  }
+}

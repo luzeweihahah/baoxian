@@ -69,6 +69,14 @@ def _formula_payload(formula, scope):
     definition, status = formula.get('definition'), formula.get('review_status')
     if not isinstance(definition, dict) or not _id(definition.get('version')):
         raise FormulaSourceError('A versioned formula definition is required')
+    bindings = definition.get('common_formula_bindings', [])
+    if not isinstance(bindings, list) or any(
+        not isinstance(binding, dict) or not _id(binding.get('version'))
+        or not all(_text(binding.get(key)) for key in ('id', 'variant', 'target'))
+        or not isinstance(binding.get('inputs'), dict)
+        for binding in bindings
+    ):
+        raise FormulaSourceError('Invalid common formula binding fields')
     if status not in ('supported', 'needs_review'):
         raise FormulaSourceError('Invalid formula review status')
 

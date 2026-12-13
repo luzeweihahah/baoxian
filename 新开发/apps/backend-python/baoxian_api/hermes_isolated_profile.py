@@ -72,14 +72,12 @@ def render_isolated_config_yaml(
     python_executable: str,
     mcp_base_url: str,
     mcp_client_token: str,
-    crawl_enabled: bool = False,
     mcp_pythonpath: str | None = None,
     model_default: str | None = None,
     model_provider: str | None = None,
     model_base_url: str | None = None,
 ) -> str:
     """Render minimal pure-MCP Hermes config.yaml (no backend plugins, no skill_manage write tools)."""
-    crawl_flag = "1" if crawl_enabled else "0"
     py_escaped = python_executable.replace("\\", "/")
     model_block = ""
     if model_default:
@@ -118,7 +116,6 @@ def render_isolated_config_yaml(
         f"{pypath_line}"
         f"      INSURANCE_MCP_BASE_URL: {json.dumps(mcp_base_url)}\n"
         f"      INSURANCE_MCP_CLIENT_TOKEN: {json.dumps(mcp_client_token)}\n"
-        f"      INSURANCE_CRAWL_ENABLED: {json.dumps(crawl_flag)}\n"
     )
 
 

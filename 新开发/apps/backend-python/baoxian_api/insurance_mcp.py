@@ -1,4 +1,4 @@
-"""Local stdio adapters for the insurance business and optional assistant HTTP APIs."""
+"""Local stdio adapters for the insurance business HTTP APIs."""
 
 import argparse
 import asyncio
@@ -97,18 +97,6 @@ class DocumentContent(BaseModel):
     chunks: list[dict] | None = None
     next_offset: int | None
     code: Literal['section_ambiguous', 'section_not_found'] | None = None
-
-
-class CrawlReceipt(BaseModel):
-    task_id: int
-    status: str
-    type: str
-    company_id: int
-    product_ids: list[int]
-    read_count: int | None
-    unit_counts: dict[str, int]
-    failed_units: list[dict]
-    reason: str | None = None
 
 
 class CalculationResult(BaseModel):
@@ -238,50 +226,6 @@ class BusinessMCP(FastMCP):
             return _error('validation_error', '请求参数无效。')
 
 
-def build_assistant_server(api: httpx.AsyncClient) -> FastMCP:
-    server = FastMCP('Insurance Assistant', log_level='WARNING', instructions=(
-        '使用网页或本工具返回的 conversation_id 续接会话。为每个新输入生成 request_id。'
-        '响应丢失时保留原输入和请求 ID 重试。可先读回会话历史。'
-        '按所问展示数值，并保留 answer 中与结果有关的条件、计算基数和换算步骤。'
-        '现金价值显示一位小数。完整逐年表从保单年度 1 开始，源表第 0 年现价可单独显示。'
-    ))
-
-    @server.tool()
-    async def insurance_chat(
-        request_id: _Handle,
-        message: _Message,
-        conversation_id: _Handle | None = None,
-        product_id: _ProductId | None = None,
-        case_id: UUID | None = None,
-        revision: Revision | None = None,
-    ) -> CallToolResult:
-        """提交保险对话回合。省略会话 ID 开始新会话，传入已有 ID 续接。每个新输入使用新的请求 ID。
-        answer 是保险助手的答复，包含该问题所需的计算过程。result 是本轮试算数据。用户明确要求完整演示时，result.display 为 full。
-        """
-        return await _forward(api, 'POST', '/api/insurance/chat', json={
-            'request_id': request_id, 'message': message,
-            'conversation_id': conversation_id, 'product_id': product_id,
-            'case_id': str(case_id) if case_id is not None else None, 'revision': revision,
-        })
-
-    @server.tool(annotations=_READ_ONLY)
-    async def list_insurance_conversations(
-        limit: Annotated[int, Field(ge=1, le=200)] = 50,
-        offset: Annotated[int, Field(ge=0)] = 0,
-    ) -> CallToolResult:
-        """按最近更新时间列出本机用户的保险会话，支持分页。"""
-        return await _forward(api, 'GET', '/api/insurance/conversations', params={'limit': limit, 'offset': offset})
-
-    @server.tool(annotations=_READ_ONLY)
-    async def read_insurance_conversation(conversation_id: _Handle) -> CallToolResult:
-        """读取指定保险会话的全部回合、试算、证据和失败状态。"""
-        if conversation_id in {'.', '..'} or '/' in conversation_id or '\\' in conversation_id:
-            return _error('validation_error', '会话 ID 必须是单一标识。')
-        return await _forward(api, 'GET', '/api/insurance/conversations/' + quote(conversation_id, safe=''))
-
-    return server
-
-
 class CompanyMaterialsToolResult(BaseModel):
     """Accepts both full CompanyMaterialsResult and compact paginated detail projections."""
     model_config = ConfigDict(extra='allow')
@@ -294,7 +238,7 @@ class CompanyMaterialsToolResult(BaseModel):
     full_result_url: str | None = None
 
 
-def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> FastMCP:
+def build_server(api: httpx.AsyncClient) -> FastMCP:
     server = BusinessMCP()
 
     async def project(kind, product_id, explicit, case_id, revision, **case_options):
@@ -429,7 +373,7 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
     @server.business_tool(DocumentContent)
     async def read_product_document(product_id: _ProductId, request: ProductDocumentRead) -> CallToolResult:
         """读取归属产品的条款或说明书 PDF。按物理页码、章节及 offset 读正文和原页引文；省略页和章节列出目录。
-        返回解析状态、原件摘要与版本。复用已保存且校验通过的布局；缓存未命中按需解析，结果随响应返回。
+        返回解析状态、原件摘要与版本。只读取已发布的布局，尚未发布的版本返回待接入。
         """
         return await _forward(api, 'POST', f'/api/insurance/products/{product_id}/materials/read',
                               json=request.model_dump(mode='json'))
@@ -522,26 +466,10 @@ def build_server(api: httpx.AsyncClient, *, crawl_enabled: bool = False) -> Fast
         """读取已保存的结果、输入条件及版本。"""
         return await _forward(api, 'GET', f'/api/insurance/results/{result_id}')
 
-    if crawl_enabled:
-        @server.business_tool(CrawlReceipt, annotations=ToolAnnotations(
-            readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True,
-        ))
-        async def submit_company_document_task(
-            product_ids: Annotated[list[_ProductId], Field(min_length=1)], request_id: RequestId,
-        ) -> CallToolResult:
-            """为指定产品提交官网资料采集任务。同一请求号重试沿用原任务。"""
-            return await _forward(api, 'POST', '/api/insurance/crawl-tasks',
-                                  json=dict(product_ids=product_ids, request_id=request_id))
-
-        @server.business_tool(CrawlReceipt)
-        async def get_crawl_task(task_id: _ProductId) -> CallToolResult:
-            """读取当前主体采集任务的状态、处理数量及失败原因。"""
-            return await _forward(api, 'GET', f'/api/insurance/crawl-tasks/{task_id}')
-
     return server
 
 
-async def _run(origin: httpx.URL, token: str, *, assistant: bool) -> None:
+async def _run(origin: httpx.URL, token: str) -> None:
     async with httpx.AsyncClient(
         base_url=origin,
         headers={'Authorization': f'Bearer {token}'},
@@ -549,48 +477,20 @@ async def _run(origin: httpx.URL, token: str, *, assistant: bool) -> None:
         trust_env=False,
         follow_redirects=False,
     ) as api:
-        if assistant:
-            server = build_assistant_server(api)
-        else:
-            server = build_server(api, crawl_enabled=os.environ.get('INSURANCE_CRAWL_ENABLED') == '1')
-        await server.run_stdio_async()
+        await build_server(api).run_stdio_async()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        '--assistant',
-        action='store_true',
-        help='[DEPRECATED] serve the legacy local assistant entry; use the unified business MCP + isolated Hermes instead',
-    )
-    args = parser.parse_args()
+def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()
     try:
-        if args.assistant:
-            import sys
-            print(
-                'DeprecationWarning: insurance_mcp --assistant is deprecated and scheduled for removal after isolated pure-MCP Hermes cutover.',
-                file=sys.stderr,
-            )
-            setting = 'INSURANCE_ASSISTANT_MCP_BASE_URL'
-            origin = _loopback_origin(os.environ.get(setting, ''), setting)
-            assistant_client = os.environ.get('INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN')
-            if assistant_client is not None:
-                token = assistant_client
-                if not is_client_token(token):
-                    raise ValueError('INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN must be an issued client credential')
-            else:
-                token = os.environ.get('INTERNAL_API_TOKEN', '')
-                if not token or is_client_token(token) or any(not 33 <= ord(character) <= 126 for character in token):
-                    raise ValueError('INTERNAL_API_TOKEN must be set to the local assistant API token')
-        else:
-            setting = 'INSURANCE_MCP_BASE_URL'
-            origin = _loopback_origin(os.environ.get(setting, 'http://127.0.0.1:3001'), setting)
-            token = os.environ.get('INSURANCE_MCP_CLIENT_TOKEN', '')
-            if not is_client_token(token):
-                raise ValueError('INSURANCE_MCP_CLIENT_TOKEN must be set to an issued client credential')
+        setting = 'INSURANCE_MCP_BASE_URL'
+        origin = _loopback_origin(os.environ.get(setting,'http://127.0.0.1:3001'),setting)
+        token = os.environ.get('INSURANCE_MCP_CLIENT_TOKEN','')
+        if not is_client_token(token):
+            raise ValueError('INSURANCE_MCP_CLIENT_TOKEN must be set to an issued client credential')
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    asyncio.run(_run(origin, token, assistant=args.assistant))
+    asyncio.run(_run(origin, token))
 
 
 if __name__ == '__main__':

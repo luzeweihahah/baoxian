@@ -121,7 +121,8 @@ def _year_calculation(result, include_cash, metrics):
             values.append(value)
         context['cash_value'] = dict(basis=basis, available_years=result['cash_value_domain'], values_per_unit=values)
         context['cash_value'].update(**{key: source[key] for key in (
-            'timing', 'table_type', 'unit', 'formula_id', 'document_id', 'source_sha256')})
+            'timing', 'table_type', 'unit', 'formula_id', 'document_id', 'source_sha256',
+            'artifact_id', 'payload_sha256', 'layout_sha256', 'segment', 'cash_component') if key in source})
         statuses = [dict(year=row['source_year'], status=row['cash_value_status'])
                     for row in result['rows'] if row.get('cash_value_status') not in (None, 'value')]
         if statuses:

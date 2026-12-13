@@ -1,9 +1,8 @@
+from baoxian_api.agent_runtime.numeric_table_model import iter_observations
 import json
 import os
 import tempfile
-import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,7 +41,7 @@ def _score(case, report):
     target = {source_key(row['source']) for row in case['expected']['observations']}
     rows = [
         {**row, 'pdf_regions': row['evidence'], 'layout_revision': submission['version_id']}
-        for row in submission['result']['observations']
+        for row in iter_observations(submission['result'])
         if case['group'] == 'controlled' or source_key(row['source']) in target
     ]
     revisions = {}
@@ -84,9 +83,9 @@ class NumericTableRuntimeTests(unittest.TestCase):
             return {'status': 'completed', 'turn': {'completed': True}, 'tool_calls': []}
 
         with tempfile.TemporaryDirectory() as directory:
-            with patch('baoxian_api.agent_runtime.runtime.run_hermes', side_effect=loop):
+            with patch('baoxian_api.agent_runtime.runtime.run_external', side_effect=loop):
                 report = run_numeric_table_task(task_id='summary', goal='Review table scope.', pdf=pdf,
-                                                layout=layout, task_dir=directory, provider_config={})
+                                                layout=layout, task_dir=directory, session_config={})
         self.assertEqual(report['status'], 'incomplete')
 
     def test_registered_tools_submit_partial_result_and_read_back(self):
@@ -126,28 +125,28 @@ class NumericTableRuntimeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             task_dir = Path(directory) / 'task'
-            with patch('baoxian_api.agent_runtime.runtime.run_hermes', side_effect=loop):
+            with patch('baoxian_api.agent_runtime.runtime.run_external', side_effect=loop):
                 result = run_numeric_table_task(task_id='partial-enum', goal='Normalize the benefit table.',
                                                 pdf=pdf, layout=layout, task_dir=task_dir,
-                                                provider_config={'model': 'fake'})
+                                                session_config={'model': 'fake'})
             self.assertEqual(result, read_numeric_table_task(pdf=pdf, layout=layout, task_dir=task_dir))
         self.assertEqual(result['status'], 'partial')
-        self.assertEqual(result['hermes']['tool_calls'], calls)
+        self.assertEqual(result['external']['tool_calls'], calls)
         submitted = result['submission']
         self.assertEqual(submitted['source_sha256'], case['input']['pdf_sha256'])
         score = _score(case, result)
         self.assertEqual(score['score'], 1, score)
 
-    def test_prepare_rejects_mismatched_pdf_without_starting_hermes(self):
+    def test_prepare_rejects_mismatched_pdf_without_starting_session(self):
         from baoxian_api.agent_runtime.runtime import run_numeric_table_task
 
         pdf, _ = bind_inputs(_case('controlled-continuation'))
         _, layout = bind_inputs(_case('controlled-enumeration'))
         with tempfile.TemporaryDirectory() as directory:
             task_dir = Path(directory) / 'task'
-            with patch('baoxian_api.agent_runtime.runtime.run_hermes') as host:
+            with patch('baoxian_api.agent_runtime.runtime.run_external') as host:
                 result = run_numeric_table_task(task_id='mismatch', goal='Normalize.', pdf=pdf, layout=layout,
-                                                task_dir=task_dir, provider_config={})
+                                                task_dir=task_dir, session_config={})
             host.assert_not_called()
             self.assertFalse(task_dir.exists())
         self.assertEqual(result['status'], 'failed')
@@ -155,94 +154,31 @@ class NumericTableRuntimeTests(unittest.TestCase):
 
 
 def _replay(case, task_dir, steps, *, fail=False):
-    """Send scripted decisions to a real Hermes turn using loopback Chat Completions."""
+    from io import StringIO
     from baoxian_api.agent_runtime.runtime import run_numeric_table_task
 
     pdf, layout = bind_inputs(case)
-    requests = []
-    handler_errors = []
+    output = StringIO()
 
-    class Model(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
+    def actions():
+        receipts = {}
+        if fail:
+            return
+        for index, (name, args) in enumerate(steps):
+            args = args(receipts) if callable(args) else args
+            yield json.dumps(dict(name=name,arguments=args))
+            receipts[index] = json.loads(output.getvalue().splitlines()[-1])['result']
+        yield json.dumps({'finish':True})
 
-        def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            index = len(requests)
-            requests.append(body)
-            code, content_type = 200, 'application/json'
-            try:
-                if fail:
-                    code, payload = 400, {'error': {'message': 'controlled failure'}}
-                else:
-                    payload = self.completion(body, index)
-                    if body.get('stream'):
-                        content_type = 'text/event-stream'
-            except Exception as exc:
-                handler_errors.append(exc)
-                code, payload = 400, {'error': {'message': str(exc)}}
-            raw = payload.encode() if isinstance(payload, str) else json.dumps(payload).encode()
-            self.send_response(code)
-            self.send_header('Content-Type', content_type)
-            self.send_header('Content-Length', str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
-
-        def completion(self, body, index):
-            message = {'role': 'assistant', 'content': 'Submitted.'}
-            reason = 'stop'
-            if index < len(steps):
-                receipts = {
-                    int(item['tool_call_id'].removeprefix('step-')): json.loads(item['content'])
-                    for item in body['messages'] if item['role'] == 'tool'
-                }
-                name, args = steps[index]
-                call = {'id': f'step-{index}', 'type': 'function', 'function': {
-                    'name': name, 'arguments': json.dumps(args(receipts) if callable(args) else args),
-                }}
-                message.update(content=None, tool_calls=[call])
-                reason = 'tool_calls'
-            header = {'id': f'completion-{index}', 'created': 1, 'model': 'baoxian-loopback'}
-            if not body.get('stream'):
-                return {**header, 'object': 'chat.completion', 'choices': [
-                    {'index': 0, 'message': message, 'finish_reason': reason},
-                ]}
-            if reason == 'tool_calls':
-                call['index'] = 0
-            chunks = [
-                {**header, 'object': 'chat.completion.chunk', 'choices': [
-                    {'index': 0, 'delta': delta, 'finish_reason': finish},
-                ]}
-                for delta, finish in ((message, None), ({}, reason))
-            ]
-            return ''.join(f'data: {json.dumps(chunk)}\n\n' for chunk in chunks) + 'data: [DONE]\n\n'
-
-    with ThreadingHTTPServer(('127.0.0.1', 0), Model) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            report = run_numeric_table_task(
-                task_id=case['case_id'], goal=case['review'], pdf=pdf, layout=layout, task_dir=task_dir,
-                provider_config={
-                    'provider': 'custom', 'model': 'baoxian-loopback', 'api_key': 'loopback-fake-key',
-                    'api_mode': 'chat_completions', 'base_url': f'http://127.0.0.1:{server.server_port}/v1',
-                    'enabled_toolsets': [], 'max_iterations': len(steps) + 3, 'run_budget_seconds': 60,
-                },
-            )
-        finally:
-            server.shutdown()
-            thread.join()
-    if handler_errors:
-        raise handler_errors[0]
-    return report, requests
+    with patch('sys.stdin', actions()), patch('sys.stdout', output):
+        report = run_numeric_table_task(task_id=case['case_id'],goal=case['review'],pdf=pdf,layout=layout,
+                                        task_dir=task_dir,session_config={'transport':'stdio'})
+    return report, [json.loads(line) for line in output.getvalue().splitlines()]
 
 
-@unittest.skipUnless(os.getenv('BAOXIAN_HERMES_SMOKE') == '1', 'requires the pinned isolated Hermes environment')
-class RealNumericTableRuntimeTests(unittest.TestCase):
+class ExternalNumericTableRuntimeTests(unittest.TestCase):
     def _task_dir(self, case, suffix=''):
-        # The smoke harness sets cwd to a new run directory. Preserve the
-        # local read-back files and receipts there for inspection.
-        return Path.cwd() / 'tasks' / (case['case_id'] + suffix)
+        return Path(self.enterContext(tempfile.TemporaryDirectory())) / (case['case_id']+suffix)
 
     def _check_replay(self, case, steps, expected_status, expected_scores):
         from baoxian_api.agent_runtime.runtime import read_numeric_table_task
@@ -250,20 +186,17 @@ class RealNumericTableRuntimeTests(unittest.TestCase):
         task_dir = self._task_dir(case)
         report, requests = _replay(case, task_dir, steps)
         self.assertEqual(report['status'], expected_status, report)
-        self.assertEqual(report['hermes']['status'], 'completed', report)
+        self.assertEqual(report['external']['status'], 'completed', report)
         self.assertTrue(report['submitted_this_run'])
-        self.assertEqual(report['hermes']['cleanup'], {'agent_closed': True, 'tools_released': True, 'errors': []})
-        calls = report['hermes']['tool_calls']
+        calls = report['external']['tool_calls']
         self.assertEqual([call['name'] for call in calls], [name for name, _ in steps])
         self.assertEqual(len(requests), len(steps) + 1)
-        self.assertEqual({schema['function']['name'] for schema in requests[0]['tools']}, {
+        self.assertEqual({schema['name'] for schema in requests[0]['tools']}, {
             'describe_numeric_layout', 'read_numeric_table', 'read_numeric_pdf_region',
             'revise_numeric_layout', 'convert_numeric_tables', 'submit_numeric_table_result',
         })
         for index, call in enumerate(calls):
-            message = requests[index + 1]['messages'][-1]
-            self.assertEqual(message['tool_call_id'], call['id'])
-            self.assertEqual(json.loads(message['content']), call['result'])
+            self.assertEqual(requests[index + 1], call)
         pdf, layout = bind_inputs(case)
         self.assertEqual(report, read_numeric_table_task(pdf=pdf, layout=layout, task_dir=task_dir))
         score = _score(case, report)
@@ -272,7 +205,7 @@ class RealNumericTableRuntimeTests(unittest.TestCase):
         print(f"{case['case_id']} {report['status']} score={score['score']} checks={len(score['checks'])}")
         return report
 
-    def test_real_hermes_delivers_verified_rows_with_unresolved_scope(self):
+    def test_external_delivers_verified_rows_with_unresolved_scope(self):
         case = _case('controlled-enumeration')
         evidence = {'page': 1, 'bbox': [35, 42, 175, 51]}
         steps = [
@@ -287,7 +220,7 @@ class RealNumericTableRuntimeTests(unittest.TestCase):
         self.assertEqual(submission['unresolved'][0]['candidates'], ['female', 'male'])
         self.assertEqual(submission['unresolved'][0]['evidence'], [evidence])
 
-    def test_real_hermes_restores_cell_and_combines_continuations(self):
+    def test_external_restores_cell_and_combines_continuations(self):
         case = _case('controlled-continuation')
         evidence = {'page': 3, 'bbox': [139, 111, 158, 121], 'table_id': 'cash-p3'}
 
@@ -326,12 +259,12 @@ class RealNumericTableRuntimeTests(unittest.TestCase):
             ('submit_numeric_table_result', lambda receipts: {'conversion_id': receipts[5]['conversion_id']}),
         ]
         report = self._check_replay(case, steps, 'completed', 8)
-        calls = report['hermes']['tool_calls']
+        calls = report['external']['tool_calls']
         self.assertIsNone(calls[1]['result']['grid'][0][0])
         self.assertEqual(calls[4]['result']['grid'][0][0], ['424', 1, 1])
         self.assertEqual(report['submission']['version_id'], calls[3]['result']['version_id'])
 
-    def test_real_hermes_reports_failure_and_missing_submission(self):
+    def test_external_reports_failure_and_missing_submission(self):
         from baoxian_api.agent_runtime.runtime import read_numeric_table_task
 
         case = _case('controlled-enumeration')
@@ -342,15 +275,11 @@ class RealNumericTableRuntimeTests(unittest.TestCase):
             self.assertEqual(report, read_numeric_table_task(pdf=pdf, layout=layout, task_dir=task_dir))
             self.assertEqual(len(requests), 1)
             self.assertIsNone(report['submission'])
-            if fail:
-                self.assertEqual(report['status'], 'failed', report)
-                self.assertEqual(report['hermes']['turn']['error'], 'HTTP 400: controlled failure')
-            else:
-                self.assertEqual(report['status'], 'incomplete', report)
-                self.assertEqual(report['error']['message'], 'no_result_submitted')
+            self.assertEqual(report['status'], 'incomplete')
+            self.assertFalse(report['submitted_this_run'])
 
     @unittest.skipUnless(any(os.getenv(name) for name in REAL_INPUT_ENVS), 'requires the real #378 PDF and layout')
-    def test_real_hermes_rechecks_and_revises_aia_378_page_two(self):
+    def test_external_rechecks_and_revises_aia_378_page_two(self):
         case = _case('378-p2-side-by-side', 'real')
         male_box = [176.5, 481, 395, 494]
         female_box = [991, 481, 1210, 494]
@@ -396,7 +325,7 @@ class RealNumericTableRuntimeTests(unittest.TestCase):
             }),
         ]
         report = self._check_replay(case, steps, 'completed', 2)
-        calls = report['hermes']['tool_calls']
+        calls = report['external']['tool_calls']
         self.assertIn('男', calls[2]['result']['text'])
         self.assertIn('女', calls[3]['result']['text'])
         original, revised = (next(context for context in calls[index]['result']['contexts']

@@ -122,10 +122,10 @@ class FormulaBudgetTests(unittest.IsolatedAsyncioTestCase):
 
                 with (patch.dict(os.environ, {'HERMES_HOME': directory}),
                       patch.object(formula_extraction, 'monotonic', side_effect=lambda: now[0]),
-                      patch.object(formula_extraction, 'run_hermes', side_effect=turn)):
+                      patch.object(formula_extraction, 'run_external', side_effect=turn)):
                     receipt = await formula_workflow.extract_and_save(
                         inputs, repository, 'fixture', task_id='budget', output_dir=directory,
-                        provider_config={'model': 'deepseek-flash', 'max_iterations': 7, 'run_budget_seconds': 15},
+                        session_config={'model': 'deepseek-flash', 'max_iterations': 7, 'run_budget_seconds': 15},
                         task_goal='female age 20',
                     )
                 self.assertEqual(receipt['failure']['reason'], reason)
@@ -166,10 +166,10 @@ class FormulaWorkflowTests(FormulaWorkflowFixture):
         return turn
 
     async def run_workflow(self, script, **options):
-        with patch.object(formula_extraction, 'run_hermes', side_effect=script):
+        with patch.object(formula_extraction, 'run_external', side_effect=script):
             return await formula_workflow.extract_and_save(
                 self.inputs, self.repository, self.termsno, task_id='f4-' + uuid4().hex,
-                provider_config={}, output_dir=self.root, **options,
+                session_config={}, output_dir=self.root, **options,
             )
 
     async def test_index_to_sql_readback_and_identical_replay(self):
@@ -199,7 +199,7 @@ class FormulaWorkflowTests(FormulaWorkflowFixture):
         rejected = await self.run_workflow(self.scripted_turn(), document_ids=[self.peer_document])
         self.assertEqual(rejected['failure']['stage'], 'prepare')
         for options, reason in (
-            ({'status': 'partial'}, 'hermes_not_completed'),
+            ({'status': 'partial'}, 'external_not_completed'),
             ({'load_skill': False}, 'formula_skill_not_loaded'),
             ({'submit': False}, 'formula_draft_not_accepted'),
         ):

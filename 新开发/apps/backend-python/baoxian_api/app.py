@@ -35,7 +35,7 @@ from .insurance_service import InsuranceService, InvalidProductQuery, product_id
 from .product_distribution import ASSOCIATION_CATEGORIES, DistributionSalesStatus, ProductDistribution
 from .quote_cases import CaseError, QuoteCases
 from .quote_case_routes import mount_quote_cases
-from .dividend.notices import NoticeReader
+from .dividend.notices import NoticeReader, PublishedNotices
 from .dividend.queries import (
     DividendHistory, DividendHistoryUnavailable, DividendSummary, company_dividend_summary,
     add_edition_formula_evidence, product_dividends, series_dividends, validate_report_year,
@@ -229,9 +229,9 @@ class ScheduleUpdate(BaseModel):
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
                conversation_service=None, client_credentials: ClientCredentials | None = None,
-               quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None,
+               quote_cases: QuoteCases | None = None, tenant_conversations=None,
                dividend_notices: NoticeReader | None = None, dividend_history=None, company_materials=None,
-               script_service=None) -> FastAPI:
+               script_service=None, delivery_view=None) -> FastAPI:
     if not internal_api_token or is_client_token(internal_api_token):
         raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
     management = ManagementPrincipal()
@@ -248,18 +248,13 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         yield
 
     app = FastAPI(lifespan=lifespan)
-    mount_dividends(app, product_service, document_service, dividend_notices or NoticeReader())
+    mount_dividends(app, product_service, document_service, dividend_notices or PublishedNotices())
     identity_routes = APIRouter()
     business_routes = APIRouter()
     # Tenant credentials can only reach routes registered with an explicit scope.
     conversations = conversation_router(conversation_service, product_service, illustration_reader,
                                         illustration_lookup, illustration_rate_reader, tenant_conversations)
     tenant_routes = [("identity:read", identity_routes), ("insurance:calculate", business_routes)]
-    if crawl_access is not None:
-        from .conversation_crawl import crawl_router
-        crawl_routes = crawl_router(crawl_access)
-        tenant_routes.append(("insurance:calculate", crawl_routes))
-        app.include_router(crawl_routes)
     if tenant_conversations is not None:
         tenant_routes.append(("insurance:calculate", conversations))
     business = InsuranceService(product_service, lookup=illustration_lookup, documents=document_service)
@@ -557,10 +552,19 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             if 'error' in result:
                 status = {
                     'document_outside_product': 404, 'document_unavailable': 404,
-                    'document_storage_unavailable': 503, 'document_parse_failed': 422,
+                    'document_storage_unavailable': 503, 'document_not_ready': 409,
                 }.get(result['code'], 400)
                 return JSONResponse(status_code=status, content=result)
             return result
+
+        def describe(rows):
+            if delivery_view is None:
+                return {}
+            try:
+                return {'deliverySummary': delivery_view(rows)}
+            except Exception:
+                # An offline local catalog must not prevent access to the development database.
+                return {'deliverySummary': {'error': '演示目录或发布存储暂不可读，请核对服务与版本'}}
 
         @app.get("/api/products")
         def list_products(
@@ -573,7 +577,8 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             materialType: Literal['clause', 'rate_table', 'cash_value_table', 'prospectus'] | None = None,
             materialStatus: Literal['not_run', 'not_found', 'downloaded', 'search_failed', 'download_failed', 'attribution_pending'] | None = None,
         ):
-            return {"items": product_service.list(company_id=companyId, status=status, q=q, integration_status=integrationStatus, limit=limit, offset=offset, material_type=materialType, material_status=materialStatus)}
+            rows = product_service.list(company_id=companyId, status=status, q=q, integration_status=integrationStatus, limit=limit, offset=offset, material_type=materialType, material_status=materialStatus)
+            return {'items': rows, **describe(rows)}
 
         @app.patch("/api/products/{product_id}")
         def correct_product(data: ProductCorrection, product_id: int = Path(gt=0)):
@@ -581,7 +586,9 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
         @app.get("/api/products/{product_id}")
         def get_product(product_id: int = Path(gt=0)):
-            return product_service.get(product_id)
+            row = product_service.get(product_id)
+            describe([row])
+            return row
 
     if review_service is not None:
         @app.post('/api/review-items/{item_id}/resolve')
@@ -655,7 +662,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         @app.get('/api/documents/{document_id}/parsed-content')
         async def document_parsed_content(document_id: int = Path(gt=0)):
             try:
-                return await document_service.get_parsed_content(document_id)
+                return await document_service.get_parsed_content(document_id, prefer_saved=True)
             except UnsupportedTextDocumentError:
                 return JSONResponse(status_code=415, content={
                     'code': 'unsupported_text_document', 'message': '仅支持产品条款和说明书 PDF',

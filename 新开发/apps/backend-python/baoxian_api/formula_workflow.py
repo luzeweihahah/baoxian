@@ -9,7 +9,6 @@ import json
 from math import isfinite
 import os
 from pathlib import Path
-import sys
 from uuid import uuid4
 
 from pymysql import MySQLError
@@ -18,7 +17,7 @@ from .agent_runtime.formula_extraction import run_formula_extraction
 from .association_layouts import AttachmentError
 from .numeric_artifacts import NumericTableArtifactRepository
 from .documents import DocumentService, LayoutStorageError
-from .formula_inputs import FormulaInputService, _coverage
+from .formula_inputs import FormulaInputService
 from .formula_tree import build_formula_tree
 from .product_formulas import FormulaSourceError, MySQLProductFormulaRepository, _reading_scope
 from .products import ProductNotFoundError
@@ -92,11 +91,12 @@ def _page_number(item):
     return item.get('page', item.get('page_number'))
 
 
-async def read_product_formulas(inputs, repository, product_id, *, document_id=None, numeric_repository=None):
+async def read_product_formulas(inputs, repository, product_id, *, document_id=None, numeric_repository=None,
+                                numeric_cache=None):
     """Read MySQL rows and resolve each citation against its immutable layout page."""
     rules = await asyncio.to_thread(repository.list_by_product, product_id, document_id=document_id)
     layouts = {}
-    numeric = {}
+    numeric = {} if numeric_cache is None else numeric_cache
     for rule in rules:
         pages = []
         for citation in rule['evidence']:
@@ -144,75 +144,32 @@ async def read_product_formulas(inputs, repository, product_id, *, document_id=N
     return rules
 
 
-async def _published_numeric(prepared, repository, artifact_ids):
-    if not artifact_ids:
-        return {}
-    if repository is None:
-        raise FormulaSourceError('numeric_artifact_repository_required')
-    documents = {item['document_id']: item for item in prepared['documents']}
-    artifacts = {}
-    selected = {}
-    for artifact_id in dict.fromkeys(artifact_ids):
-        if type(artifact_id) is not int or artifact_id < 1:
-            raise FormulaSourceError('invalid_numeric_artifact_id')
-        artifact = await repository.read(prepared['product_id'], artifact_id, include_layout=True)
-        if artifact is None:
-            raise FormulaSourceError('numeric_artifact_not_found')
-        snapshot = artifact['source']
-        document = documents.get(snapshot['document_id'])
-        if (snapshot['product_id'] != prepared['product_id'] or document is None
-                or not document.get('original_verified')
-                or snapshot['source_sha256'] != document.get('source_sha256')
-                or snapshot['layout_version'] != document.get('layout_schema')
-                or artifact['layout']['document_version_id'] != document.get('document_version_id')):
-            raise FormulaSourceError('numeric_artifact_snapshot_mismatch')
-        key = (snapshot['layout_sha256'], snapshot['layout_revision_id'])
-        if selected.setdefault(snapshot['document_id'], key) != key:
-            raise FormulaSourceError('numeric_artifact_layout_conflict')
-        artifacts[artifact_id] = artifact
-    return artifacts
-
-
-async def extract_and_save(inputs, repository, termsno, *, task_id, provider_config, output_dir=None,
+async def extract_and_save(inputs, repository, termsno, *, task_id, session_config, output_dir=None,
                            document_ids=None, retained_manifest=None, compare_brochure=False, task_goal=None,
                            numeric_repository=None, numeric_artifact_ids=()):
-    """Prepare the official inputs, run one Hermes turn, then save and verify its accepted draft."""
+    """Prepare the official inputs, run one external Codex turn, then save and verify its accepted draft."""
     receipt = {'task_id': task_id, 'termsno': termsno, 'saved_formula_ids': []}
     try:
-        prepared = await inputs.prepare(termsno, document_ids=document_ids, retained_manifest=retained_manifest)
+        numeric_options = dict(numeric_repository=numeric_repository, numeric_artifact_ids=numeric_artifact_ids) if numeric_artifact_ids else {}
+        prepared = await inputs.prepare(termsno, document_ids=document_ids, retained_manifest=retained_manifest, **numeric_options)
     except (ValueError, ProductNotFoundError, LayoutStorageError, MySQLError) as error:
         return _failure(receipt, 'prepare', 'formula_inputs_unavailable', error)
-    try:
-        if numeric_artifact_ids:
-            artifacts = await _published_numeric(prepared, numeric_repository, numeric_artifact_ids)
-            chosen = {item['source']['document_id']: item for item in artifacts.values()}
-            documents = []
-            for document in prepared['documents']:
-                item = chosen.get(document['document_id'])
-                if item is not None:
-                    document = {**document, 'layout': item['layout'],
-                                'layout_sha256': item['source']['layout_sha256'],
-                                'layout_key': item['source']['layout_key'],
-                                'coverage': _coverage(item['layout'], document['coverage']['expected_pages'])}
-                documents.append(document)
-            prepared = {**prepared, 'documents': documents, 'published_numeric': artifacts}
-    except (ValueError, AttachmentError, LayoutStorageError, MySQLError) as error:
-        return _failure(receipt, 'prepare', 'numeric_artifact_unavailable', error)
+
     product = receipt['product'] = {key: prepared[key] for key in _PRODUCT_FIELDS}
 
     try:
         extraction = await run_formula_extraction(
-            prepared, task_id=task_id, provider_config=provider_config, input_service=inputs,
+            prepared, task_id=task_id, session_config=session_config, input_service=inputs,
             output_dir=output_dir, compare_brochure=compare_brochure, task_goal=task_goal,
         )
     except (ValueError, OSError) as error:
-        return _failure(receipt, 'extract', 'hermes_setup_failed', error)
+        return _failure(receipt, 'extract', 'external_setup_failed', error)
     receipt['extraction'] = extraction
     budget_exit = extraction['budget']['exit_reason']
     if budget_exit is not None:
-        return _failure(receipt, 'extract', budget_exit, extraction['hermes'].get('turn', {}).get('turn_exit_reason'))
-    if extraction['hermes']['status'] != 'completed':
-        return _failure(receipt, 'extract', 'hermes_not_completed')
+        return _failure(receipt, 'extract', budget_exit, extraction['external'].get('turn', {}).get('turn_exit_reason'))
+    if extraction['external']['status'] != 'completed':
+        return _failure(receipt, 'extract', 'external_not_completed')
     if not extraction['skill']['loaded']:
         return _failure(receipt, 'extract', 'formula_skill_not_loaded')
     if extraction['draft'] is None:
@@ -283,11 +240,9 @@ def main(argv=None):
     extract.add_argument('--retained-manifest', type=Path, help='Retained association pages for review')
     extract.add_argument('--compare-brochure', action='store_true', help='Request same-version brochure comparison')
     extract.add_argument('--task-goal', help='Calculation goal and relevant conditions for the selected product')
-    extract.add_argument('--max-iterations', type=_positive_id, help='Override the Hermes iteration budget')
-    extract.add_argument('--run-budget-seconds', type=_positive_seconds, help='Override the turn wall-clock budget')
-    extract.add_argument('--provider-config', type=Path, required=True, help='JSON object of Hermes provider options')
-    extract.add_argument('--hermes-source', type=Path, help='Pinned Hermes source directory, if outside PYTHONPATH')
-    extract.add_argument('--hermes-home', type=Path, help='Explicit isolated Hermes home (default: inside run directory)')
+    extract.add_argument('--max-iterations', type=_positive_id, help='Override the external Codex iteration budget')
+    extract.add_argument('--run-budget-seconds', type=_positive_seconds)
+    extract.add_argument('--plan', type=Path, help='External Codex calls, default interactive JSON lines')
     extract.add_argument('--output-dir', type=Path, required=True, help='Parent directory for per-run receipts and pages')
     read = commands.add_parser('read', help='Read current formulas and their immutable evidence pages')
     read.add_argument('product_id', type=_positive_id)
@@ -320,27 +275,17 @@ def main(argv=None):
         print(_json_output(result), end='')
         return 0
 
-    try:
-        config = json.loads(args.provider_config.read_text(encoding='utf-8-sig'))
-        if not isinstance(config, dict):
-            raise ValueError('expected a JSON object')
-    except (ValueError, OSError) as error:
-        parser.error(f'invalid provider config: {error}')
+    from .codex_session import session_options
+    config = session_options(args.plan)
     for option in ('max_iterations', 'run_budget_seconds'):
         override = getattr(args, option)
         if override is not None:
             config[option] = override
-    if args.hermes_source is not None:
-        source = args.hermes_source.resolve()
-        if not (source / 'run_agent.py').is_file():
-            parser.error('--hermes-source must contain run_agent.py')
-        sys.path.insert(0, str(source))
     task_id = f'formula-{uuid4().hex}'
     run_dir = args.output_dir / task_id
     run_dir.mkdir(parents=True)
-    env['HERMES_HOME'] = str((args.hermes_home or run_dir / 'hermes-home').resolve())
     receipt = asyncio.run(extract_and_save(
-        inputs, repository, args.termsno, task_id=task_id, provider_config=config, output_dir=run_dir,
+        inputs, repository, args.termsno, task_id=task_id, session_config=config, output_dir=run_dir,
         document_ids=args.document_id, retained_manifest=args.retained_manifest, compare_brochure=args.compare_brochure,
         task_goal=args.task_goal, numeric_artifact_ids=args.numeric_artifact_id,
         numeric_repository=numeric_repository,

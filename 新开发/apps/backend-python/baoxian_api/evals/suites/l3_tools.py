@@ -24,7 +24,6 @@ import uvicorn
 from ...app import create_app
 from ...client_credentials import ClientCredentials
 from ...company_materials import MATERIALS_PATH
-from ...conversation_crawl import TenantCrawlAccess
 from ...documents import DocumentService
 from ...insurance_scripts import InMemoryScriptService, MySQLScriptService
 from ...products import ProductNotFoundError
@@ -85,18 +84,27 @@ class _Products:
 
 class _Documents(DocumentService):
     def __init__(self, content, layout, digest):
-        async def exists(key):
-            return key.startswith("layouts/")
+        from ...published_materials import SCHEMA, object_key, pointer
+        key = sha256(layout).hexdigest()
+        release = json.dumps(dict(schema=SCHEMA, product_id=4, documents={'52':['clause',digest]},
+                                  texts={'52':key})).encode()
+        sha = sha256(release).hexdigest()
+        objects = {pointer(4):json.dumps({'release':sha}).encode(), object_key(4,sha):release,
+                   object_key(4,key):layout}
+
+        async def get_if_present(key):
+            return {'body':objects[key]} if key in objects else None
 
         async def get(key):
-            return {"body": layout if await exists(key) else content}
+            return {'body':content}
 
-        super().__init__("fixture-product", "fixture-crawl", SimpleNamespace(exists=exists, get=get))
+        super().__init__("fixture-product", "fixture-crawl", SimpleNamespace(get_if_present=get_if_present, get=get))
         self.digest = digest
 
     def _query(self, database, sql, args):
         return [dict(id=52, type="clause", mime_type="application/pdf", sha256=self.digest,
-                     storage_key="fixture.pdf", filename="fixture.pdf")] if args == (52,) else []
+                     storage_key="fixture.pdf", filename="fixture.pdf")] if args[-1] in (4,52) else []
+
 
 
 class _CrawlTasks:
@@ -195,13 +203,11 @@ class _Harness:
         self.scripts.import_seed_records(self.seed, publish=True, actor="eval")
         self.tasks = _CrawlTasks()
         products = _Products()
-        crawl = TenantCrawlAccess(self.tasks, SimpleNamespace(list=lambda: [COMPANY]), products,
-                                  {"eval-a": {"workbuddy"}}, credentials=self.credentials)
         self.app = create_app(internal_api_token="eval-management", product_service=products,
                               client_credentials=self.credentials, illustration_reader=self.read_snapshot,
                               document_service=_Documents(CLAUSE.read_bytes(), CLAUSE_LAYOUT.read_bytes(),
                                                           self.data["clause_sha256"]),
-                              quote_cases=self.quotes, crawl_access=crawl, company_materials=_Materials(),
+                              quote_cases=self.quotes, company_materials=_Materials(),
                               script_service=self.scripts)
 
     async def read_snapshot(self, product_id):
@@ -337,7 +343,7 @@ async def _actuarial(harness, origin):
 
 
 async def _workbuddy_sdk(harness, origin):
-    for crawl, expected in ((False, TOOLS), (True, TOOLS | CRAWL_TOOLS)):
+    for crawl, expected in ((False, TOOLS), (True, TOOLS)):
         async with harness.connect(origin, crawl=crawl) as api:
             tools = (await api.mcp.list_tools()).tools
             _equal({tool.name for tool in tools}, expected, "standard business MCP tool inventory")
@@ -347,7 +353,7 @@ async def _workbuddy_sdk(harness, origin):
             await api.compare("GET", "/api/insurance/products/99", "get_insurance_product", {"product_id": 99},
                               status=404, code="not_found")
     return dict(client="WorkBuddy-compatible controlled stdio SDK", gateway="disabled",
-                standard_tools=len(TOOLS), optional_tools=len(CRAWL_TOOLS))
+                standard_tools=len(TOOLS), optional_tools=0)
 
 
 async def _materials(harness, origin):
@@ -695,27 +701,21 @@ async def _mysql_publication_order(seed, query):
 async def _tenant_security(harness, origin):
     cases = "/api/insurance/cases"
     results = "/api/insurance/results"
-    tasks = "/api/insurance/crawl-tasks"
     create = dict(product_id=8, conditions=CASH_CONDITIONS, request_id="eval-owner-case")
-    submit = dict(product_ids=[8], request_id="eval-owner-crawl")
     trace = {}
     async with harness.connect(origin) as owner:
         case = await owner.compare("POST", cases, "create_insurance_case", create, body=create)
         case_id = case["case_id"]
         write = dict(case_id=case_id, revision=1, calculation=dict(kind="premium"), request_id="eval-owner-result")
         saved = await owner.compare("POST", results, "save_insurance_result", write, body=write)
-        task = await owner.compare("POST", tasks, "submit_company_document_task", submit, body=submit, status=202)
-        task_id = task["task_id"]
         result_id = saved["result_id"]
-        case_path, result_path, task_path = f"{cases}/{case_id}", f"{results}/{result_id}", f"{tasks}/{task_id}"
+        case_path, result_path = f"{cases}/{case_id}", f"{results}/{result_id}"
         update = create | dict(expected_revision=1, request_id="eval-denied-update")
         requests = (
             ("GET", case_path, "read_insurance_case", dict(case_id=case_id), None, 404, "case_not_found"),
             ("PUT", case_path, "update_insurance_case", dict(update, case_id=case_id), update, 404, "case_not_found"),
             ("GET", result_path, "read_insurance_result", dict(result_id=result_id), None, 404, "result_not_found"),
             ("POST", results, "save_insurance_result", write, write, 404, "case_not_found"),
-            ("GET", task_path, "get_crawl_task", dict(task_id=task_id), None, 404, "task_not_found"),
-            ("POST", tasks, "submit_company_document_task", submit, submit, 403, "crawl_write_forbidden"),
         )
         for label, credential in (("cross_tenant", harness.foreign), ("different_subject", harness.other)):
             async with harness.connect(origin, credential) as attacker:
@@ -727,10 +727,9 @@ async def _tenant_security(harness, origin):
         for path, tool, args, original in (
             (case_path, "read_insurance_case", dict(case_id=case_id), case),
             (result_path, "read_insurance_result", dict(result_id=result_id), saved),
-            (task_path, "get_crawl_task", dict(task_id=task_id), task),
         ):
             _require(await owner.compare("GET", path, tool, args) == original, "owner state changed after rejected access")
-        _equal(len(harness.tasks.rows), 1, "denied submissions must not create work")
+        _equal(len(harness.tasks.rows), 0, "denied submissions must not create work")
     return trace
 
 

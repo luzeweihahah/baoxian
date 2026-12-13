@@ -128,7 +128,9 @@ def extract_document(body, config, parse_key, document_type):
                                 block_id for t in page_tables for c in t['cells']
                                 for block_id in c.get('source_block_ids', [])
                             }
-                            page_blocks = [b for b in page_blocks if b['block_id'] not in table_text_ids]
+                            for block in page_blocks:
+                                if block['block_id'] in table_text_ids:
+                                    block['semantic_role'] = 'table_cell_evidence'
                     except RuntimeError as exc:
                         if not str(exc).startswith('ocr_dependency_missing'):
                             info["ocr"] = dict(status="failed", error_type=type(exc).__name__, error=str(exc))
@@ -186,7 +188,8 @@ def brochure_heading_candidates(blocks):
     """Use separated OCR label lines as reviewable brochure section candidates."""
     pages = defaultdict(list)
     for block in blocks:
-        if block["extraction_method"] == "rapidocr_onnx_cpu":
+        if (block["extraction_method"] == "rapidocr_onnx_cpu"
+                and block.get("semantic_role") != "table_cell_evidence"):
             pages[block["page_number"]].append(block)
     headings, contents = set(), set()
     for number, page in pages.items():
@@ -233,7 +236,7 @@ def detect_sections(blocks, parse_key, *, ocr_brochure=False):
             stack = []
             current_clause = None
         previous_page = block["page_number"]
-        if block["block_type"] in ("image", "table"):
+        if block["block_type"] in ("image", "table") or block.get("semantic_role") == "table_cell_evidence":
             continue
         text = block["normalized_text"]
         if block['page_number'] in toc_pages:

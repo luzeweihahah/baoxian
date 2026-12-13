@@ -45,6 +45,19 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 
 | 方法与路径 | 请求字段及校验 | 成功响应 | 错误响应 | 数据库 / 队列 / 对象存储副作用 | 行为测试 |
 | --- | --- | --- | --- | --- | --- |
+| `GET /api/insurance/companies` | 按名称或标识查找公司 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials` | 查询资料覆盖、档案或原件清单 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/dividends/series` | 历史红利序列 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/dividends/summary` | 历史红利统计 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/products/{product_id}/dividends/history` | 产品历史红利 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/products/distribution` | 产品分布 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/originals/{document_id}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/dividend-originals/{snapshot_id}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/profile-originals/{fact_id}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/solvency-originals/{digest}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/securities-originals/{digest}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/upstream-originals/{version_id}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `POST /api/insurance/scripts/search` | 按查询文本检索已发布话术 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
 | `GET /health` | 无；唯一免认证路由 | `200`：`status, service, version, timestamp` | 无业务错误；不受令牌约束 | 无；仅进程内生成 UTC 时间 | `test_api.py::test_health_is_public`; `test_api_process.py` |
 | `GET /api/insurance/identity` | Bearer 凭证 | `200`：`kind, tenant_id, principal_id, client_id, scopes` | `401 unauthorized`；`403 forbidden` | 只读凭证库；不返回凭证及摘要 | `test_tenant_identity.py` |
 | `GET /api/insurance/products` | 关键字 `query`，可选 `limit`、`offset`、`company_id`、`status` | `200` 返回候选产品 ID、名称、公司、备案号及销售状态 | `400 validation_error`，`401 unauthorized`，`403 forbidden` | 只读产品索引 | `test_insurance_mcp.py` |

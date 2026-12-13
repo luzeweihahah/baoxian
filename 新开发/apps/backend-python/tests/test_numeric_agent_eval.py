@@ -105,7 +105,11 @@ def score_case(case, actual):
     """Score the audited locations and segmentation checks in one replay."""
     expected = case["expected"]
     by_source = defaultdict(list)
-    for row in actual["observations"]:
+    from baoxian_api.agent_runtime.numeric_table_model import iter_observations
+    # Audited replay rows are an evaluation protocol, not a persisted numeric table.
+    # A schema-bearing payload always goes through the native table contract.
+    rows = iter_observations(actual) if 'schema' in actual else actual['observations']
+    for row in rows:
         by_source[source_key(row["source"])].append(row)
 
     checks = []

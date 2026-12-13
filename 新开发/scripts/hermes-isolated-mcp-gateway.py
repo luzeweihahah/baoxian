@@ -32,7 +32,6 @@ def main() -> int:
     parser.add_argument("--model", default=None, help="Optional Hermes default model name")
     parser.add_argument("--model-provider", default=None, help="Optional Hermes model provider")
     parser.add_argument("--model-base-url", default=None, help="Optional OpenAI-compatible base URL")
-    parser.add_argument("--crawl-enabled", action="store_true")
     parser.add_argument("--sync-only", action="store_true", help="Sync SOUL/config/playbooks without starting gateway")
     args = parser.parse_args()
 
@@ -51,7 +50,6 @@ def main() -> int:
         python_executable=args.mcp_python,
         mcp_base_url=args.mcp_base_url,
         mcp_client_token=args.mcp_token,
-        crawl_enabled=args.crawl_enabled,
         mcp_pythonpath=str(REPO_NEW / "apps" / "backend-python"),
         model_default=args.model,
         model_provider=args.model_provider,

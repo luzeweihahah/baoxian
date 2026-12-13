@@ -196,7 +196,8 @@ def extract_borderless_tables(page, matrix, parse_key):
         if len(row) >= 3 and sum(bool(NUMERIC.fullmatch(w["text"])) for w in row)/len(row) >= .8:
             dense.append(row)
     if len(dense) < 5:
-        return []
+        wide = recover_labeled_year_matrix(page, rows, [], matrix, parse_key)
+        return wide or extract_unruled_enumeration(page, rows, matrix, parse_key)
     typical_height = median(w["bottom"]-w["top"] for row in dense for w in row)
     groups = []
     for row in dense:
@@ -263,18 +264,29 @@ def extract_borderless_tables(page, matrix, parse_key):
         tops = [min(w["top"] for w in r) for r in group]
         bottoms = [max(w["bottom"] for w in r) for r in group]
         ys = [tops[0]] + [(a+b+typical_height)/2 for a,b in zip(tops, tops[1:])] + [tops[-1]+typical_height]
+        if header_count and bottoms[0] < tops[1] and not bottoms[0] <= ys[1] <= tops[1]:
+            # A wrapped header uses its observed lower edge, not the height
+            # of a typical one-line amount row.
+            ys[1] = (bottoms[0] + tops[1]) / 2
         cells = []
         for ri, row in enumerate(group):
             buckets = [[] for _ in range(count)]
             for word in row:
                 ci = min(range(count), key=lambda i: abs(centers[i]-(word["x0"]+word["x1"])/2))
                 buckets[ci].append(word["text"])
+            # An uninterrupted run of single numeric words establishes token
+            # ownership even when the row ends before the last year. Inferred
+            # midpoints must not cut wider, right-aligned amounts.
+            whole_words = (header_count and ri >= header_count
+                           and all(len(words) == 1 and NUMERIC.fullmatch(words[0])
+                                   for words in buckets[:len(row)])
+                           and not any(buckets[len(row):]))
             for ci, texts in enumerate(buckets):
                 box = [bounds[ci], ys[ri], bounds[ci+1], ys[ri+1]]
                 # Alignment establishes geometry, not a second copy of the
                 # words. Re-read physical glyphs so inferred rows cannot omit
                 # headers or duplicate terminal values already in the page.
-                text = (" ".join(texts) if ri<header_count else
+                text = (" ".join(texts) if ri < header_count or whole_words else
                     extract_text(glyphs.within(box), x_tolerance=xt, y_tolerance=yt) if glyphs else " ".join(texts))
                 cells.append(dict(bbox=box, text=text or ''))
         if header_count==0 and glyphs and getattr(page,'edges',None):
@@ -363,7 +375,149 @@ def extract_borderless_tables(page, matrix, parse_key):
                                       for c in table['cells'] if c['header_candidate']]
         if header_count>1:table['review_reasons'].append('inferred_header_column_boundaries_need_review')
         tables.append(table)
-    return tables
+    return (recover_labeled_year_matrix(page, rows, tables, matrix, parse_key)
+            or extract_unruled_enumeration(page, rows, matrix, parse_key))
+
+
+_ENUM_TERM = re.compile(r'(?:终身|终身保障|至\d+(?:周)?岁|\d+年|lifetime)', re.I)
+_ENUM_SEX = re.compile(r'(?:男(?:性)?|女(?:性)?|male|female)', re.I)
+_ENUM_HEADER = tuple(re.compile(label, re.I) for label in (
+    r'保险期间|保障期间|policyterm', r'(?:交费|缴费)(?:期间|期)(?:[(（]?年交[)）]?)?|paymentterm',
+    r'投保年龄|年龄|age', r'性别|sex', r'保单年度(?:末)?|year',
+    r'(?:保单年度末|年末)?现金价值(?:[(（]?元[)）]?)?|cashvalue',
+))
+_LABELED_YEAR = re.compile(r'(?:第?(\d+)保单年度(?:末)?|(\d+)policyyear)', re.I)
+
+
+def _axis_roles(labels, patterns):
+    roles = {}
+    for column, label in enumerate(labels):
+        matching = [role for role, pattern in enumerate(patterns) if pattern.fullmatch(re.sub(r'\s+', '', label))]
+        if not matching:
+            continue
+        role, = matching
+        if role in roles:
+            return None
+        roles[role] = column
+    return roles if len(roles) == len(patterns) else None
+
+
+def recover_labeled_year_matrix(page, rows, tables, matrix, parse_key):
+    """A complete explicit year axis can establish even an entirely blank column."""
+    result = list(tables)
+    for header, heading in enumerate(rows):
+        prefix = next((i for i, w in enumerate(heading) if _LABELED_YEAR.fullmatch(w['text'])), 0)
+        if prefix < 4 or len(heading)-prefix < 8:
+            continue
+        roles = _axis_roles([w['text'] for w in heading[:prefix]], _ENUM_HEADER[:4])
+        if roles is None:
+            continue
+        years = [_LABELED_YEAR.fullmatch(w['text']) for w in heading[prefix:]]
+        if not all(m and int(m[1] or m[2]) == i for i, m in enumerate(years, 1)):
+            continue
+        top = min(w['top'] for w in heading)
+        center = lambda w: (w['x0'] + w['x1']) / 2
+        centers = [center(w) for w in heading]
+        if any(a >= b for a, b in zip(centers, centers[1:])):
+            continue
+        x_edges = [min(w['x0'] for w in heading), *((a+b)/2 for a,b in zip(centers, centers[1:])),
+                   centers[-1] + (centers[-1]-centers[-2])/2]
+        records = [dict(enumerate(w['text'] for w in heading))]
+        tops, bottoms = [top], [max(w['bottom'] for w in heading)]
+        for row in rows[header+1:]:
+            slots = {bisect_right(x_edges, center(w))-1: w['text'] for w in row}
+            if (len(slots) != len(row) or len(slots) <= prefix or min(slots) < 0 or max(slots) >= len(heading)
+                    or not _ENUM_TERM.fullmatch(slots.get(roles[0], ''))
+                    or not _ENUM_SEX.fullmatch(slots.get(roles[3], ''))
+                    or not all(re.fullmatch(r'\d+', slots.get(roles[k], '')) for k in (1, 2))
+                    or not all(NUMERIC.fullmatch(v) for i, v in slots.items() if i >= prefix)):
+                break
+            records.append(slots)
+            tops.append(min(w['top'] for w in row))
+            bottoms.append(max(w['bottom'] for w in row))
+        if len(records) < 6 or any(a > b for a,b in zip(bottoms, tops[1:])):
+            continue
+        overlapped = [t for t in result if t['native_bounding_box'][1] < bottoms[-1] and t['native_bounding_box'][3] > top]
+        if any(t['column_count'] >= len(heading) for t in overlapped):
+            continue
+        if any(t['native_bounding_box'][1] < top-2 or t['native_bounding_box'][3] > bottoms[-1]+5
+               or t['native_bounding_box'][0] < x_edges[0]-10 or t['native_bounding_box'][2] > x_edges[-1]+10
+               for t in overlapped):
+            continue
+        y_edges = [top, *((a+b)/2 for a,b in zip(bottoms, tops[1:])), bottoms[-1]]
+        cells = [{'bbox': [x_edges[c], y_edges[r], x_edges[c+1], y_edges[r+1]], 'text': row.get(c, '')}
+                 for r, row in enumerate(records) for c in range(len(heading))]
+        result = [t for t in result if t not in overlapped]
+        result.append(make_table([x_edges[0], y_edges[0], x_edges[-1], y_edges[-1]],
+                                 cells, page.page_number, matrix, parse_key, len(tables)+header,
+                                 'native_explicit_year_axis'))
+    return result
+
+
+def extract_unruled_enumeration(page, rows, matrix, parse_key):
+    """Recognize aligned policy records whose term and sex are textual."""
+    from statistics import median
+
+    candidates = defaultdict(list)
+    for row in rows:
+        if len(row) < 6:
+            continue
+        term = [i for i,w in enumerate(row) if _ENUM_TERM.fullmatch(w['text'])]
+        sex = [i for i,w in enumerate(row) if _ENUM_SEX.fullmatch(w['text'])]
+        if len(term) == len(sex) == 1 and all(NUMERIC.fullmatch(w['text']) for i,w in enumerate(row)
+                                           if i not in (term[0],sex[0])):
+            candidates[len(row),term[0],sex[0]].append(row)
+    stable = [(schema, body) for schema,body in candidates.items() if len(body) >= 5]
+    if len(stable) != 1:
+        return []
+    (_, term_column, sex_column), body = stable[0]
+    starts = [min(w['top'] for w in row) for row in body]
+    step = median(b - a for a, b in zip(starts, starts[1:]))
+    if step <= 0 or any(not step * .6 < b - a < step * 1.4 for a, b in zip(starts, starts[1:])):
+        return []
+    columns = list(zip(*body, strict=True))
+    for col in columns:
+        # Allow ordinary numeric alignment and variable character widths.
+        if min(max(w[edge] for w in col) - min(w[edge] for w in col) for edge in ('x0', 'x1')) > step * 1.2:
+            return []
+    gaps = [(max(w['x1'] for w in a), min(w['x0'] for w in b)) for a, b in zip(columns, columns[1:])]
+    if any(b - a < 2 for a, b in gaps):
+        return []
+    xs = [min(w['x0'] for w in columns[0]) - 1, *((a+b)/2 for a, b in gaps),
+          max(w['x1'] for w in columns[-1]) + 1]
+    ends = [max(w['bottom'] for w in row) for row in body]
+    ys = [starts[0] - 1, *((a+b)/2 for a, b in zip(ends, starts[1:])), ends[-1] + 1]
+    cells = [{'bbox': [xs[c], ys[r], xs[c+1], ys[r+1]], 'text': word['text']}
+             for r, row in enumerate(body) for c, word in enumerate(row)]
+    glyphs = GlyphIndex(page.chars)
+    xt, yt = text_tolerances(page)
+    heading_edges = [max(page.bbox[0], xs[0] - step * 2), *xs[1:-1],
+                     min(page.bbox[2], xs[-1] + step * 2)]
+    heading_left_edges = [heading_edges[0], *(min(w['x0'] for w in col) - 1 for col in columns[1:]),
+                          heading_edges[-1]]
+    head = ys[0]
+    candidates = sorted({min(w['top'] for w in row) for row in rows if
+                         starts[0] - step * 4 <= min(w['top'] for w in row) < ys[0]}, reverse=True)
+    for candidate in candidates:
+        for edges in (heading_edges, heading_left_edges):
+            headings = [extract_text(glyphs.within([a, candidate, b, ys[0]]), x_tolerance=xt, y_tolerance=yt) or ''
+                        for a, b in zip(edges, edges[1:])]
+            roles = _axis_roles(headings, _ENUM_HEADER)
+            if roles and roles[0] == term_column and roles[3] == sex_column:
+                head = candidate
+                break
+        if head != ys[0]:
+            break
+    if head != ys[0]:
+        cells = [{'bbox': [a, head, b, ys[0]], 'text': text}
+                 for a, b, text in zip(xs, xs[1:], headings)] + cells
+    table = make_table([xs[0], head, xs[-1], ys[-1]],
+                       cells, page.page_number, matrix, parse_key, 0, 'native_aligned_policy_records')
+    if head == ys[0]:
+        table['header_rows_candidate'] = []
+        for cell in table['cells']:
+            cell['header_candidate'] = False
+    return [table]
 
 
 def _recover_partial_grid(page, table, matrix, parse_key, ordinal):
