@@ -84,6 +84,7 @@ class CatalogEntry:
     params: Mapping[str, object] = field(default_factory=dict)
     scoped: bool = False
     missing_is_failure: bool = True
+    parent_history: bool = False  # The adapter attests that this entry contains only the linked parent's history.
 
 
 @dataclass(frozen=True)

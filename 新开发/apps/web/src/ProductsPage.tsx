@@ -3,7 +3,10 @@ import { Fragment, useEffect, useState } from 'react';
 import { authHeaders, readError } from './api';
 import ProductDetailPanel, { type ProductDetailData } from './ProductDetailPanel';
 
+import { DeliveryStatus, DeliverySummary, type Delivery, type Summary } from './Delivery';
+
 interface Product {
+  delivery?: Delivery;
   id: number;
   companyName: string;
   name: string;
@@ -54,6 +57,7 @@ const integrationStatusLabels: Record<string, string> = {
 };
 
 export default function ProductsPage({ token }: { token: string }) {
+  const [summary,setSummary] = useState<Summary>();
   const [items, setItems] = useState<Product[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [query, setQuery] = useState('');
@@ -98,7 +102,8 @@ export default function ProductsPage({ token }: { token: string }) {
         return;
       }
 
-      const data = (await response.json()) as { items: Product[] };
+      const data = (await response.json()) as { items: Product[]; deliverySummary?: Summary };
+      setSummary(data.deliverySummary);
       setHasMore(data.items.length > 10);
       setItems(data.items.slice(0, 10));
     } catch (cause) {
@@ -232,6 +237,7 @@ export default function ProductsPage({ token }: { token: string }) {
 
       {busy && <p className="muted">处理中…</p>}
 
+      <DeliverySummary data={summary} />
       <table>
         <thead>
           <tr>
@@ -239,7 +245,7 @@ export default function ProductsPage({ token }: { token: string }) {
             <th>公司</th>
             <th>产品</th>
             <th>销售状态</th>
-            <th>接入状态</th>
+            <th>资料接入与演示</th>
             <th>类别</th>
             <th>官网代码 / 备案号</th>
             <th>官网产品页</th>
@@ -284,6 +290,7 @@ export default function ProductsPage({ token }: { token: string }) {
                     {integrationStatusLabels[item.integrationStatus] ??
                       item.integrationStatus}
                   </span>
+                  <DeliveryStatus info={item.delivery} />
                   {item.integrationStatusReason && (
                     <div className="muted">
                       {item.integrationStatusReason}

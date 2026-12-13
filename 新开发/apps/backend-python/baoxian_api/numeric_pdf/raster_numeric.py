@@ -6,6 +6,7 @@ from pdfplumber.utils import extract_text
 from .ocr import recognize_page
 from .tables import NUMERIC, GlyphIndex, extract_raster_tables
 from .text_geometry import text_tolerances
+from .watermarks import diagonal, watermark_label
 
 
 def _overlaps(a, b):
@@ -54,6 +55,38 @@ def _ocr_error(info, error, *, status='needs_ocr', default='ocr_failed'):
     info['ocr'].update(status='failed', error=code, detail=str(error))
 
 
+def _watermark_blocks(blocks):
+    result = []
+    for block in blocks:
+        points = block['original_reference']['render_polygon']
+        (x0, y0), (x1, y1) = points[:2]
+        if diagonal(x1 - x0, y1 - y0) and watermark_label(block['raw_text']):
+            result.append(block)
+    return result
+
+
+def _withhold_intersecting_ocr_cells(tables, watermarks, page, rendered):
+    import cv2
+    import numpy as np
+
+    scale_x, scale_y = rendered.width / page.width, rendered.height / page.height
+    left, top = page.bbox[:2]
+    for block in watermarks:
+        polygon = np.array(block['original_reference']['render_polygon'], dtype=np.float32)
+        for table in tables:
+            if not _overlaps(table['native_bounding_box'], block['native_bounding_box']):
+                continue
+            for cell in table['cells']:
+                box = cell['native_bounding_box']
+                if cell.get('source_method') == 'native' or not _overlaps(box, block['native_bounding_box']):
+                    continue
+                x0, y0, x1, y1 = ((box[0] - left) * scale_x, (box[1] - top) * scale_y,
+                                  (box[2] - left) * scale_x, (box[3] - top) * scale_y)
+                rectangle = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], dtype=np.float32)
+                if cv2.intersectConvexConvex(polygon, rectangle)[0] > 0:
+                    cell['raw_text'] = ''
+
+
 def recognize_numeric_page(raw_page, page, info, config, parse_key, native_tables):
     reasons = info['review_reasons']
     info.update(route='ocr_with_native' if page.chars else 'ocr', ocr={})
@@ -73,6 +106,15 @@ def recognize_numeric_page(raw_page, page, info, config, parse_key, native_table
     reasons.append('ocr_numeric_values_not_verified')
     if any(block['extraction_confidence'] < config.ocr_min_confidence for block in blocks):
         reasons.append('ocr_low_confidence')
+    watermarks = _watermark_blocks(blocks)
+    if watermarks:
+        info.setdefault('watermarks', []).extend(
+            {'source': 'ocr', 'status': 'needs_review', 'text': block['raw_text'],
+             'bbox': block['native_bounding_box'], 'block_id': block['block_id']}
+            for block in watermarks
+        )
+        watermark_ids = {block['block_id'] for block in watermarks}
+        blocks = [block for block in blocks if block['block_id'] not in watermark_ids]
     try:
         raster_tables = extract_raster_tables(rendered, blocks, page, info['native_to_standard'], parse_key)
     except Exception as error:
@@ -86,6 +128,8 @@ def recognize_numeric_page(raw_page, page, info, config, parse_key, native_table
         _fill_native_cells(page, raster_tables)
     raster_tables = [table for table in raster_tables if any(cell['raw_text'].strip() for cell in table['cells'])]
     assisted = list(_fill_from_ocr(native_tables, blocks))
+    if watermarks:
+        _withhold_intersecting_ocr_cells([*raster_tables, *assisted], watermarks, page, rendered)
     if not raster_tables and (not native_tables or any(
         NUMERIC.fullmatch(block['raw_text'].strip()) and not any(
             _overlaps(block['native_bounding_box'], table['native_bounding_box']) for table in native_tables

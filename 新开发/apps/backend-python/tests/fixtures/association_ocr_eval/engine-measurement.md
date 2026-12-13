@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Force $runtime | Out-Null
 $runtime = (Resolve-Path $runtime).Path
 uv venv "$runtime/backend-env" --python 3.14
 $rapidPy = "$runtime/backend-env/Scripts/python.exe"
-uv pip install --python $rapidPy './新开发/apps/backend-python[ocr]' psutil==7.2.2
+uv pip install --python $rapidPy './新开发/apps/backend-python[ocr,ocr-measure]'
 $rapidModels = "$runtime/models"
 New-Item -ItemType Directory -Force $rapidModels | Out-Null
 $release = 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx'

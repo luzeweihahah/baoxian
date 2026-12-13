@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>保险利益演示 · 产品与原件</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/product_chat.css">
+  <script defer src="/product_chat.js"></script>
+  <script defer src="/product_tools.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">保险利益演示</a>
+    <span class="top-note">条件试算 · 演示存档 · 原件可查</span>
+    <a class="jump" href="#workspace">填写投保条件 ↓</a>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-label="产品目录">
+      <div class="directory">
+        <div class="side-title"><h2>产品目录</h2><span id="catalog-count"></span></div>
+        <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索编号、名称或保司" aria-label="搜索产品"></label>
+        <div id="filters" class="filters" aria-label="筛选产品">
+          <button data-filter="all" aria-pressed="true">全部</button><button data-filter="full" aria-pressed="false">表格无缺格</button><button data-filter="partial" aria-pressed="false">含缺格</button>
+        </div>
+      </div>
+      <nav id="products" aria-label="选择产品"></nav>
+    </aside>
+    <main id="workspace" tabindex="-1" aria-busy="true"><p class="loading">正在读取产品与试算条件…</p></main>
+  </div>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <form method="dialog"><button class="close" aria-label="关闭">×</button></form>
+    <div id="detail-body"></div>
+  </dialog>
+</body>
+</html>

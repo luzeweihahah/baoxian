@@ -1,3 +1,4 @@
+from baoxian_api.agent_runtime.numeric_table_model import iter_observations
 import hashlib
 from io import BytesIO
 from pathlib import Path
@@ -81,7 +82,7 @@ class NumericTableTests(unittest.TestCase):
             "row_axes": {"age": {"column": 0, "integer": True}},
         }]) for table_id in table_ids]
         base = normalize_numeric_tables(task, version_id=task.base_version_id, segments=segments)
-        inferred, original = base["observations"]
+        inferred, original = iter_observations(base)
         self.assertEqual((inferred["status"], inferred["raw"], inferred["value"]),
                          ("missing", None, None))
         self.assertEqual(inferred["source"], {
@@ -103,7 +104,7 @@ class NumericTableTests(unittest.TestCase):
         )
         self.assertEqual(task.read_table("continued", version_id=revised)["empty_cell_inference"],
                          continued["empty_cell_inference"])
-        repaired = normalize_numeric_tables(task, version_id=revised, segments=segments)["observations"][0]
+        repaired = next(iter_observations(normalize_numeric_tables(task, version_id=revised, segments=segments)))
         self.assertEqual(repaired["source"], source)
         self.assertEqual((repaired["status"], repaired["raw"], repaired["value"]), ("value", "12.50", "12.50"))
         self.assertNotIn("empty_cell_inference", repaired)
@@ -124,8 +125,8 @@ class NumericTableTests(unittest.TestCase):
         self.assertEqual(result["version_id"], task.base_version_id)
         self.assertEqual(result["document_type"], "cash_value")
         self.assertEqual(result["document_version_id"], "local-version")
-        self.assertEqual([o["value"] for o in result["observations"]], ["0", "0", "3491.50", "3638"])
-        observation = result["observations"][2]
+        self.assertEqual([o["value"] for o in list(iter_observations(result))], ["0", "0", "3491.50", "3638"])
+        observation = list(iter_observations(result))[2]
         self.assertEqual(observation["status"], "value")
         self.assertEqual(observation["raw"], " 3,491.50 ")
         self.assertEqual(observation["conditions"], {"policy_year": 2, "age": 34, "sex": "male"})
@@ -166,7 +167,7 @@ class NumericTableTests(unittest.TestCase):
                 "basis": 10000, "unit": "CNY",
             }),
         ])
-        observations = result["observations"]
+        observations = list(iter_observations(result))
         self.assertEqual(result["version_id"], selected)
         self.assertNotEqual(latest, selected)
         self.assertEqual(task.current_version_id, latest)
@@ -215,7 +216,7 @@ class NumericTableTests(unittest.TestCase):
             "candidates": ["female", "male"], "evidence": [conflict],
         }])
         self.assertEqual(result["status"], "partial")
-        first, second, third = result["observations"]
+        first, second, third = list(iter_observations(result))
         self.assertEqual(first["conditions"], {"age": 34, "sex": "female", "payment_years": 3})
         self.assertEqual(first["direction"], {"from": "annual_premium", "to": "sum_assured"})
         self.assertEqual(first["value"], "7542.5")
@@ -249,7 +250,7 @@ class NumericTableTests(unittest.TestCase):
                 "quantity": "annual_premium", "denominator": "sum_assured", "basis": 100, "unit": "CNY",
             }),
         ])
-        male, female = result["observations"]
+        male, female = list(iter_observations(result))
         self.assertEqual(female["conditions"], {"age": 35, "payment_years": 3, "sex": "female",
                                                 "rate_class": "b"})
         self.assertEqual(male["conditions"]["rate_class"], "a")
@@ -279,7 +280,7 @@ class NumericTableTests(unittest.TestCase):
             }], conditions={"sex": sex}, evidence=evidence)
             for sex, col in [("male", 1), ("female", 3)]
         ])
-        male, female = result["observations"]
+        male, female = list(iter_observations(result))
         self.assertEqual((male["value"], female["value"]), ("591", "590"))
         self.assertEqual((male["source"]["column"], female["source"]["column"]), (1, 3))
         self.assertEqual([o["conditions"]["sex"] for o in (male, female)], ["male", "female"])
@@ -290,7 +291,7 @@ class NumericTableTests(unittest.TestCase):
             "text": "Sex: male / Sex: female",
         }])
         self.assertEqual(len(result["physical_tables"]), 1)
-        for observation, scope, column in zip(result["observations"], result["segments"], [1, 3]):
+        for observation, scope, column in zip(list(iter_observations(result)), result["segments"], [1, 3]):
             region = scope["regions"][observation["region_index"]]
             self.assertEqual(region["columns"], [column, column + 1])
             self.assertEqual(scope["measure"], observation["measure"])
@@ -305,7 +306,7 @@ class NumericTableTests(unittest.TestCase):
         measure = {"quantity": "cash_value", "denominator": None, "basis": None, "unit": "CNY"}
         result = normalize_numeric_tables(task, version_id=task.base_version_id,
                                           segments=[segment("cash", [region], measure=measure)])
-        observation, = result["observations"]
+        observation, = list(iter_observations(result))
         self.assertEqual(observation["measure"], measure)
         self.assertEqual(observation["direction"], {"from": None, "to": "cash_value"})
         self.assertEqual(observation["value"], "42.00")
@@ -328,8 +329,8 @@ class NumericTableTests(unittest.TestCase):
                 "column_axes": {"age": {"row": 0, "integer": True}},
             }]),
         ])
-        self.assertEqual([o["value"] for o in result["observations"]], ["12.20", None, None])
-        self.assertEqual([o["raw"] for o in result["observations"]], ["１２．２０", "1,00", "0"])
+        self.assertEqual([o["value"] for o in list(iter_observations(result))], ["12.20", None, None])
+        self.assertEqual([o["raw"] for o in list(iter_observations(result))], ["１２．２０", "1,00", "0"])
         self.assertEqual([o["reason"] for o in result["unresolved"]], ["unreadable_value", "unbound_axis"])
         self.assertEqual(result["status"], "partial")
 
@@ -340,7 +341,7 @@ class NumericTableTests(unittest.TestCase):
         result = normalize_numeric_tables(task, version_id=task.base_version_id,
                                           segments=[], unresolved=[scope])
         self.assertEqual(result["status"], "partial")
-        self.assertEqual(result["observations"], [])
+        self.assertEqual(list(iter_observations(result)), [])
         self.assertEqual(result["segments"], [])
         self.assertEqual(result["physical_tables"][0]["table_id"], "rate")
         self.assertEqual(result["unresolved"][0]["candidates"], [100, 1000])

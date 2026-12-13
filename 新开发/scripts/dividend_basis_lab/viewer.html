@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>年度红利基准 · 交费期对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#173446;font:14px/1.6 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{max-width:1210px;margin:auto;padding:26px 30px 48px}header{display:flex;align-items:center;justify-content:space-between;margin-bottom:19px;gap:12px;flex-wrap:wrap}
+h1{font-size:27px;letter-spacing:.02em;margin:0}h2{font-size:18px;margin:0}small,.muted{font-size:13px;color:#526a78}button,input,select{font:inherit;color:inherit}
+nav{display:flex;padding:4px;border-radius:10px;background:#e3ebef}button{border:0;cursor:pointer;padding:7px 16px;border-radius:7px;background:none}button.active{background:#fff;box-shadow:0 1px 4px #17344616;font-weight:bold;color:#075f5d}
+.box{background:white;border:1px solid #d9e3e8;border-radius:13px;padding:19px 21px;margin-bottom:16px}
+#controls{display:grid;grid-template-columns:minmax(310px,3fr) .72fr .8fr 1.34fr 1.22fr;gap:13px;align-items:end}
+label{display:flex;flex-direction:column;gap:6px;color:#4c6471;font-size:13px}
+select,input{min-width:0;font-size:14px;background:#fcfdfe;border:1px solid #c6d5dd;padding:9px 8px;border-radius:6px;color:#173446;height:42px;width:100%}
+select:disabled{opacity:1;color:#536978;background:#f5f8fa}
+.row{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}
+#legend{display:flex;gap:13px;flex-wrap:wrap;margin:12px 0 3px}
+.swatch{display:inline-block;vertical-align:2px;background:var(--c);border-radius:4px;width:16px;height:4px;margin-right:5px}
+svg{display:block;width:100%;height:auto;min-height:175px;overflow:visible}
+#plot{margin:0 0 6px}#year{width:88px;height:35px}
+#annual{overflow:auto;max-height:445px;border:1px solid #e0e8ec;border-radius:8px;margin-top:14px}
+table{border-spacing:0;font-size:14px;width:100%;font-variant-numeric:tabular-nums}
+td,th{padding:9px 14px;text-align:right;white-space:nowrap;border-bottom:1px solid #e3ebee}thead th{background:#e9f1f5;position:sticky;top:0;z-index:1;font-size:13px;font-weight:600}
+td:first-child,th:first-child{text-align:left}tbody tr:nth-child(even){background:#f7fafb}
+tbody tr:hover, tr.selected td{background:#def3ef;color:#0a5b51}
+#annual tbody tr{cursor:pointer}
+#trace{line-height:1.9;font-size:13px;background:#f3f8f9;margin-top:15px;border-radius:8px;padding:12px 14px;overflow-wrap:anywhere}
+#method{margin:8px 0 1px}#checks p{max-width:960px}#summary{overflow:auto}
+#message{color:#9b3f05;font-weight:600}#message:empty{display:none}footer{color:#56717f;font-size:13px}
+[hidden]{display:none!important}#unit{font-size:13px;background:#e1f2ef;color:#0c675e;border-radius:15px;padding:4px 11px}
+@media(max-width:900px){main{padding:17px 12px}.box{padding:16px 12px}#controls{grid-template-columns:repeat(2,minmax(0,1fr))}#controls label:first-child{grid-column:1/-1}td,th{padding:8px 10px}h1{font-size:22px}}
+</style>
+<main>
+<header><div><h1>交费期与年度红利基准</h1><small>本地 Excel 研究版　·　16 款产品　·　2026-12-13</small></div>
+<nav><button id="showDetail" class="active">交费期对照</button><button id="showChecks">逐款验证</button></nav></header>
+<div id="detail">
+<div class="box" id="controls">
+<label>分红产品<select id="product"></select></label><label>性别<select id="sex"></select></label>
+<label>投保年龄<select id="age"></select></label><label><span id="scopeName">保险期间</span><select id="term"></select></label>
+<label>趸交或年交保费（元）<input id="premium" type="number" min="0.01" value="100000" step="0.01"></label>
+</div>
+<div id="message"></div>
+<div id="result">
+<section class="box"><div class="row"><h2 id="headline"></h2><span id="unit"></span></div>
+<div id="legend"></div><div id="plot"></div><div id="method" class="muted"></div></section>
+<section class="box">
+<div class="row"><div><h2>逐年基准表</h2><span class="muted">点击年度查看取数位置。各交费方案均使用相同的每期保费。</span></div><div>定位到第 <input id="year" aria-label="保单年度" type="number" min="1" step="1" value="1"> 年</div></div>
+<div id="annual"></div><div id="trace"></div>
+</section></div>
+</div>
+<section class="box" id="checks" hidden>
+<h2>工作簿重算与跨交费期验证</h2>
+<p id="count"></p>
+<div id="summary"></div>
+<p>原算法误差仅比较投保年龄、性别、保障期和保费相同而交费期变化的案例。隐藏中间交费期试验用同条件下其他交费期的年度值，比较单侧累计保费比例缩放与双侧插值。各表只计算有共同对照的年度，误差为绝对差之和除以实际金额绝对值之和。</p>
+<p>“—”表示没有符合条件的验证样本。完整底表可直接按键取值，缺表时的插值只用于误差分析。</p>
+</section>
+<footer>年末红利按 100% 演示情景计算，均为非保证利益。年交保费按每年同额处理，不含减保、退保、保单贷款和红利再投入。结果未接入正式试算。</footer>
+</main>
+<script type="application/json" id="payload">__DATA__</script>
+<script>
+'use strict'
+const data=JSON.parse(document.querySelector('#payload').textContent)
+const $=k=>document.getElementById(k)
+const num=x=>Number(x).toLocaleString('zh-CN',{maximumFractionDigits:2,minimumFractionDigits:2})
+const pct=x=>x==null?'—':x.toFixed(3)+'%'
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const opt=(id,rows,val,label=x=>x)=>{const e=$(id);e.replaceChildren(...rows.map(x=>new Option(label(x),x)));if(rows.map(String).includes(String(val)))e.value=val;e.disabled=rows.length===1}
+const title=p=>p===1?'趸交':p+' 年交'
+const color=['#00776e','#3866ac','#b15c20','#7248a0','#b23d64','#587719']
+let obj,lines=[],yrs=0
+const factor=(s,t)=>{
+ const raw=s[1][t]*Number($('premium').value)/10000
+ if(obj.digits==null)return raw
+ const k=10**obj.digits
+ return Math.round((raw+Number.EPSILON*Math.max(1,raw))*k)/k
+}
+const resetProduct=()=>{obj=data[$('product').value];opt('sex',Object.keys(obj.keys),obj.sex);resetSex(obj.age,obj.term)}
+function resetSex(age=$('age').value,term=$('term').value){const a=obj.keys[$('sex').value];opt('age',Object.keys(a),age);resetAge(term)}
+function resetAge(term=$('term').value){
+  const a=obj.keys[$('sex').value][$('age').value]
+  $('scopeName').textContent=obj.scope
+  opt('term',Object.keys(a),term,t=>obj.scope==='起领年龄'?t+' 岁':t==='105'?'至 105 岁':t==='终身'?t:t+' 年')
+  $('year').value=1
+  paint()
+}
+function paint(){
+ const amount=Number($('premium').value)
+ const ok=$('premium').checkValidity()&&amount>0&&Number.isFinite(amount)
+ $('result').hidden=!ok;$('message').textContent=ok?'':'请填写大于零的保费，最多保留两位小数。'
+ if(!ok)return
+ const a=obj.keys[$('sex').value][$('age').value][$('term').value]
+ lines=Object.entries(a).map(([p,v])=>[Number(p),v[0],v[1]])
+ yrs=Math.max(...lines.map(s=>s[1].length));$('year').max=yrs
+ const row=title
+ $('headline').textContent=obj.metric+'随保单年度变化'
+ $('unit').textContent=obj.metric.includes('保额')?'新增保额 · 元':'当年现金红利 · 元'
+ $('method').textContent=obj.note+(obj.digits==null?'':' 工作簿对年度金额保留 '+obj.digits+' 位小数。')
+ $('legend').innerHTML=lines.map(([p],i)=>'<span><i class="swatch" style="--c:'+color[i]+'"></i>'+row(p)+'</span>').join('')
+ const width=1040,height=250,low=207
+ const mx=Math.max(1,...lines.flatMap(s=>s[1].map((_,t)=>factor(s,t))))*1.03
+ const xx=i=>82+(width-109)*i/Math.max(1,yrs-1)
+ const yy=v=>low-(low-12)*v/mx
+ let svg='<svg viewBox="0 0 '+width+' '+height+'" aria-label="按交费期分组的年度红利折线图" role="img">'
+ for(let k=0;k<=4;k++){
+  const v=mx*k/4,y=yy(v)
+  svg+='<path stroke="#d8e4e8" d="M82 '+y+' H1015"/><text font-size="13" fill="#496578" text-anchor="end" x="75" y="'+(y+4)+'">'+(v>=10000?(v/10000).toFixed(1)+'万':Number(v.toFixed(2)))+'</text>'
+ }
+ const ticks=Array.from({length:Math.min(8,yrs)},(_,i)=>Math.round(i*(yrs-1)/(Math.min(8,yrs)-1)))
+ for(const n of ticks)svg+='<text text-anchor="middle" x="'+xx(n)+'" y="231" fill="#496578" font-size="13">'+(n+1)+' 年</text>'
+ lines.forEach((s,i)=>{
+  const pts=s[1].map((v,t)=>xx(t)+','+yy(factor(s,t))).join(' ')
+  svg+='<polyline fill="none" stroke="'+color[i]+'" stroke-width="2.4" stroke-linejoin="round" points="'+pts+'"/>'
+ })
+ svg+='<line id="cursor" y1="12" y2="207" stroke="#6a8896" stroke-dasharray="4 4"/></svg>'
+ $('plot').innerHTML=svg
+ $('plot').querySelector('svg').onclick=e=>{const r=e.currentTarget.getBoundingClientRect();locate(1+Math.round((((e.clientX-r.left)/r.width)*1040-82)/931*(yrs-1)),true)}
+ let html='<table><thead><tr><th>保单年度</th>'+lines.map(([p])=>'<th>'+row(p)+'</th>').join('')+'</tr></thead><tbody>'
+ for(let i=0;i<yrs;i++)html+='<tr data-i="'+(i+1)+'"><td>第 '+(i+1)+' 年</td>'+lines.map(s=>'<td>'+(s[1][i]==null?'—':num(factor(s,i)))+'</td>').join('')+'</tr>'
+ $('annual').innerHTML=html+'</tbody></table>'
+ locate(Number($('year').value),false)
+}
+function locate(y,move){
+ y=Math.max(1,Math.min(yrs,Math.round(Number(y)||1)))
+ $('year').value=y
+ const row=$('annual').querySelector('[data-i="'+y+'"]')
+ $('annual').querySelector('.selected')?.classList.remove('selected');row.classList.add('selected')
+ if(move)$('annual').scrollTop=Math.max(0,row.offsetTop-$('annual').querySelector('tbody').offsetTop-50)
+ const x=82+931*(y-1)/Math.max(1,yrs-1)
+ ;['x1','x2'].forEach(k=>$('cursor').setAttribute(k,x))
+ $('trace').innerHTML='<b>第 '+y+' 年 · 每万元保费的基准</b><br>'+lines.map(s=>title(s[0])+'　'+(s[1][y-1]==null?'—':Number(s[1][y-1].toFixed(6))+' 元　'+esc(s[2][y-1]))).join('<br>')+'<br><span class="muted">工作簿　'+esc(obj.source)+'<br>表序　'+esc(obj.sheet)+'</span>'
+}
+$('annual').onclick=e=>{const row=e.target.closest('[data-i]');if(row)locate(row.dataset.i,false)}
+$('year').onchange=e=>locate(e.target.value,true)
+$('age').onchange=()=>resetAge();$('sex').onchange=()=>resetSex();$('term').onchange=paint;$('premium').oninput=paint;$('product').onchange=resetProduct
+function tab(detail){$('detail').hidden=!detail;$('checks').hidden=detail;$('showDetail').classList.toggle('active',detail);$('showChecks').classList.toggle('active',!detail)}
+$('showDetail').onclick=()=>tab(true);$('showChecks').onclick=()=>tab(false)
+opt('product',Object.keys(data),'521',i=>data[i].name)
+resetProduct()
+$('count').textContent='__COUNT__'
+$('summary').innerHTML='<table><thead><tr><th>产品</th><th>组合</th><th>重算格</th><th>匹配格</th><th>原算法误差</th><th>隐藏期近邻误差</th><th>隐藏期插值误差</th></tr></thead><tbody>'+Object.entries(data).map(([i,p])=>'<tr><td>'+esc(p.name)+'</td><td>'+p.stats.axes+'</td><td>'+p.stats.n+'</td><td>'+p.stats.match+'</td><td>'+pct(p.stats.old)+'</td><td>'+pct(p.stats.near)+'</td><td>'+pct(p.stats.inter)+'</td></tr>').join('')+'</tbody></table>'
+</script></html>

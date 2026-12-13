@@ -1,0 +1,83 @@
+{
+  "schema": "data-completeness-snapshot-v1",
+  "snapshot_id": "controlled-completeness-v1",
+  "snapshot_kind": "controlled",
+  "companies": [
+    {
+      "archive": {
+        "company": {"id": 10, "name": "样本保险公司"},
+        "series": [
+          {
+            "key": "样本产品",
+            "versions": [
+              {
+                "product_id": 101,
+                "name": "样本产品",
+                "filing_number": "2024-A",
+                "identity_status": "confirmed",
+                "attachments": [
+                  {"type": "clause", "originals": [{"document_id": 301, "status": "current"}]},
+                  {"type": "prospectus", "officialResult": {"status": "not_provided"}},
+                  {"type": "rate_table", "officialResult": {"status": "disclosed_not_found"}},
+                  {"type": "cash_value_table", "originals": [{"document_id": 302, "status": "historical"}]}
+                ]
+              },
+              {
+                "product_id": 102,
+                "name": "样本产品",
+                "filing_number": null,
+                "identity_status": "pending_identity",
+                "identity_reason": "filing_missing",
+                "attachments": [
+                  {"type": "clause", "officialResult": {"status": "download_failed"}},
+                  {"type": "prospectus", "originals": [{"document_id": 303, "status": "current"}]},
+                  {"type": "rate_table", "officialResult": {"status": "attribution_pending"}}
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "coverage": {
+        "company_id": 10,
+        "product_id": null,
+        "scopes": [
+          {
+            "source": "official_catalog", "category": "product_catalog", "unit": "directory_row",
+            "scope": {"catalog_key": "sale", "sales_status": "on_sale", "parent": null},
+            "observed_count": 10, "declared_total": 12, "denominator_status": "declared", "status": "partial"
+          },
+          {
+            "source": "official_dividend_rates", "category": "dividend", "unit": "disclosure_cell",
+            "report_year": 2025, "scope": {"period_kind": "annual"}, "observed_count": 2,
+            "declared_total": null, "denominator_status": "unknown", "status": "observed",
+            "counts": {"stored": 1, "not_disclosed": 1},
+            "items": [
+              {"rate_kind": "cash", "status": "stored", "source_field_present": true},
+              {"rate_kind": "terminal", "status": "not_disclosed", "source_field_present": true}
+            ]
+          },
+          {
+            "source": "official_solvency_reports", "category": "solvency",
+            "unit": "report_version", "report_period": "2025-Q1",
+            "items": [
+              {"status": "stored", "current": false, "evidence": {"version": "original"}},
+              {"status": "stored", "current": true, "evidence": {"version": "corrected"}}
+            ]
+          }
+        ]
+      },
+      "material_assessments": [
+        {"product_id": 102, "category": "prospectus", "status": "parse_failed",
+         "evidence": {"document_id": 303, "reason": "invalid_pdf"}},
+        {"product_id": 102, "category": "cash_value_table", "status": "not_applicable",
+         "evidence": {"reason": "reviewed product version has no surrender value"}}
+      ],
+      "expected_solvency_periods": ["2025-Q1", "2025-Q2"],
+      "unmatched_official_versions": [
+        {"name": "未配对的官网版次", "association_record_id": null,
+         "source": {"url": "https://example.invalid", "catalog_key": "sale", "row_key": "official-3"}}
+      ]
+    }
+  ]
+}

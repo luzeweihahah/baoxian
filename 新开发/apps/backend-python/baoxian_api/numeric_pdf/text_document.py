@@ -13,6 +13,18 @@ from .validation import validate_layout
 PARSER_VERSION = 'document-content-v1'
 
 
+def _narrative_grid(table):
+    grid = serialize_grid(table)
+    if 'ocr' in table['extraction_method']:
+        grid['ocr_cell_evidence'] = [
+            {'row':cell['row_index'],'column':cell['column_index'],
+             'source_block_ids':cell.get('source_block_ids',[]),
+             'confidence':cell.get('extraction_confidence')}
+            for cell in table['cells'] if cell.get('source_block_ids')
+        ]
+    return grid
+
+
 def parse_text_document(body, document_id, document_type, expected_digest):
     digest = sha256(body).hexdigest()
     if digest != expected_digest:
@@ -38,7 +50,7 @@ def parse_text_document(body, document_id, document_type, expected_digest):
         'source_sha256': digest,
         'parse_key': parse_key,
         'review_reasons': sorted(warnings),
-        'tables': [serialize_grid(table) for table in extracted['tables']],
+        'tables': [_narrative_grid(table) for table in extracted['tables']],
     }
     unread = sum(page['status'] in ('failed', 'needs_ocr', 'not_processed_limit') for page in layout['pages'])
     if unread == layout['page_count']:

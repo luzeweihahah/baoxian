@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "source_kind": "controlled_contract_example",
+  "template_ref": "death.max_scaled_paid_premium_or_cash@1",
+  "content_sha256": "9c2c6b08b1e2da85c1f5582b73e05bb9f6811ed196522435fc3205db17efa1f8",
+  "cases": [
+    {
+      "id": "synthetic-product-101",
+      "product_id": 101,
+      "edition": "synthetic-2026",
+      "release": "tf01-contract-preview-v1",
+      "params": {"ratio": "1.60"},
+      "inputs": {"eligible": true, "paid_premium": "100", "event_cash": "120"},
+      "expected": {"status": "calculated", "amount": "160.00", "branch_id": "eligible"},
+      "evidence_locator": "test_formula_templates.py:evidence (controlled test-clause)"
+    },
+    {
+      "id": "synthetic-product-202",
+      "product_id": 202,
+      "edition": "synthetic-2026",
+      "release": "tf01-contract-preview-v1",
+      "params": {"ratio": "1.10"},
+      "inputs": {"eligible": true, "paid_premium": "100", "event_cash": "120"},
+      "expected": {"status": "calculated", "amount": "120.00", "branch_id": "eligible"},
+      "evidence_locator": "test_formula_templates.py:evidence (controlled test-clause)"
+    }
+  ]
+}

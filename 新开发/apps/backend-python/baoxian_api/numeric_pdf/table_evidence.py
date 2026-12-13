@@ -1,5 +1,6 @@
 """Physical evidence only: retain grid gaps, numeric fragments and nearby words."""
 from collections import defaultdict
+from bisect import bisect_right
 from statistics import median
 import re
 from pdfplumber.utils import extract_text
@@ -9,6 +10,12 @@ from .tables import GlyphIndex,make_table,NUMERIC
 from .text_geometry import text_tolerances
 
 POLICY='physical-table-evidence-v1'
+def preserve_identity(original, rebuilt):
+ rebuilt['table_id']=original['table_id']
+ for index,cell in enumerate(rebuilt['cells']):
+  if 'cell_id' in cell:cell['cell_id']=stable_hash([original['table_id'],index])
+ return rebuilt
+
 def centre(w):return ((w['x0']+w['x1'])/2,(w['top']+w['bottom'])/2)
 def inside(w,b):
  x,y=centre(w);return b[0]<=x<b[2] and b[1]<=y<b[3]
@@ -53,13 +60,48 @@ def recover_coarse_grid(table,words,matrix,parse_key,ordinal):
   for col,values in columns.items():cells.append({'bbox':[xs[col],ys[ri],xs[col+1],ys[ri+1]],'text':' '.join(values)})
  return make_table(b,cells,table['page_number'],matrix,parse_key,ordinal,'text_aligned_coarse_grid')
 
+def recover_age_matrix_fragment(rows, page_number, matrix, parse_key, ordinal):
+    """Recover a local matrix only when its own age and year axes are observed."""
+    head, *body = rows
+    if (len(head) < 9 or len(body) < 4
+            or not re.fullmatch(r'保单年度(?:末)?(?:[/\\]投保年龄)?', head[0]['text'])
+            or not head[1]['text'].isdigit()):
+        return None
+    first_age = int(head[1]['text'])
+    if first_age not in (0, 1) or any(w['text'] != str(i) for i, w in enumerate(head[1:], first_age)):
+        return None
+    if any(len(row) != len(head) or row[0]['text'] != str(year) for year, row in enumerate(body, 1)):
+        # A ragged matrix can continue under a different condition on the next
+        # page. Retain such fragments until scope and blank cells are verified.
+        return None
+    centers = [centre(word)[0] for word in head]
+    if any(a >= b for a, b in zip(centers, centers[1:])):
+        return None
+    xs = [min(row[0]['x0'] for row in rows), *((a+b)/2 for a,b in zip(centers, centers[1:])),
+          max(word['x1'] for row in rows for word in row)]
+    tops = [min(w['top'] for w in row) for row in rows]
+    bottoms = [max(w['bottom'] for w in row) for row in rows]
+    if any(a >= b for a,b in zip(bottoms, tops[1:])):
+        return None
+    ys = [tops[0], *((a+b)/2 for a,b in zip(bottoms, tops[1:])), bottoms[-1]]
+    cells = []
+    for r, row in enumerate(rows):
+        slots = {bisect_right(xs, centre(w)[0])-1: w['text'] for w in row}
+        if (len(slots) != len(row) or min(slots) != 0 or max(slots) >= len(head)
+                or (r and any(not NUMERIC.fullmatch(v) and v not in ('-', '－', '—') for v in slots.values()))):
+            return None
+        cells.extend({'bbox': [xs[c], ys[r], xs[c+1], ys[r+1]], 'text': value} for c, value in slots.items())
+    return make_table([xs[0], ys[0], xs[-1], ys[-1]], cells, page_number, matrix, parse_key, ordinal,
+                      'native_explicit_age_axis')
+
+
 def capture(page,tables,matrix,parse_key,rejected=(), *, compact=False):
  """No product knowledge, inherited headings or semantic continuation decisions."""
  xt,yt=text_tolerances(page);words=page.extract_words(x_tolerance=xt,y_tolerance=yt)
  glyphs=GlyphIndex(page.chars);fixed=[]
  for ordinal,t in enumerate(tables):
   recovered=recover_coarse_grid(t,words,matrix,parse_key,ordinal)
-  if recovered:t=recovered
+  if recovered:t=preserve_identity(t,recovered)
   cells=t['cells'];xs=sorted(set(round(v,3) for c in cells for v in (c['native_bounding_box'][0],c['native_bounding_box'][2])));ys=sorted(set(round(v,3) for c in cells for v in (c['native_bounding_box'][1],c['native_bounding_box'][3])))
   occupied={(r,k) for c in cells for r in range(c['row_index'],c['row_index']+c.get('row_span',1)) for k in range(c['column_index'],c['column_index']+c.get('column_span',1))};extra=[]
   if len(xs)==t['column_count']+1 and len(ys)==t['row_count']+1:
@@ -71,6 +113,7 @@ def capture(page,tables,matrix,parse_key,rejected=(), *, compact=False):
   if extra:
    original=[{'bbox':c['native_bounding_box'],'text':c['raw_text']} for c in cells]
    new=make_table(t['native_bounding_box'],original+extra,page.page_number,matrix,parse_key,ordinal,t['extraction_method'])
+   new=preserve_identity(t,new)
    new['physical_recovery']={'method':'existing_grid_gap_with_source_glyphs','cells_added':len(extra)};t=new
   fixed.append(t)
  outside=[w for w in words if not any(inside(w,t['native_bounding_box']) for t in fixed)]
@@ -83,6 +126,10 @@ def capture(page,tables,matrix,parse_key,rejected=(), *, compact=False):
   else:groups[-1].append(row)
  for group in groups:
   if len(group)==1 and len(group[0])<3:continue
+  recovered = recover_age_matrix_fragment(group, page.page_number, matrix, parse_key, len(fixed))
+  if recovered:
+   fixed.append(recovered)
+   continue
   tokens=[{'text':w['text'],'native_bounding_box':[w['x0'],w['top'],w['x1'],w['bottom']],'row_index':ri} for ri,row in enumerate(group) for w in row]
   box=[min(w['x0'] for row in group for w in row),min(w['top'] for row in group for w in row),max(w['x1'] for row in group for w in row),max(w['bottom'] for row in group for w in row)]
   tid=stable_hash([POLICY,parse_key,page.page_number,tokens])

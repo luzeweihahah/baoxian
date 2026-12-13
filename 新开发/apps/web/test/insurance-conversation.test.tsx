@@ -65,6 +65,51 @@ it('独立对话页使用自己的标签标题并遮住本机访问令牌', () =
   expect(sessionStorage.getItem('baoxian.token')).toBe('management');
 });
 
+it('AC-03 从完成回执及恢复历史展示实际假设、净额、分支、来源和严格模式缺项', async () => {
+  const normal = {
+    status: 'calculated', amount: '12400.00', branch_id: 'covered_death', missing_inputs: [],
+    used_assumptions: {contract_in_force: {description: '假设合同在给付时点有效'}},
+  };
+  const strict = {
+    status: 'missing_input', amount: null, branch_id: 'covered_death',
+    missing_inputs: ['contract_in_force'], used_assumptions: {},
+  };
+  const turns: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (!init?.body) return Response.json({conversation_id: sessionId, product_id: 4, turns});
+    const input = JSON.parse(String(init.body));
+    const mode = turns.length === 0 ? 'normal' : 'strict';
+    const settlement = mode === 'normal' ? normal : strict;
+    const turn = receipt(input, {product_id: 4, answer: '请见计算结果', benefit_result: {
+      product_id: 4, mode, assumption_version: mode === 'normal' ? 'normal-benefit-v1' : null,
+      groups: [{group_key: 'death_settlement', settlement, components: [{
+        ...settlement, result_key: 'death', source: {document_id: 7, formula_id: 9, title: '身故保险金',
+          evidence: [{page: 2, document_id: 7, quote: '身故给付条款'}]},
+      }]}], dependencies: {},
+    }});
+    turns.push(turn);
+    return Response.json(turn);
+  }));
+  openConversation();
+  ask('按正常情景试算身故给付');
+  const result = await screen.findByRole('region', {name: '合同给付结果'});
+  const settlement = within(within(result).getByRole('group', {name: '结算'}));
+  expect(settlement.getByText('12400.00 元')).toBeTruthy();
+  expect(settlement.getByText('假设合同在给付时点有效')).toBeTruthy();
+  expect(settlement.getByText(/covered_death/)).toBeTruthy();
+  expect(within(result).getByText(/条款来源 文档 #7 · 第 2 页/)).toBeTruthy();
+  ask('改按已核事实核算，不使用假设');
+  await screen.findByText('严格核算');
+  await act(async () => restore());
+  await screen.findByRole('button', {name: '刷新会话'});
+  const [first, second] = screen.getAllByRole('region', {name: '合同给付结果'});
+  expect(within(within(first).getByRole('group', {name: '结算'})).getByText('12400.00 元')).toBeTruthy();
+  const strictSettlement = within(within(second).getByRole('group', {name: '结算'}));
+  expect(strictSettlement.getByText(/待补或核实.*合同是否有效/)).toBeTruthy();
+  expect(strictSettlement.getByText(/待核分支.*covered_death/)).toBeTruthy();
+  expect(within(second).queryByText('12400.00 元')).toBeNull();
+});
+
 it('AC-01 从独立入口搜索候选并明确选择同名版本，选定后收起候选', async () => {
   const send = vi.fn((input: Request) => {
     if (!input.product_id) return receipt(input, {answer: '请选择一个版本', candidates});

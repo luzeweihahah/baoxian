@@ -1,0 +1,4 @@
+interface:
+  display_name: "保险完整利益演示"
+  short_description: "接入利益演示，追踪单列公式和缺项，复核交费、红利与换版影响"
+  default_prompt: "使用 $insurance-illustration 按指定产品和案例追踪出表结果，核对交费、红利方式与直接公式来源。若涉及资料换版，分开报告来源变化、试算差异与实际发布状态。"

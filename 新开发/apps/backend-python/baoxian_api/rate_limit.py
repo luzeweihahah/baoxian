@@ -1,11 +1,11 @@
 import asyncio
-import time
 
 
 ACQUIRE_SCRIPT = '''
 local key = KEYS[1]
-local now = tonumber(ARGV[1])
-local interval = tonumber(ARGV[2])
+local stamp = redis.call('TIME')
+local now = tonumber(stamp[1]) * 1000 + math.floor(tonumber(stamp[2]) / 1000)
+local interval = tonumber(ARGV[1])
 local last = redis.call('GET', key)
 if last then
   local elapsed = now - tonumber(last)
@@ -21,8 +21,10 @@ class RedisDomainRateLimiter:
         self.client = client
 
     async def wait(self, host, interval_ms):
+        if interval_ms <= 0:
+            return
         while True:
-            delay = int(await self.client.eval(ACQUIRE_SCRIPT, 1, 'rate:domain:' + host, int(time.time() * 1000), max(0, interval_ms)))
+            delay = int(await self.client.eval(ACQUIRE_SCRIPT, 1, 'rate:domain:' + host, interval_ms))
             if delay <= 0:
                 return
             await asyncio.sleep(min(delay, 250) / 1000)

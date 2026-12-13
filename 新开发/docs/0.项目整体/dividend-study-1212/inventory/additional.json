@@ -1,0 +1,976 @@
+{
+  "33db6fd9ce": {
+    "name": "NEW——鸿享金生2.0产品计算器.xlsx",
+    "metric": "annual paid-up face increment from cumulative",
+    "cache_check": {
+      "cached": 65,
+      "max_error": 0.0
+    },
+    "cases": 683,
+    "terms": [
+      1,
+      3,
+      5,
+      10,
+      20
+    ],
+    "source_rows": 48681,
+    "from_five": {
+      "1": {
+        "cases": 138,
+        "metrics": {
+          "all": {
+            "premium": {
+              "n": 9794,
+              "wape": 4.71694,
+              "mae": 65.74,
+              "worst": 125.4
+            },
+            "sa_progress": {
+              "n": 9794,
+              "wape": 1.95049,
+              "mae": 27.184,
+              "worst": 53.568
+            },
+            "cv_at_cutoff": {
+              "n": 9794,
+              "wape": 70.93103,
+              "mae": 988.563,
+              "worst": 3996.149
+            }
+          },
+          "both_paying": {
+            "premium": {
+              "n": 138,
+              "wape": 4.0573,
+              "mae": 37.007,
+              "worst": 50.0
+            },
+            "sa_progress": {
+              "n": 138,
+              "wape": 1.27885,
+              "mae": 11.665,
+              "worst": 23.381
+            },
+            "cv_at_cutoff": {
+              "n": 138,
+              "wape": 102.58826,
+              "mae": 935.724,
+              "worst": 970.429
+            }
+          },
+          "transition": {
+            "premium": {
+              "n": 552,
+              "wape": 3.52661,
+              "mae": 33.006,
+              "worst": 77.8
+            },
+            "sa_progress": {
+              "n": 552,
+              "wape": 0.90924,
+              "mae": 8.51,
+              "worst": 19.839
+            },
+            "cv_at_cutoff": {
+              "n": 552,
+              "wape": 142.79184,
+              "mae": 1336.394,
+              "worst": 3996.149
+            }
+          },
+          "paid": {
+            "premium": {
+              "n": 9104,
+              "wape": 4.7706,
+              "mae": 68.16,
+              "worst": 125.4
+            },
+            "sa_progress": {
+              "n": 9104,
+              "wape": 1.99835,
+              "mae": 28.551,
+              "worst": 53.568
+            },
+            "cv_at_cutoff": {
+              "n": 9104,
+              "wape": 67.77056,
+              "mae": 968.274,
+              "worst": 2802.616
+            },
+            "one_point": {
+              "n": 9104,
+              "wape": 0.03416,
+              "mae": 0.488,
+              "worst": 7.958
+            }
+          },
+          "post_comparable": {
+            "premium": {
+              "n": 8966,
+              "wape": 4.76954,
+              "mae": 68.489,
+              "worst": 125.4
+            },
+            "sa_progress": {
+              "n": 8966,
+              "wape": 1.9984,
+              "mae": 28.696,
+              "worst": 53.568
+            },
+            "one_point": {
+              "n": 8966,
+              "wape": 0.03421,
+              "mae": 0.491,
+              "worst": 7.958
+            },
+            "post_anchor": {
+              "n": 8966,
+              "wape": 0.03361,
+              "mae": 0.483,
+              "worst": 8.618
+            }
+          }
+        }
+      },
+      "3": {
+        "cases": 138,
+        "metrics": {
+          "all": {
+            "premium": {
+              "n": 9794,
+              "wape": 2.08472,
+              "mae": 84.017,
+              "worst": 164.2
+            },
+            "sa_progress": {
+              "n": 9794,
+              "wape": 0.98228,
+              "mae": 39.587,
+              "worst": 76.912
+            },
+            "cv_at_cutoff": {
+              "n": 9794,
+              "wape": 70.18603,
+              "mae": 2828.599,
+              "worst": 8353.257
+            }
+          },
+          "both_paying": {
+            "premium": {
+              "n": 414,
+              "wape": 0.36799,
+              "mae": 6.594,
+              "worst": 46.0
+            },
+            "sa_progress": {
+              "n": 414,
+              "wape": 1.38767,
+              "mae": 24.866,
+              "worst": 41.776
+            },
+            "cv_at_cutoff": {
+              "n": 414,
+              "wape": 73.43079,
+              "mae": 1315.844,
+              "worst": 5852.859
+            }
+          },
+          "transition": {
+            "premium": {
+              "n": 276,
+              "wape": 1.63865,
+              "mae": 45.194,
+              "worst": 100.4
+            },
+            "sa_progress": {
+              "n": 276,
+              "wape": 0.54731,
+              "mae": 15.095,
+              "worst": 28.259
+            },
+            "cv_at_cutoff": {
+              "n": 276,
+              "wape": 92.65857,
+              "mae": 2555.51,
+              "worst": 7996.058
+            }
+          },
+          "paid": {
+            "premium": {
+              "n": 9104,
+              "wape": 2.1272,
+              "mae": 88.715,
+              "worst": 164.2
+            },
+            "sa_progress": {
+              "n": 9104,
+              "wape": 0.98307,
+              "mae": 40.999,
+              "worst": 76.912
+            },
+            "cv_at_cutoff": {
+              "n": 9104,
+              "wape": 69.67209,
+              "mae": 2905.67,
+              "worst": 8353.257
+            },
+            "one_point": {
+              "n": 9104,
+              "wape": 0.01322,
+              "mae": 0.551,
+              "worst": 13.923
+            }
+          },
+          "post_comparable": {
+            "premium": {
+              "n": 8966,
+              "wape": 2.12677,
+              "mae": 89.145,
+              "worst": 164.2
+            },
+            "sa_progress": {
+              "n": 8966,
+              "wape": 0.98307,
+              "mae": 41.206,
+              "worst": 76.912
+            },
+            "one_point": {
+              "n": 8966,
+              "wape": 0.01322,
+              "mae": 0.554,
+              "worst": 13.923
+            },
+            "post_anchor": {
+              "n": 8966,
+              "wape": 0.01365,
+              "mae": 0.572,
+              "worst": 14.067
+            }
+          }
+        }
+      },
+      "10": {
+        "cases": 134,
+        "metrics": {
+          "all": {
+            "premium": {
+              "n": 9644,
+              "wape": 7.94577,
+              "mae": 940.166,
+              "worst": 1980.0
+            },
+            "sa_progress": {
+              "n": 9644,
+              "wape": 2.41881,
+              "mae": 286.201,
+              "worst": 575.001
+            },
+            "cv_at_cutoff": {
+              "n": 9644,
+              "wape": 37.38453,
+              "mae": 4423.444,
+              "worst": 11697.508
+            }
+          },
+          "both_paying": {
+            "premium": {
+              "n": 670,
+              "wape": 1.00388,
+              "mae": 26.961,
+              "worst": 408.0
+            },
+            "sa_progress": {
+              "n": 670,
+              "wape": 4.63708,
+              "mae": 124.538,
+              "worst": 236.881
+            },
+            "cv_at_cutoff": {
+              "n": 670,
+              "wape": 45.89379,
+              "mae": 1232.574,
+              "worst": 3086.698
+            }
+          },
+          "transition": {
+            "premium": {
+              "n": 670,
+              "wape": 5.93337,
+              "mae": 420.047,
+              "worst": 1512.0
+            },
+            "sa_progress": {
+              "n": 670,
+              "wape": 1.63954,
+              "mae": 116.07,
+              "worst": 218.432
+            },
+            "cv_at_cutoff": {
+              "n": 670,
+              "wape": 49.81779,
+              "mae": 3526.802,
+              "worst": 6210.918
+            }
+          },
+          "paid": {
+            "premium": {
+              "n": 8304,
+              "wape": 8.15063,
+              "mae": 1055.813,
+              "worst": 1980.0
+            },
+            "sa_progress": {
+              "n": 8304,
+              "wape": 2.41607,
+              "mae": 312.971,
+              "worst": 575.001
+            },
+            "cv_at_cutoff": {
+              "n": 8304,
+              "wape": 36.69394,
+              "mae": 4753.241,
+              "worst": 11697.508
+            },
+            "one_point": {
+              "n": 8304,
+              "wape": 0.01849,
+              "mae": 2.395,
+              "worst": 101.725
+            }
+          },
+          "post_comparable": {
+            "premium": {
+              "n": 8170,
+              "wape": 8.14748,
+              "mae": 1060.832,
+              "worst": 1980.0
+            },
+            "sa_progress": {
+              "n": 8170,
+              "wape": 2.4163,
+              "mae": 314.611,
+              "worst": 575.001
+            },
+            "one_point": {
+              "n": 8170,
+              "wape": 0.01858,
+              "mae": 2.42,
+              "worst": 101.725
+            },
+            "post_anchor": {
+              "n": 8170,
+              "wape": 0.01958,
+              "mae": 2.55,
+              "worst": 98.521
+            }
+          }
+        }
+      },
+      "20": {
+        "cases": 128,
+        "metrics": {
+          "all": {
+            "premium": {
+              "n": 9404,
+              "wape": 21.96179,
+              "mae": 4398.584,
+              "worst": 9476.0
+            },
+            "sa_progress": {
+              "n": 9404,
+              "wape": 6.9081,
+              "mae": 1383.578,
+              "worst": 2964.907
+            },
+            "cv_at_cutoff": {
+              "n": 9404,
+              "wape": 10.11918,
+              "mae": 2026.705,
+              "worst": 8247.545
+            }
+          },
+          "both_paying": {
+            "premium": {
+              "n": 640,
+              "wape": 1.2857,
+              "mae": 35.325,
+              "worst": 497.0
+            },
+            "sa_progress": {
+              "n": 640,
+              "wape": 14.45841,
+              "mae": 397.248,
+              "worst": 977.245
+            },
+            "cv_at_cutoff": {
+              "n": 640,
+              "wape": 58.99094,
+              "mae": 1620.79,
+              "worst": 3349.419
+            }
+          },
+          "transition": {
+            "premium": {
+              "n": 1920,
+              "wape": 14.436,
+              "mae": 1642.674,
+              "worst": 7157.0
+            },
+            "sa_progress": {
+              "n": 1920,
+              "wape": 4.97871,
+              "mae": 566.528,
+              "worst": 1242.165
+            },
+            "cv_at_cutoff": {
+              "n": 1920,
+              "wape": 26.11864,
+              "mae": 2972.042,
+              "worst": 8247.545
+            }
+          },
+          "paid": {
+            "premium": {
+              "n": 6844,
+              "wape": 23.18055,
+              "mae": 5579.741,
+              "worst": 9476.0
+            },
+            "sa_progress": {
+              "n": 6844,
+              "wape": 7.08338,
+              "mae": 1705.026,
+              "worst": 2964.907
+            },
+            "cv_at_cutoff": {
+              "n": 6844,
+              "wape": 7.4757,
+              "mae": 1799.461,
+              "worst": 4973.332
+            },
+            "one_point": {
+              "n": 6844,
+              "wape": 0.05987,
+              "mae": 14.411,
+              "worst": 182.881
+            }
+          },
+          "post_comparable": {
+            "premium": {
+              "n": 6716,
+              "wape": 23.17403,
+              "mae": 5608.066,
+              "worst": 9476.0
+            },
+            "sa_progress": {
+              "n": 6716,
+              "wape": 7.08564,
+              "mae": 1714.71,
+              "worst": 2964.907
+            },
+            "one_point": {
+              "n": 6716,
+              "wape": 0.06054,
+              "mae": 14.651,
+              "worst": 182.881
+            },
+            "post_anchor": {
+              "n": 6716,
+              "wape": 0.05919,
+              "mae": 14.325,
+              "worst": 187.641
+            }
+          }
+        }
+      }
+    }
+  },
+  "09906bf970": {
+    "name": "NEW——鸿赢金生2.0产品计算器（0208版）.xlsx",
+    "metric": "annual cash dividend",
+    "cache_check": {
+      "cached": 55,
+      "max_error": 0.0
+    },
+    "cases": 674,
+    "terms": [
+      1,
+      3,
+      5,
+      10,
+      20
+    ],
+    "source_rows": 48367,
+    "from_five": {
+      "1": {
+        "cases": 136,
+        "metrics": {
+          "all": {
+            "premium": {
+              "n": 9723,
+              "wape": 2.77467,
+              "mae": 62.243,
+              "worst": 203.0
+            },
+            "sa_progress": {
+              "n": 9723,
+              "wape": 0.06471,
+              "mae": 1.452,
+              "worst": 52.654
+            },
+            "cv_at_cutoff": {
+              "n": 9723,
+              "wape": 76.38351,
+              "mae": 1713.484,
+              "worst": 8021.379
+            }
+          },
+          "both_paying": {
+            "premium": {
+              "n": 136,
+              "wape": 4.09277,
+              "mae": 38.603,
+              "worst": 48.0
+            },
+            "sa_progress": {
+              "n": 136,
+              "wape": 1.37412,
+              "mae": 12.961,
+              "worst": 27.852
+            },
+            "cv_at_cutoff": {
+              "n": 136,
+              "wape": 102.44345,
+              "mae": 966.245,
+              "worst": 1041.954
+            }
+          },
+          "transition": {
+            "premium": {
+              "n": 544,
+              "wape": 1.95617,
+              "mae": 19.339,
+              "worst": 28.2
+            },
+            "sa_progress": {
+              "n": 544,
+              "wape": 0.97885,
+              "mae": 9.677,
+              "worst": 52.654
+            },
+            "cv_at_cutoff": {
+              "n": 544,
+              "wape": 146.83356,
+              "mae": 1451.593,
+              "worst": 4275.626
+            }
+          },
+          "paid": {
+            "premium": {
+              "n": 9043,
+              "wape": 2.78749,
+              "mae": 65.18,
+              "worst": 203.0
+            },
+            "sa_progress": {
+              "n": 9043,
+              "wape": 0.03351,
+              "mae": 0.784,
+              "worst": 48.128
+            },
+            "cv_at_cutoff": {
+              "n": 9043,
+              "wape": 74.43363,
+              "mae": 1740.477,
+              "worst": 8021.379
+            },
+            "one_point": {
+              "n": 9043,
+              "wape": 0.1625,
+              "mae": 3.8,
+              "worst": 80.469
+            }
+          },
+          "post_comparable": {
+            "premium": {
+              "n": 8907,
+              "wape": 2.78902,
+              "mae": 65.77,
+              "worst": 203.0
+            },
+            "sa_progress": {
+              "n": 8907,
+              "wape": 0.03132,
+              "mae": 0.739,
+              "worst": 48.128
+            },
+            "one_point": {
+              "n": 8907,
+              "wape": 0.16334,
+              "mae": 3.852,
+              "worst": 80.469
+            },
+            "post_anchor": {
+              "n": 8907,
+              "wape": 0.14834,
+              "mae": 3.498,
+              "worst": 79.455
+            }
+          }
+        }
+      },
+      "3": {
+        "cases": 136,
+        "metrics": {
+          "all": {
+            "premium": {
+              "n": 9723,
+              "wape": 1.01418,
+              "mae": 66.639,
+              "worst": 224.0
+            },
+            "sa_progress": {
+              "n": 9723,
+              "wape": 0.03439,
+              "mae": 2.259,
+              "worst": 67.281
+            },
+            "cv_at_cutoff": {
+              "n": 9723,
+              "wape": 74.78659,
+              "mae": 4914.026,
+              "worst": 23646.806
+            }
+          },
+          "both_paying": {
+            "premium": {
+              "n": 408,
+              "wape": 0.31023,
+              "mae": 5.863,
+              "worst": 9.0
+            },
+            "sa_progress": {
+              "n": 408,
+              "wape": 1.34364,
+              "mae": 25.392,
+              "worst": 67.281
+            },
+            "cv_at_cutoff": {
+              "n": 408,
+              "wape": 73.95298,
+              "mae": 1397.568,
+              "worst": 6139.977
+            }
+          },
+          "transition": {
+            "premium": {
+              "n": 272,
+              "wape": 0.63174,
+              "mae": 18.777,
+              "worst": 31.4
+            },
+            "sa_progress": {
+              "n": 272,
+              "wape": 0.4355,
+              "mae": 12.944,
+              "worst": 62.529
+            },
+            "cv_at_cutoff": {
+              "n": 272,
+              "wape": 94.63093,
+              "mae": 2812.612,
+              "worst": 8530.353
+            }
+          },
+          "paid": {
+            "premium": {
+              "n": 9043,
+              "wape": 1.02785,
+              "mae": 70.821,
+              "worst": 224.0
+            },
+            "sa_progress": {
+              "n": 9043,
+              "wape": 0.01298,
+              "mae": 0.894,
+              "worst": 51.69
+            },
+            "cv_at_cutoff": {
+              "n": 9043,
+              "wape": 74.53943,
+              "mae": 5135.889,
+              "worst": 23646.806
+            },
+            "one_point": {
+              "n": 9043,
+              "wape": 0.05761,
+              "mae": 3.969,
+              "worst": 85.873
+            }
+          },
+          "post_comparable": {
+            "premium": {
+              "n": 8907,
+              "wape": 1.02853,
+              "mae": 71.469,
+              "worst": 224.0
+            },
+            "sa_progress": {
+              "n": 8907,
+              "wape": 0.01215,
+              "mae": 0.844,
+              "worst": 51.69
+            },
+            "one_point": {
+              "n": 8907,
+              "wape": 0.05791,
+              "mae": 4.024,
+              "worst": 85.873
+            },
+            "post_anchor": {
+              "n": 8907,
+              "wape": 0.05688,
+              "mae": 3.952,
+              "worst": 85.487
+            }
+          }
+        }
+      },
+      "10": {
+        "cases": 134,
+        "metrics": {
+          "all": {
+            "premium": {
+              "n": 9644,
+              "wape": 4.80952,
+              "mae": 976.497,
+              "worst": 3283.0
+            },
+            "sa_progress": {
+              "n": 9644,
+              "wape": 0.14455,
+              "mae": 29.348,
+              "worst": 841.734
+            },
+            "cv_at_cutoff": {
+              "n": 9644,
+              "wape": 39.74711,
+              "mae": 8070.021,
+              "worst": 34613.712
+            }
+          },
+          "both_paying": {
+            "premium": {
+              "n": 670,
+              "wape": 0.32959,
+              "mae": 9.563,
+              "worst": 26.0
+            },
+            "sa_progress": {
+              "n": 670,
+              "wape": 4.67763,
+              "mae": 135.715,
+              "worst": 552.696
+            },
+            "cv_at_cutoff": {
+              "n": 670,
+              "wape": 45.95368,
+              "mae": 1333.278,
+              "worst": 3349.153
+            }
+          },
+          "transition": {
+            "premium": {
+              "n": 670,
+              "wape": 2.99151,
+              "mae": 244.641,
+              "worst": 498.0
+            },
+            "sa_progress": {
+              "n": 670,
+              "wape": 2.09277,
+              "mae": 171.144,
+              "worst": 841.734
+            },
+            "cv_at_cutoff": {
+              "n": 670,
+              "wape": 50.79075,
+              "mae": 4153.601,
+              "worst": 7179.837
+            }
+          },
+          "paid": {
+            "premium": {
+              "n": 8304,
+              "wape": 4.90863,
+              "mae": 1113.563,
+              "worst": 3283.0
+            },
+            "sa_progress": {
+              "n": 8304,
+              "wape": 0.04111,
+              "mae": 9.326,
+              "worst": 838.991
+            },
+            "cv_at_cutoff": {
+              "n": 8304,
+              "wape": 39.36186,
+              "mae": 8929.56,
+              "worst": 34613.712
+            },
+            "one_point": {
+              "n": 8304,
+              "wape": 0.26713,
+              "mae": 60.601,
+              "worst": 1351.33
+            }
+          },
+          "post_comparable": {
+            "premium": {
+              "n": 8170,
+              "wape": 4.91161,
+              "mae": 1123.974,
+              "worst": 3283.0
+            },
+            "sa_progress": {
+              "n": 8170,
+              "wape": 0.03656,
+              "mae": 8.366,
+              "worst": 833.247
+            },
+            "one_point": {
+              "n": 8170,
+              "wape": 0.26895,
+              "mae": 61.547,
+              "worst": 1351.33
+            },
+            "post_anchor": {
+              "n": 8170,
+              "wape": 0.25765,
+              "mae": 58.961,
+              "worst": 1329.125
+            }
+          }
+        }
+      },
+      "20": {
+        "cases": 128,
+        "metrics": {
+          "all": {
+            "premium": {
+              "n": 9404,
+              "wape": 13.35771,
+              "mae": 4895.703,
+              "worst": 17281.0
+            },
+            "sa_progress": {
+              "n": 9404,
+              "wape": 0.53638,
+              "mae": 196.589,
+              "worst": 2547.843
+            },
+            "cv_at_cutoff": {
+              "n": 9404,
+              "wape": 2.54538,
+              "mae": 932.901,
+              "worst": 10022.455
+            }
+          },
+          "both_paying": {
+            "premium": {
+              "n": 640,
+              "wape": 0.80695,
+              "mae": 23.655,
+              "worst": 84.0
+            },
+            "sa_progress": {
+              "n": 640,
+              "wape": 13.25894,
+              "mae": 388.669,
+              "worst": 1101.988
+            },
+            "cv_at_cutoff": {
+              "n": 640,
+              "wape": 58.44796,
+              "mae": 1713.326,
+              "worst": 3643.755
+            }
+          },
+          "transition": {
+            "premium": {
+              "n": 1920,
+              "wape": 7.98944,
+              "mae": 1142.175,
+              "worst": 3237.0
+            },
+            "sa_progress": {
+              "n": 1920,
+              "wape": 5.55915,
+              "mae": 794.739,
+              "worst": 2547.843
+            },
+            "cv_at_cutoff": {
+              "n": 1920,
+              "wape": 25.59356,
+              "mae": 3658.87,
+              "worst": 10022.455
+            }
+          },
+          "paid": {
+            "premium": {
+              "n": 6844,
+              "wape": 13.89966,
+              "mae": 6404.307,
+              "worst": 17281.0
+            },
+            "sa_progress": {
+              "n": 6844,
+              "wape": 0.02349,
+              "mae": 10.824,
+              "worst": 1969.729
+            },
+            "cv_at_cutoff": {
+              "n": 6844,
+              "wape": 0.20659,
+              "mae": 95.185,
+              "worst": 2229.577
+            },
+            "one_point": {
+              "n": 6844,
+              "wape": 0.35007,
+              "mae": 161.298,
+              "worst": 3227.358
+            }
+          },
+          "post_comparable": {
+            "premium": {
+              "n": 6716,
+              "wape": 13.902,
+              "mae": 6464.81,
+              "worst": 17281.0
+            },
+            "sa_progress": {
+              "n": 6716,
+              "wape": 0.01795,
+              "mae": 8.348,
+              "worst": 1756.003
+            },
+            "one_point": {
+              "n": 6716,
+              "wape": 0.3522,
+              "mae": 163.782,
+              "worst": 3227.358
+            },
+            "post_anchor": {
+              "n": 6716,
+              "wape": 0.29443,
+              "mae": 136.916,
+              "worst": 2867.593
+            }
+          }
+        }
+      }
+    }
+  }
+}

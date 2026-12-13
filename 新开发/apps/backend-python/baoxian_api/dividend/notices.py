@@ -189,6 +189,27 @@ async def fetch_public_notice(notice):
             return bytes(body)
 
 
+class PublishedNotices:
+    """Serving never fetches HTML or runs the disclosure parser."""
+    def __init__(self, directory=None):
+        self.directory = directory
+
+    async def read(self, key, mode):
+        import json
+        notice = NOTICES[key]
+        if self.directory is not None and mode != 'live':
+            try:
+                body = await asyncio.to_thread((self.directory / f'{key}.json').read_bytes)
+                data = json.loads(body)
+                if (data['source']['key'] == key and data['source']['url'] == notice.url
+                        and isinstance(data['rows'], list)):
+                    return data, None
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+        return None, {'key':key, 'url':notice.url, 'company':notice.company,
+                      'status':'snapshot_unavailable', 'reason':'external_publication_required'}
+
+
 class NoticeReader:
     def __init__(self, snapshots: Path | None = None, fetch=fetch_public_notice):
         self.snapshots = snapshots

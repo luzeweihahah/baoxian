@@ -1,4 +1,4 @@
-"""Execute version-bound benefit formulas against confirmed contract facts."""
+"""Execute version-bound benefit formulas for normal or strict calculations."""
 
 from collections import defaultdict
 from decimal import Decimal, localcontext
@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints
 
 from .benefit_expressions import Evaluation, NOT_APPLICABLE, Unavailable, _number, validate_expression
+from .benefit_scenarios import ASSUMPTION_VERSION, DEFAULT_MODE, BenefitAssumption, BenefitMode, plan_assumptions
 from .illustration import Conditions, RateConditions, illustration, money, read_external, supported
 from .illustration_rules import digest
 from .external_cash_value import is_cash_model
@@ -33,6 +34,7 @@ class YearEndValuation(RateConditions):
 class BenefitInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     group_keys: list[Key] = Field(min_length=1, max_length=30)
+    mode: BenefitMode = DEFAULT_MODE
     facts: dict[Key, Fact] = Field(default_factory=dict, max_length=150)
     valuations: dict[Key, YearEndValuation] = Field(default_factory=dict, max_length=20)
 
@@ -44,6 +46,8 @@ class BenefitTrace(BaseModel):
     reason: str | None = None
     missing_inputs: list[str] = Field(default_factory=list)
     used_facts: dict[str, Fact] = Field(default_factory=dict)
+    input_facts: dict[str, Fact] = Field(default_factory=dict)
+    used_assumptions: dict[str, BenefitAssumption] = Field(default_factory=dict)
     expression: list | int | str | bool | None = None
     conditions: list = Field(default_factory=list)
     used_results: list[str] = Field(default_factory=list)
@@ -64,6 +68,8 @@ class BenefitGroup(BaseModel):
 
 class BenefitResult(BaseModel):
     product_id: int
+    mode: BenefitMode
+    assumption_version: str | None
     available_group_keys: list[str]
     groups: list[BenefitGroup]
     # Includes referenced formula results outside the selected responsibility groups.
@@ -167,14 +173,16 @@ def _trace(value, evaluator=None, branch=None, conditions=(), state=None):
         expression=branch.get('amount') if branch else None,
         conditions=list(conditions),
         used_facts=dict(evaluator.used) if evaluator else {},
+        input_facts=dict(evaluator.input_facts) if evaluator else {},
+        used_assumptions=dict(evaluator.used_assumptions) if evaluator else {},
         used_results=list(evaluator.dependencies) if evaluator else [],
         valuations=dict(evaluator.valuations) if evaluator else {},
         state=state,
     )
 
 
-def _execute(plan, facts, resolve, year_end_cash):
-    evaluator = Evaluation(facts, resolve, year_end_cash)
+def _execute(plan, facts, resolve, year_end_cash, assumptions):
+    evaluator = Evaluation(facts, resolve, year_end_cash, assumptions=assumptions)
     conditions = []
     for branch in plan['branches']:
         condition = branch.get('when', True)
@@ -233,32 +241,45 @@ def _no_cash_binding(target, version, evidence):
     return Unavailable('unverified', 'year_end_cash_binding_requires_formal_component'), {}
 
 
-def _year_end_cash(product_id, rule, snapshot, lookup, valuations, target, version, evidence):
+def _year_end_cash_edge(rule, target):
     edges = [edge for edge in rule['definition'].get('dependencies', ())
              if edge.get('engine') == 'external_cash_value.lookup' and edge.get('kind') == 'formula'
              and edge.get('timing') == 'year_end' and edge.get('target') == target]
-    if len(edges) != 1:
-        return Unavailable('unverified', 'year_end_cash_edge_unverified'), {}
-    valuation = valuations.get(target)
-    if valuation is None:
-        return Unavailable('missing_input', missing=(f'valuations.{target}',)), {}
-    receipt = {'input': valuation.model_dump(mode='json')}
-    edge = edges[0]
-    if not valuation.verified_year_end_equivalence or valuation.table_key not in edge.get('table_keys', ()):
-        return Unavailable('unverified', 'year_end_cash_timing_or_table_unverified'), receipt
-    rules = snapshot if isinstance(snapshot, list) else snapshot['formulas']
-    model = next((row for row in rules if row['id'] == edge.get('formula_id')), None)
+    return edges[0] if len(edges) == 1 else None
+
+
+def _year_end_cash_model(product_id, rules, edge, version, evidence):
+    model = rules.get(edge.get('formula_id'))
     if model is None:
-        return Unavailable('unverified', 'year_end_cash_model_unavailable'), receipt
+        return None, 'year_end_cash_model_unavailable'
     definition = model['definition']
     if (model['document_id'] != edge.get('formula_document_id')
             or definition.get('result_key') != edge.get('result_key')
             or definition.get('source_sha256') != edge.get('source_sha256')
             or digest(definition) != version or digest(model.get('evidence', [])) != evidence):
-        return Unavailable('unverified', 'year_end_cash_model_version_mismatch'), receipt
-    table = definition.get('tables', {}).get(valuation.table_key)
-    if (not is_cash_model(definition) or not table or not model.get('evidence')
+        return None, 'year_end_cash_model_version_mismatch'
+    if (not is_cash_model(definition) or not model.get('evidence')
             or len(model.get('evidence_pages', [])) != len(model['evidence']) or not supported(product_id, model)):
+        return None, 'year_end_cash_model_unavailable'
+    return model, None
+
+
+def _year_end_cash(product_id, rule, snapshot, rules, lookup, valuations, target, version, evidence):
+    edge = _year_end_cash_edge(rule, target)
+    if edge is None:
+        return Unavailable('unverified', 'year_end_cash_edge_unverified'), {}
+    valuation = valuations.get(target)
+    if valuation is None:
+        return Unavailable('missing_input', missing=(f'valuations.{target}',)), {}
+    receipt = {'input': valuation.model_dump(mode='json')}
+    if not valuation.verified_year_end_equivalence or valuation.table_key not in edge.get('table_keys', ()):
+        return Unavailable('unverified', 'year_end_cash_timing_or_table_unverified'), receipt
+    model, issue = _year_end_cash_model(product_id, rules, edge, version, evidence)
+    if issue:
+        return Unavailable('unverified', issue), receipt
+    definition = model['definition']
+    table = definition.get('tables', {}).get(valuation.table_key)
+    if not table:
         return Unavailable('unverified', 'year_end_cash_model_unavailable'), receipt
     axes = valuation.rate_coordinates()
     sex = {'男': 'male', '女': 'female'}.get(table.get('sex'))
@@ -286,7 +307,7 @@ def _year_end_cash(product_id, rule, snapshot, lookup, valuations, target, versi
     return Decimal(row['cash_value']), receipt
 
 
-def calculate_benefits(product_id, snapshot, request, *, registry=None, lookup=read_external):
+def _product_bindings(product_id, snapshot, registry):
     data = _registry() if registry is None else registry
     groups = defaultdict(list)
     plans = {}
@@ -296,8 +317,15 @@ def calculate_benefits(product_id, snapshot, request, *, registry=None, lookup=r
             groups[plan['group_key']].append(plan['result_key'])
     settlement_plans = {plan['group_key']: plan for plan in data['settlements'] if plan['product_id'] == product_id}
     rules = {row['id']: row for row in (snapshot if isinstance(snapshot, list) else snapshot['formulas'])}
+    return plans, groups, settlement_plans, rules
+
+
+def calculate_benefits(product_id, snapshot, request, *, registry=None, lookup=read_external):
+    plans, groups, settlement_plans, rules = _product_bindings(product_id, snapshot, registry)
     completed = {}
     rejected = set()
+    normal = request.mode == 'normal'
+    reviewed_assumptions = {}
 
     def resolve(key):
         value, detail = resolve_component(key)
@@ -315,10 +343,12 @@ def calculate_benefits(product_id, snapshot, request, *, registry=None, lookup=r
                 detail = _trace(value)
             else:
                 def year_end_cash(target, version, evidence):
-                    return _year_end_cash(product_id, rules[plan['formula_id']], snapshot, lookup,
+                    return _year_end_cash(product_id, rules[plan['formula_id']], snapshot, rules, lookup,
                                           request.valuations, target, version, evidence)
 
-                value, detail = _execute(plan, request.facts, resolve, year_end_cash)
+                assumptions = plan_assumptions(plan) if normal else {}
+                reviewed_assumptions[key] = assumptions
+                value, detail = _execute(plan, request.facts, resolve, year_end_cash, assumptions)
             completed[key] = value, dict(detail, result_key=key, source=source)
         return completed[key]
 
@@ -332,12 +362,16 @@ def calculate_benefits(product_id, snapshot, request, *, registry=None, lookup=r
             if rejected.intersection(names):
                 settlement = _trace(Unavailable('unverified', 'group_formula_version_unverified'))
             elif group in settlement_plans:
-                _, settlement = _execute(settlement_plans[group], request.facts, resolve, _no_cash_binding)
+                # Settlement has no separate formula source. Its defaults must
+                # also occur in the verified components of this group.
+                assumptions = {fact: rule for key in names for fact, rule in reviewed_assumptions[key].items()}
+                _, settlement = _execute(settlement_plans[group], request.facts, resolve, _no_cash_binding, assumptions)
             elif len(names) == 1:
                 settlement = {key: components[0][key] for key in BenefitTrace.model_fields}
             else:
                 reason = 'settlement_not_bound' if names else 'benefit_group_not_bound'
                 settlement = _trace(Unavailable('unverified', reason))
             output.append(dict(group_key=group, components=components, settlement=settlement))
-    return dict(product_id=product_id, available_group_keys=sorted(groups), groups=output,
+    return dict(product_id=product_id, mode=request.mode, assumption_version=ASSUMPTION_VERSION if normal else None,
+                available_group_keys=sorted(groups), groups=output,
                 dependencies={key: detail for key, (_, detail) in completed.items() if key not in listed})

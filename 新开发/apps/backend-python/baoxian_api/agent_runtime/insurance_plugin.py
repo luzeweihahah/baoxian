@@ -10,8 +10,9 @@ from pathlib import Path
 from threading import Lock
 from weakref import WeakValueDictionary
 
-from ..conversation_crawl import ConversationCrawlTasks, TenantCrawlAccess
-from ..illustration import prepare_reader, read_external
+from ..identity import ManagementPrincipal
+from ..published_materials import prepare_reader
+from ..illustration import read_external
 from ..insurance_conversation import ConversationTools, _json
 from ..insurance_gateway import GatewayReceipts, _PREFIX
 
@@ -52,14 +53,13 @@ def _native_claim(session_id):
 
 
 class InsurancePlugin:
-    def __init__(self, store, home, products, read, lookup, *, read_rates=None, crawl_tasks=None, documents=None,
-                 claim=_native_claim, crawl_access=None):
+    def __init__(self, store, home, products, read, lookup, *, read_rates=None, documents=None,
+                 claim=_native_claim, company_materials=None):
         self.store, self.home = store, Path(home).resolve()
         self.products, self.read, self.lookup = products, read, lookup
         self.read_rates = read_rates
-        self.crawl_tasks = crawl_tasks
-        self.crawl_access = crawl_access
         self.documents = documents
+        self.company_materials = company_materials
         self.claim = claim
         self.locks = WeakValueDictionary()
         self.lock = Lock()
@@ -84,11 +84,10 @@ class InsurancePlugin:
             return None
         return saved, root, adapter, admission.request_id, context, selection
 
-    def _crawl_tools(self, turn_id, binding):
-        if self.crawl_access is None:
-            return self.crawl_tasks
-        principal = self.store.crawl_principal(turn_id, binding)
-        return self.crawl_access.for_turn(principal, turn_id)
+    def _turn_principal(self, turn_id, binding):
+        if self.store.profile:
+            return self.store.crawl_principal(turn_id, binding)
+        return ManagementPrincipal()
 
     def before_model(self, *, session_id, conversation_history, **fields):
         from gateway.platforms.api_server_authority_runs import run_projection
@@ -115,9 +114,11 @@ class InsurancePlugin:
                 if self.store.profile and row['case_context'] is not None:
                     case_context = json.loads(row['case_context'])
                 product_id, conditions = row['product_id'], json.loads(row['conditions'])
+            principal = self._turn_principal(turn_id, row)
             tools = ConversationTools(self.products, self.read, self.lookup, product_id, conditions,
-                                      crawl_tasks=self._crawl_tools(turn_id, row), documents=self.documents,
-                                      case_context=case_context)
+                                      documents=self.documents,
+                                      case_context=case_context, company_materials=self.company_materials,
+                                      principal=principal)
             if run['product_id'] is not None:
                 tools.select(run['product_id'])
             self.store.prepare(turn_id, tools.receipt(), conversation_history[-1]['timestamp'])
@@ -156,16 +157,18 @@ class InsurancePlugin:
             calls = json.loads(run['tool_calls'])
             if calls and calls[0]['turn_id'] != call['turn_id']:
                 return _json({'error': '保险工具回合关联不一致'})
+            principal = self._turn_principal(turn_id, context)
             tools = ConversationTools(self.products, self.read, self.lookup,
                                       candidate['product_id'], candidate['conditions'], read_rates=self.read_rates,
-                                      crawl_tasks=self._crawl_tools(turn_id, context), documents=self.documents,
+                                      documents=self.documents,
+                                      company_materials=self.company_materials, principal=principal,
                                       case_context={field: candidate[field] for field in ('case_id', 'revision')}
                                       if candidate.get('case_id') else None)
             tools.candidates = candidate['candidates']
             tools.result = candidate['result']
+            tools.benefit_result = candidate.get('benefit_result')
             tools.evidence = [source for source in candidate['evidence']
-                              if 'formulas' in source or source.get('kind') == 'product_document']
-            tools.crawl_submissions = candidate.get('crawl_tasks', [])
+                              if 'formulas' in source or source.get('kind') in {'product_document', 'company_materials'}]
             handler = next(tool['handler'] for tool in tools.definitions() if tool['schema']['name'] == name)
             value = handler(args)
             self.store.record_tool(turn_id, tools.receipt(), dict(
@@ -175,8 +178,7 @@ class InsurancePlugin:
 
     def register(self, ctx):
         definitions = ConversationTools(None, None, None, None, {},
-                                        crawl_tasks=self.crawl_access or self.crawl_tasks,
-                                        documents=self.documents).definitions()
+                                        documents=self.documents, company_materials=self.company_materials).definitions()
         self.names = {item['schema']['name'] for item in definitions}
         ctx.register_hook('pre_llm_call', self.before_model)
         ctx.register_middleware('tool_execution', self.tool_execution)
@@ -190,7 +192,11 @@ def register(ctx):
     """Load insurance services and the dedicated receipt directory."""
     if os.environ.get('BAOXIAN_ENABLE_INSURANCE_GATEWAY_PLUGIN') != '1':
         return
+    from ..companies import MySQLCompanyService
+    from ..company_materials import CompanyMaterials
+    from ..dividend.history_store import MySQLDividendHistory
     from ..documents import DocumentService
+    from ..tasks import MySQLTaskService
     from ..products import MySQLProductService
     from ..storage import MinioStorage
 
@@ -202,30 +208,17 @@ def register(ctx):
         os.environ.get('MINIO_USE_SSL', 'false') == 'true', os.environ['MINIO_ACCESS_KEY'],
         os.environ['MINIO_SECRET_KEY'], os.environ.get('MINIO_BUCKET', 'baoxian-documents'),
     )
-    products = MySQLProductService(product_url, crawl_url)
+    products = MySQLProductService(product_url, crawl_url, published_ids=storage.published_ids)
     documents = DocumentService(product_url, crawl_url, storage)
     reader = prepare_reader(documents, product_url)
     rates = prepare_reader(documents, product_url, include_formulas=False)
     tenant = os.environ.get('BAOXIAN_GATEWAY_TENANT')
     store = GatewayReceipts(directory, tenant_id=tenant, runtime_id=os.environ.get('BAOXIAN_GATEWAY_RUNTIME'))
-    crawl_access = None
-    if tenant is not None and os.environ.get('INSURANCE_CRAWL_ENABLED') == '1':
-        from ..client_credentials import ClientCredentials
-        from ..companies import MySQLCompanyService
-        from ..queue import OnDemandBullMQTaskQueue
-        from ..settings import MySQLSettingsService
-        from ..tasks import MySQLTaskService
-
-        queue = OnDemandBullMQTaskQueue(os.environ['REDIS_URL'],
-                                       os.environ.get('CRAWL_QUEUE_NAME', '').strip() or 'crawl')
-        tasks = MySQLTaskService(crawl_url, settings=MySQLSettingsService(crawl_url), queue=queue)
-        credentials = ClientCredentials(Path(os.environ['INSURANCE_IDENTITY_DB']))
-        crawl_access = TenantCrawlAccess.from_env(
-            os.environ, tasks, MySQLCompanyService(product_url), products, credentials=credentials,
-        )
+    companies = MySQLCompanyService(product_url)
+    company_materials = CompanyMaterials.from_env(os.environ, companies, products, documents,
+                                                  MySQLTaskService(crawl_url), MySQLDividendHistory(product_url))
     plugin = InsurancePlugin(store, directory / 'hermes-home', products,
                              lambda product_id: asyncio.run(reader(product_id)), read_external,
                              read_rates=lambda product_id: asyncio.run(rates(product_id)),
-                             crawl_tasks=ConversationCrawlTasks.from_env(os.environ) if tenant is None else None,
-                             documents=documents, crawl_access=crawl_access)
+                             documents=documents, company_materials=company_materials)
     plugin.register(ctx)

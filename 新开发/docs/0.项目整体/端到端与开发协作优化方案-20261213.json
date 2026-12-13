@@ -1,0 +1,245 @@
+{
+  "pin": {
+    "release": "release-12",
+    "sha256": "ba57c6fb4bbea641f8ace5b8dd3de223c4e4f057478aecc9caf870d0f875a4f4"
+  },
+  "db_products": 273,
+  "db_illustrations": 0,
+  "pointers": 0,
+  "ports": {
+    "5173": {
+      "status": "ok",
+      "edition": "ba57c6fb4bbea641f8ace5b8dd3de223c4e4f057478aecc9caf870d0f875a4f4",
+      "products": 47,
+      "read_only": true
+    },
+    "3001": {
+      "status": "ok",
+      "edition": "ba57c6fb4bbea641f8ace5b8dd3de223c4e4f057478aecc9caf870d0f875a4f4",
+      "products": 47,
+      "read_only": true
+    },
+    "8642": {
+      "status": "ok"
+    },
+    "8733": {
+      "status": "ok",
+      "candidate": "62fd41b36a1bf631716478fcacd12028b2722650d03bdff2c377428eebb6ba39",
+      "products": 33,
+      "read_only": true,
+      "published": false
+    }
+  },
+  "chat_paths": {
+    "/insurance": 404,
+    "/api/insurance/conversations": 404
+  },
+  "groups": {
+    "published": {
+      "n": 47,
+      "intake": {
+        "not_started": 15,
+        "completed": 31,
+        "absent": 1
+      },
+      "sales": {
+        "off_sale": 22,
+        "on_sale": 24,
+        "unknown": 1
+      }
+    },
+    "candidates": {
+      "n": 33,
+      "intake": {
+        "not_started": 33
+      },
+      "sales": {
+        "off_sale": 31,
+        "on_sale": 2
+      }
+    },
+    "pending": {
+      "n": 19,
+      "intake": {
+        "completed": 19
+      },
+      "sales": {
+        "on_sale": 11,
+        "off_sale": 8
+      }
+    },
+    "other": {
+      "n": 175,
+      "intake": {
+        "completed": 175
+      },
+      "sales": {
+        "off_sale": 27,
+        "on_sale": 148
+      }
+    }
+  },
+  "conflicts": [],
+  "id_count": 99,
+  "extra_ids": [],
+  "missing_tables": [
+    "company_profile_fact",
+    "company_upstream_version"
+  ],
+  "product16": [
+    "cash",
+    "offset"
+  ],
+  "rate_policy": {
+    "unsupported": 5,
+    "assumption": 8,
+    "disclosed": 11,
+    "implied": 8
+  },
+  "asof": "2026-12-13T02:50:00.507577+08:00",
+  "ui_jsdom": [
+    {
+      "port": 5173,
+      "id": "266",
+      "displayed": "220",
+      "h1": "平安安盈优享（A款）年金保险（分红型）"
+    },
+    {
+      "port": 5173,
+      "id": "509",
+      "displayed": "220",
+      "h1": "平安安盈优享（A款）年金保险（分红型）"
+    },
+    {
+      "port": 5173,
+      "id": "999999",
+      "displayed": "220",
+      "h1": "平安安盈优享（A款）年金保险（分红型）"
+    },
+    {
+      "port": 5173,
+      "id": "16",
+      "displayed": "16",
+      "h1": "友邦臻裕人生年金保险（分红型）",
+      "matches": [
+        "16",
+        "162",
+        "163",
+        "164",
+        "165",
+        "167",
+        "316"
+      ]
+    },
+    {
+      "port": 8733,
+      "id": "112",
+      "displayed": "509",
+      "h1": "泰康盈泰宝3.0版两全保险"
+    },
+    {
+      "port": 8733,
+      "id": "509",
+      "displayed": "509",
+      "h1": "泰康盈泰宝3.0版两全保险"
+    }
+  ],
+  "api": {
+    "queries": {
+      "16": [
+        16,
+        162,
+        163,
+        164,
+        165,
+        167,
+        316
+      ],
+      "#16": []
+    },
+    "default_215": [
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67
+    ],
+    "specified_215": [
+      68
+    ],
+    "metric_510": [
+      "policy_year",
+      "year",
+      "premium",
+      "death_benefit",
+      "cash_value"
+    ],
+    "status": "ok"
+  },
+  "gateway": {
+    "model": "local deterministic replay, isolated sessions, release-12 real read-only MCP",
+    "3.11": {
+      "model_tool_counts": [
+        0
+      ],
+      "requested_tools": [],
+      "status": "completed",
+      "history_roles": [
+        "user",
+        "assistant",
+        "session_meta"
+      ]
+    },
+    "3.14": {
+      "advertised": [
+        "mcp__baoxian__calculate_insurance_premium",
+        "mcp__baoxian__full_illustration",
+        "mcp__baoxian__get_product",
+        "mcp__baoxian__get_prompt",
+        "mcp__baoxian__list_prompts",
+        "mcp__baoxian__list_resources",
+        "mcp__baoxian__query_insurance_years",
+        "mcp__baoxian__read_insurance_evidence",
+        "mcp__baoxian__read_resource",
+        "mcp__baoxian__search_products"
+      ],
+      "requested_tools": [
+        "search_products",
+        "search_products"
+      ],
+      "tool_errors": [
+        false,
+        false
+      ],
+      "turns": [
+        {
+          "media": "application/json",
+          "http": 503,
+          "delta": false,
+          "terminal": 503,
+          "native": "completed",
+          "business": "failed",
+          "error": "turn_failed",
+          "answer_present": false,
+          "history_status": "failed"
+        },
+        {
+          "media": "text/event-stream",
+          "http": 200,
+          "delta": true,
+          "terminal": 503,
+          "native": "completed",
+          "business": "failed",
+          "error": "turn_failed",
+          "answer_present": false,
+          "history_status": "not_checked"
+        }
+      ]
+    }
+  }
+}

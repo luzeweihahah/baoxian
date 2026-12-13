@@ -295,20 +295,27 @@ class IndexWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_worker_package_entry_consumes_isolated_fixture_job(self):
         import subprocess
-        import sys
         self.cc.execute("SELECT COUNT(*) AS n FROM association_index_progress WHERE category_code IN ('PubNewProdTypeCode_00','PubNewProdTypeCode_01','PubNewProdTypeCode_02','PubNewProdTypeCode_03','PubNewProdTypeCode_04')")
         if self.cc.fetchone()['n']:
             self.skipTest('测试库存在正式类别进度，避免触发自动复查')
         queue_name = 'python-tdd-' + uuid4().hex
         queue = Queue(queue_name, {'connection': test_redis_url()})
-        env = dict(os.environ, DATABASE_URL=test_database_url(), CRAWL_DATABASE_URL=test_crawl_url(), REDIS_URL=test_redis_url(), CRAWL_QUEUE_NAME=queue_name, ASSOCIATION_SOURCE='fixture')
+        env = dict(os.environ, DATABASE_URL=test_database_url(), CRAWL_DATABASE_URL=test_crawl_url(),
+                   REDIS_URL=test_redis_url(), CRAWL_QUEUE_NAME=queue_name, ASSOCIATION_SOURCE='fixture',
+                   PYTHONIOENCODING='utf-8')
         process = None
         try:
-            process = await asyncio.create_subprocess_exec('node', '--env-file-if-exists=.env', 'scripts/python-service.mjs', 'worker', cwd=str(Path(__file__).resolve().parents[3]), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            process = await asyncio.create_subprocess_exec(
+                'node', 'scripts/python-service.mjs', 'worker',
+                cwd=str(Path(__file__).resolve().parents[3]), env=env, stdout=subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
             await queue.add('association_index', {'taskId': self.task_id})
             async def wait_done():
                 while True:
-                    if process.returncode is not None: raise AssertionError('Worker 进程提前退出')
+                    if process.returncode is not None:
+                        error = await process.stderr.read()
+                        raise AssertionError('Worker 进程提前退出: ' + error.decode(errors='replace'))
                     task = await asyncio.to_thread(self.tasks.get, self.task_id)
                     if task['status'] in ('completed', 'failed', 'partial_failed', 'cancelled'): return task
                     await asyncio.sleep(.05)

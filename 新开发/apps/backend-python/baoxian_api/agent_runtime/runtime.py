@@ -1,12 +1,12 @@
-"""Assemble a local numeric-table task for the upstream Hermes loop."""
+"""Assemble a local numeric-table task for the upstream external Codex loop."""
 
-from collections import Counter
 import json
 from uuid import uuid4
 
 from .artifacts import TaskArtifacts, _json_bytes, _local_path, _write_bytes
-from .hermes_host import run_hermes
+from ..codex_session import run_external
 from .numeric_tables import normalize_numeric_tables
+from .numeric_table_model import observation_count, observation_statuses, require_numeric_v2
 
 
 def _error(exc):
@@ -84,10 +84,10 @@ def _task_tools(artifacts, submitted):
         result = normalize_numeric_tables(artifacts, version_id=version_id, segments=segments, unresolved=unresolved)
         conversion_id = uuid4().hex
         conversions[conversion_id] = result
-        counts = dict(Counter(row['status'] for row in result['observations']))
+        counts = dict(observation_statuses(result))
         return {
             'conversion_id': conversion_id, 'version_id': version_id, 'status': result['status'],
-            'observation_count': len(result['observations']), 'observation_statuses': counts,
+            'observation_count': observation_count(result), 'observation_statuses': counts,
             'unresolved_count': len(result['unresolved']),
             'unresolved_preview': result['unresolved'][:5],
         }
@@ -154,6 +154,8 @@ def _task_tools(artifacts, submitted):
 
 def _read_task(artifacts, record):
     submission = artifacts.read_result()
+    if submission is not None:
+        require_numeric_v2(submission['result'])
     current_version = artifacts.current_version_id
     version_id = submission['version_id'] if submission is not None else current_version
     return {**record, 'current_version_id': current_version, 'submission': submission,
@@ -171,14 +173,14 @@ def read_numeric_table_task(*, pdf, layout, task_dir):
     return _read_task(TaskArtifacts(pdf, layout, task_dir), record)
 
 
-def run_numeric_table_task(*, task_id, goal, pdf, layout, task_dir, provider_config):
-    """Run one Hermes turn over the supplied PDF and layout and persist its receipt.
+def run_numeric_table_task(*, task_id, goal, pdf, layout, task_dir, session_config):
+    """Run one external Codex turn over the supplied PDF and layout and persist its receipt.
 
     PDF and layout accept the same bytes, dict and path inputs as TaskArtifacts.
     Use a dedicated directory for each task and serialize calls to that directory.
     A subsequent turn with the same task ID can use its saved revisions.
     """
-    record = {'task_id': task_id, 'status': 'failed', 'submitted_this_run': False, 'hermes': None}
+    record = {'task_id': task_id, 'status': 'failed', 'submitted_this_run': False, 'external': None}
     try:
         if not isinstance(task_id, str) or not task_id.strip():
             raise ValueError('task_id_required')
@@ -204,8 +206,8 @@ def run_numeric_table_task(*, task_id, goal, pdf, layout, task_dir, provider_con
         'observations. Submit the conversion you want to deliver using submit_numeric_table_result.'
     )
     submitted = []
-    host = run_hermes(goal, system_message, provider_config, task_id, _task_tools(artifacts, submitted))
-    record.update(status=host['status'], hermes=host, submitted_this_run=bool(submitted))
+    host = run_external(goal, system_message, session_config, task_id, _task_tools(artifacts, submitted))
+    record.update(status=host['status'], external=host, submitted_this_run=bool(submitted))
     try:
         result = _read_task(artifacts, record)
         if host['status'] == 'completed':

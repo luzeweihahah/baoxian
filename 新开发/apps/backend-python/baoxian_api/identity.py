@@ -1,3 +1,5 @@
+from hashlib import sha256
+import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -26,3 +28,8 @@ class TenantPrincipal(BaseModel):
 
 
 Principal = ManagementPrincipal | TenantPrincipal
+
+
+def tenant_owner_key(principal: TenantPrincipal) -> str:
+    identity = json.dumps([principal.tenant_id, principal.principal_id], ensure_ascii=False, separators=(',', ':'))
+    return sha256(identity.encode('utf8')).hexdigest()
