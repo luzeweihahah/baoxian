@@ -47,5 +47,6 @@ include = ["baoxian_api", "baoxian_api.*"]
 "baoxian_api.dividend" = ["evidence.json"]
 "baoxian_api.agent_runtime" = [
   "skills/*/SKILL.md",
+  "skills/*/references/*.md",
   "skills/*/references/templates/*.md",
 ]

@@ -91,11 +91,16 @@ class CurveTests(unittest.TestCase):
                             if old.get('scenario')=='guaranteed' or old.get('category')=='guaranteed':self.assertEqual(old,new)
 
     def test_cash_headers_do_not_select_guaranteed_zero_column(self):
-        for pid,expected in ((214,'c12'),(220,'c15')):
-            registration=read(OUTPUT/f'review-mapping/{pid}.json')
-            spec=registration['tables'][1 if pid==214 else 0]
-            profile=dict(reference_case=dict(annual_cash_column='c10' if pid==214 else 'c13'))
-            self.assertEqual(source_columns(profile,spec)[1],expected)
+        table = {'columns': [
+            dict(column_key='guaranteed_total', category='total', scenario='guaranteed',
+                 label='累积红利', binding={'path': ['accumulated_cash_value']}),
+            dict(column_key='annual', category='non_guaranteed', label='当年红利'),
+            dict(column_key='accumulated', category='non_guaranteed',
+                 headers=['非保证利益', '累计红利'], label='期末余额'),
+        ]}
+        profile = {'reference_case': {'annual_cash_column': 'annual'}}
+
+        self.assertEqual(source_columns(profile, table), ('annual', 'accumulated'))
 
     def test_offline_412_independent_addition_benefits(self):
         engine=OUTPUT/'engine-7391c75630e41488b38e5fb4b30a3155ee33d418'
