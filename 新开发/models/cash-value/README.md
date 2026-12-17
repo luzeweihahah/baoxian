@@ -12,6 +12,25 @@
 - `documents`：参与提取的原件清单，含 `document_id`、`source_sha256`、`layout_version`、`layout_sha256`、`pages` 与 `complete`，可直接构成读取范围；`pages` 只声明被引用的页，`complete=false` 表示这是增量交付而非整份文档替换；
 - `formulas`：`read` 命令的原样输出，含 `definition`、`evidence`、`source_position`、`review_status`、`evidence_pages`。现金价值公式在 `definition.cash_value_checks` 下保存逐条件的分段线性插值回验；模型行的 `definition.kind = cash_value_model`，含 `tables`、`tolerance`、`source_sha256`、`layout_sha256`、`parameter_sha256`，并带一条落在锚点表页的主证据，可被利益演示服务直接消费。
 
+## 模型表结构
+
+模型行与主分支 `external_cash_value.lookup()` 的共用年度末模型一致：
+
+- `table_type`、`sex`、`payment_years`、`payment_mode`、`page`、`table_id`、`unit`、`basis`、`timing`、`requires_rate`；
+- `domain` / `blanks`：按投保年龄声明原件有值与印刷空白的年序闭区间；`printed_zero` 以到达年龄区间记录印刷零；
+- `calculation = "piecewise_linear_age"`，`parameters.years[年序] = {ages: [...], values: [...]}`，即每年一条按投保年龄的折线，值为原表逐格读数；
+- `source`：`{document_id, source_sha256, layout_sha256}`；`source_cell` 保留建表锚点的页、表、行列；
+- `original_cells`：只保留锚点原格（每年首末年龄、每年龄首末年度），带 `document_id`、`source_sha256`、`layout_sha256` 与行列号，其余格子由折线求值。
+
+折线节点即原表读数值，因此 `evaluate()` 在节点上返回与原件完全相同的金额（`quality=external_fit`），锚点命中时返回 `original_cell`。
+
+```python
+from baoxian_api.external_cash_value import lookup
+
+lookup(definition, table_key='现金价值|女|趸交|6年', age=40, year=3)
+```
+
+
 ## 导入
 
 导入方需要有同版原件与布局（`documents` 中的哈希可校验，`evidence[].layout_key` 指向 MinIO 布局对象）：

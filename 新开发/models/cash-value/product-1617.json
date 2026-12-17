@@ -2686,226 +2686,301 @@
                 ]
               ]
             },
-            "source": {
-              "row": 3,
-              "bbox": [
-                309.22474000000005,
-                109.57859666666666,
-                564.42474,
-                123.87193000000002
-              ],
-              "page": 1,
-              "column": 1,
-              "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
-            },
             "timing": "year_end",
             "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
             "parameters": {
-              "charts": []
+              "years": {
+                "1": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "525"
+                  ]
+                },
+                "2": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "1232"
+                  ]
+                },
+                "3": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "2013"
+                  ]
+                },
+                "4": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "2958"
+                  ]
+                },
+                "5": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "3994"
+                  ]
+                },
+                "6": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "4148"
+                  ]
+                },
+                "7": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "4308"
+                  ]
+                },
+                "8": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "4474"
+                  ]
+                },
+                "9": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "4647"
+                  ]
+                },
+                "10": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "4827"
+                  ]
+                },
+                "11": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "5014"
+                  ]
+                },
+                "12": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "5208"
+                  ]
+                },
+                "13": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "5410"
+                  ]
+                },
+                "14": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "5621"
+                  ]
+                },
+                "15": {
+                  "ages": [
+                    40
+                  ],
+                  "values": [
+                    "5841"
+                  ]
+                }
+              }
             },
             "table_type": "现金价值",
-            "zero_cells": {},
-            "calculation": "sliced_polynomial",
+            "calculation": "piecewise_linear_age",
             "payment_mode": "annual",
             "payment_years": 5,
             "original_cells": {
               "40,1": {
                 "row": 3,
-                "bbox": [
-                  309.22474000000005,
-                  109.57859666666666,
-                  564.42474,
-                  123.87193000000002
-                ],
                 "page": 1,
                 "value": "525",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,2": {
                 "row": 4,
-                "bbox": [
-                  309.22474000000005,
-                  123.87193000000002,
-                  564.42474,
-                  138.14193333333336
-                ],
                 "page": 1,
                 "value": "1232",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,3": {
                 "row": 5,
-                "bbox": [
-                  309.22474000000005,
-                  138.14193333333336,
-                  564.42474,
-                  152.42192666666668
-                ],
                 "page": 1,
                 "value": "2013",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,4": {
                 "row": 6,
-                "bbox": [
-                  309.22474000000005,
-                  152.42192666666668,
-                  564.42474,
-                  166.69192666666666
-                ],
                 "page": 1,
                 "value": "2958",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,5": {
                 "row": 7,
-                "bbox": [
-                  309.22474000000005,
-                  166.69192666666666,
-                  564.42474,
-                  180.9685933333333
-                ],
                 "page": 1,
                 "value": "3994",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,6": {
                 "row": 8,
-                "bbox": [
-                  309.22474000000005,
-                  180.9685933333333,
-                  564.42474,
-                  195.24193333333335
-                ],
                 "page": 1,
                 "value": "4148",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,7": {
                 "row": 9,
-                "bbox": [
-                  309.22474000000005,
-                  195.24193333333335,
-                  564.42474,
-                  209.51193333333336
-                ],
                 "page": 1,
                 "value": "4308",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,8": {
                 "row": 10,
-                "bbox": [
-                  309.22474000000005,
-                  209.51193333333336,
-                  564.42474,
-                  223.79192666666663
-                ],
                 "page": 1,
                 "value": "4474",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,9": {
                 "row": 11,
-                "bbox": [
-                  309.22474000000005,
-                  223.79192666666663,
-                  564.42474,
-                  238.06192666666664
-                ],
                 "page": 1,
                 "value": "4647",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,10": {
                 "row": 12,
-                "bbox": [
-                  309.22474000000005,
-                  238.06192666666664,
-                  564.42474,
-                  252.33192666666665
-                ],
                 "page": 1,
                 "value": "4827",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,11": {
                 "row": 13,
-                "bbox": [
-                  309.22474000000005,
-                  252.33192666666665,
-                  564.42474,
-                  266.6119266666667
-                ],
                 "page": 1,
                 "value": "5014",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,12": {
                 "row": 14,
-                "bbox": [
-                  309.22474000000005,
-                  266.6119266666667,
-                  564.42474,
-                  280.90192666666667
-                ],
                 "page": 1,
                 "value": "5208",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,13": {
                 "row": 15,
-                "bbox": [
-                  309.22474000000005,
-                  280.90192666666667,
-                  564.42474,
-                  295.17859333333337
-                ],
                 "page": 1,
                 "value": "5410",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,14": {
                 "row": 16,
-                "bbox": [
-                  309.22474000000005,
-                  295.17859333333337,
-                  564.42474,
-                  309.4519266666667
-                ],
                 "page": 1,
                 "value": "5621",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               },
               "40,15": {
                 "row": 17,
-                "bbox": [
-                  309.22474000000005,
-                  309.4519266666667,
-                  564.42474,
-                  323.72193666666664
-                ],
                 "page": 1,
                 "value": "5841",
                 "column": 1,
-                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
+                "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
+                "document_id": 101,
+                "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+                "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
               }
             },
-            "rate_conditions": {}
+            "rate_conditions": {},
+            "requires_rate": false,
+            "printed_zero": [],
+            "source_cell": {
+              "document_id": 101,
+              "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+              "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
+            },
+            "source": {
+              "document_id": 101,
+              "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+              "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
+            }
           }
         },
         "version": 1,
@@ -2915,7 +2990,7 @@
         },
         "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be",
         "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
-        "parameter_sha256": "b7940e6f3e6e8c8a5280f653ae47ed9bca88922e3dd3c12b58bf6ff6a60e2739"
+        "parameter_sha256": "aaece5b6080c6ca222aa297ebf55d99450468296e41d49992a78c7824fb967d0"
       },
       "evidence": [
         {
