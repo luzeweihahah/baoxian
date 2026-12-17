@@ -142,3 +142,88 @@ CREATE TABLE IF NOT EXISTS numeric_table_artifact (
   CONSTRAINT numeric_table_artifact_product_fk FOREIGN KEY (product_id) REFERENCES product (id),
   CONSTRAINT numeric_table_artifact_document_fk FOREIGN KEY (document_id) REFERENCES document (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Final dividend schema after 004 and 005.
+CREATE TABLE IF NOT EXISTS dividend_disclosure (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    company_id BIGINT UNSIGNED NOT NULL,
+    query_name VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL,
+    current_snapshot_id BIGINT UNSIGNED DEFAULT NULL,
+    UNIQUE KEY dividend_company_query (company_id, query_name),
+    CONSTRAINT dividend_disclosure_company_fk FOREIGN KEY (company_id) REFERENCES company (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS dividend_snapshot (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    disclosure_id BIGINT UNSIGNED NOT NULL,
+    version INT UNSIGNED NOT NULL,
+    source_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
+    source JSON NOT NULL,
+    rows_json JSON NOT NULL,
+    association JSON NOT NULL,
+    captured_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY dividend_snapshot_version (disclosure_id, version),
+    KEY dividend_snapshot_source (disclosure_id, source_sha256),
+    CONSTRAINT dividend_snapshot_disclosure_fk FOREIGN KEY (disclosure_id) REFERENCES dividend_disclosure (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS company_profile_fact (
+  id bigint unsigned NOT NULL AUTO_INCREMENT,
+  company_id bigint unsigned NOT NULL,
+  kind varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  identifier_namespace varchar(40) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  identifier_code varchar(128) COLLATE utf8mb4_0900_bin DEFAULT NULL,
+  revises_fact_id bigint unsigned DEFAULT NULL,
+  fact_sha256 binary(32) NOT NULL,
+  fact json NOT NULL,
+  source json NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY company_profile_fact_identity (company_id, fact_sha256),
+  KEY company_profile_identifier (identifier_namespace, identifier_code),
+  KEY company_profile_revision (company_id, revises_fact_id),
+  CONSTRAINT company_profile_fact_company_fk FOREIGN KEY (company_id) REFERENCES company (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+CREATE TABLE IF NOT EXISTS company_upstream_version (
+  id bigint unsigned NOT NULL AUTO_INCREMENT,
+  company_id bigint unsigned NOT NULL,
+  identity_sha256 binary(32) NOT NULL,
+  content_sha256 binary(32) NOT NULL,
+  fetched_at datetime(6) NOT NULL,
+  task_id bigint unsigned NOT NULL,
+  observation json NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY company_upstream_content (company_id, identity_sha256, content_sha256),
+  KEY company_upstream_task (company_id, task_id),
+  CONSTRAINT company_upstream_company_fk FOREIGN KEY (company_id) REFERENCES company (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+CREATE TABLE IF NOT EXISTS insurance_script_publish_state (
+  id tinyint unsigned NOT NULL PRIMARY KEY,
+  publish_seq bigint unsigned NOT NULL DEFAULT 0,
+  updated_at datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+INSERT IGNORE INTO insurance_script_publish_state (id, publish_seq) VALUES (1, 0);
+CREATE TABLE IF NOT EXISTS insurance_script (
+  id bigint unsigned NOT NULL AUTO_INCREMENT,
+  script_code varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  version int unsigned NOT NULL,
+  content_digest char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  status varchar(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'draft',
+  is_current_published tinyint(1) NOT NULL DEFAULT 0,
+  scenario varchar(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  product_category varchar(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'general',
+  title varchar(200) NOT NULL,
+  keywords json NOT NULL,
+  summary varchar(500) NOT NULL,
+  response_structure json NOT NULL,
+  script_template text NOT NULL,
+  slots json NOT NULL,
+  compliance_warnings json NOT NULL,
+  published_by varchar(120) DEFAULT NULL,
+  published_at datetime(6) DEFAULT NULL,
+  created_at datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (id),
+  UNIQUE KEY insurance_script_code_version (script_code, version),
+  KEY insurance_script_published_lookup (is_current_published, scenario, product_category),
+  KEY insurance_script_status_code (status, script_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

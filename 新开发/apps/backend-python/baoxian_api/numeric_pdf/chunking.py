@@ -28,6 +28,8 @@ def build_chunks(layout,layout_sha256,limit=500,*,token_counter=None,tokenizer_n
     elif not tokenizer_name:raise ValueError('An explicit tokenizer version is required')
     chunks=[]
     for block in sorted(layout['blocks'],key=lambda b:(b['page_number'],b.get('reading_order') is None,b.get('reading_order') or 0)):
+        if block.get('semantic_role') == 'table_cell_evidence':
+            continue
         if block['block_type'] in ('image','table'):
             chunks.append({'chunk_id':stable_hash(['reference-chunk-v1',layout['document_version_id'],layout_sha256,block['block_id']]),
                 'kind':block['block_type']+'_reference','raw_text':'','block_id':block['block_id'],

@@ -1,0 +1,362 @@
+{
+  "archive": "review-current",
+  "directory_count": 31,
+  "selected_count": 31,
+  "totals": {
+    "cases": 80,
+    "tables": 207,
+    "columns": 1778,
+    "rows": 10604,
+    "missing_first_tables": 0,
+    "first_tables_without_gaps": 79,
+    "first_table_gaps": 40,
+    "gaps": 40
+  },
+  "products": [
+    {
+      "product": 16,
+      "cases": 4,
+      "tables": 4,
+      "columns": 48,
+      "rows": 290,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 4,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 17,
+      "cases": 1,
+      "tables": 1,
+      "columns": 19,
+      "rows": 71,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 20,
+      "cases": 1,
+      "tables": 1,
+      "columns": 14,
+      "rows": 65,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 23,
+      "cases": 3,
+      "tables": 3,
+      "columns": 44,
+      "rows": 247,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 3,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 112,
+      "cases": 3,
+      "tables": 3,
+      "columns": 18,
+      "rows": 35,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 3,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 114,
+      "cases": 5,
+      "tables": 10,
+      "columns": 60,
+      "rows": 346,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 5,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 115,
+      "cases": 1,
+      "tables": 5,
+      "columns": 29,
+      "rows": 175,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 122,
+      "cases": 6,
+      "tables": 36,
+      "columns": 252,
+      "rows": 1542,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 6,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 162,
+      "cases": 1,
+      "tables": 4,
+      "columns": 36,
+      "rows": 284,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 163,
+      "cases": 8,
+      "tables": 72,
+      "columns": 576,
+      "rows": 4302,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 8,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 164,
+      "cases": 3,
+      "tables": 3,
+      "columns": 27,
+      "rows": 15,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 3,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 165,
+      "cases": 1,
+      "tables": 2,
+      "columns": 18,
+      "rows": 142,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 167,
+      "cases": 1,
+      "tables": 11,
+      "columns": 88,
+      "rows": 473,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 213,
+      "cases": 3,
+      "tables": 3,
+      "columns": 21,
+      "rows": 165,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 3,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 214,
+      "cases": 1,
+      "tables": 1,
+      "columns": 17,
+      "rows": 60,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 215,
+      "cases": 2,
+      "tables": 2,
+      "columns": 32,
+      "rows": 120,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 2,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 217,
+      "cases": 1,
+      "tables": 1,
+      "columns": 7,
+      "rows": 60,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 0,
+      "first_table_gaps": 40,
+      "gaps": 40
+    },
+    {
+      "product": 220,
+      "cases": 1,
+      "tables": 1,
+      "columns": 16,
+      "rows": 55,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 262,
+      "cases": 5,
+      "tables": 10,
+      "columns": 80,
+      "rows": 500,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 5,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 264,
+      "cases": 1,
+      "tables": 1,
+      "columns": 18,
+      "rows": 65,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 265,
+      "cases": 4,
+      "tables": 4,
+      "columns": 64,
+      "rows": 95,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 4,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 268,
+      "cases": 1,
+      "tables": 2,
+      "columns": 21,
+      "rows": 30,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 315,
+      "cases": 1,
+      "tables": 2,
+      "columns": 14,
+      "rows": 12,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 316,
+      "cases": 3,
+      "tables": 3,
+      "columns": 21,
+      "rows": 24,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 3,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 317,
+      "cases": 3,
+      "tables": 6,
+      "columns": 36,
+      "rows": 414,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 3,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 360,
+      "cases": 4,
+      "tables": 4,
+      "columns": 44,
+      "rows": 264,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 4,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 363,
+      "cases": 3,
+      "tables": 3,
+      "columns": 36,
+      "rows": 205,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 3,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 364,
+      "cases": 6,
+      "tables": 6,
+      "columns": 78,
+      "rows": 510,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 6,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 411,
+      "cases": 1,
+      "tables": 1,
+      "columns": 16,
+      "rows": 6,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 412,
+      "cases": 1,
+      "tables": 1,
+      "columns": 16,
+      "rows": 6,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    },
+    {
+      "product": 415,
+      "cases": 1,
+      "tables": 1,
+      "columns": 12,
+      "rows": 26,
+      "missing_first_tables": 0,
+      "first_tables_without_gaps": 1,
+      "first_table_gaps": 0,
+      "gaps": 0
+    }
+  ],
+  "current_rules": {
+    "dividend_products": 16,
+    "product_method_pairs": 38
+  }
+}

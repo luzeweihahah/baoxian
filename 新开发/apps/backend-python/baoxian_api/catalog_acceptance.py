@@ -392,6 +392,11 @@ async def _run(args, adapter_factory, transport):
     return report
 
 
+def read_catalog_report(directory: Path):
+    """Verify and summarize an existing capture without acquisition or writes."""
+    return _report(directory, _load_manifest(directory))
+
+
 def main(argv=None, *, adapter_factory=None, transport=None):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest='action', required=True)
@@ -412,7 +417,7 @@ def main(argv=None, *, adapter_factory=None, transport=None):
                 raise ValueError('页大小、超时与重试次数须大于零，访问间隔须为非负数')
             report = asyncio.run(_run(args, adapter_factory, transport))
         else:
-            report = _report(args.directory, _load_manifest(args.directory))
+            report = read_catalog_report(args.directory)
     except (OSError, ValueError, ImportError, AttributeError, KeyError, TypeError) as error:
         print(str(error), file=sys.stderr)
         return 2

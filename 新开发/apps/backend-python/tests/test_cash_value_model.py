@@ -10,6 +10,7 @@ from baoxian_api.app import create_app
 from baoxian_api.external_cash_value import lookup
 from baoxian_api.illustration import Conditions, illustration, read_external
 from baoxian_api.illustration_tools import YearsInput, query_years
+from numeric_fixtures import rate_result
 
 
 def sample():
@@ -33,14 +34,29 @@ def sample():
                       tolerance=dict(absolute_tolerance=2.0, relative_tolerance=.005))
     rule = dict(id=9, product_id=8, document_id=1, review_status='supported', definition=definition,
                 evidence=[source], evidence_pages=[dict(status='read')])
-    rate = dict(artifact_id=10, source=dict(product_id=8, source_sha256='d'*64), result=dict(
-        document_type='premium_rate', observations=[dict(status='value', conditions=dict(
-            age=21, sex='male', payment_years=3), value='2', source={'page': 1},
-            measure=dict(unit='CNY', denominator='sum_assured', quantity='annual_premium', basis=10))]))
+    rate = dict(artifact_id=10, source=dict(product_id=8, source_sha256='d'*64),
+                result=rate_result([(dict(age=21, sex='male', payment_years=3), '2')]))
     return key, definition, dict(formulas=[rule], rates=[rate])
 
 
 class CashValueModelTest(unittest.TestCase):
+    def test_exact_age_curve_uses_decimal_and_is_selected_with_registered_cash_table(self):
+        key, model, snapshot = sample()
+        table = model['tables'][key]
+        table.update(calculation='piecewise_linear_age', parameters={'years': {
+            '1': {'ages': [20, 22], 'values': ['12.10', '12.30']},
+            '2': {'ages': [20, 22], 'values': ['14.00', '14.06']},
+        }}, domain={'21': [[1, 2]]}, original_cells={})
+        snapshot['cash_values'] = [{'artifact_id': 30}]
+        regular = lookup(model, table_key=key, age=21, year=1)
+        self.assertEqual(regular['value'], Decimal('12.20'))
+        self.assertEqual(lookup(model, table_key=key, age=22, year=1)['status'], 'outside_domain')
+        data = YearsInput(age=21, sex='male', payment_years=3, annual_premium='200',
+                          years=[1, 2], metrics=['cash_value'])
+        raw, output = query_years(8, snapshot, data, read_external)
+        self.assertEqual(raw['source']['formula_id'], 9)
+        self.assertEqual([row['cash_value'] for row in output['rows']], ['24.4', '28.1'])
+
     def test_configuration_drives_interpolation_and_classification(self):
         key, model, _ = sample()
         entries = [lookup(model, table_key=key, age=21, year=y) for y in range(1, 8)]
@@ -84,12 +100,9 @@ class CashValueModelTest(unittest.TestCase):
     def test_selected_table_preserves_extra_rate_condition(self):
         key, model, snapshot = sample()
         model['tables'][key]['rate_conditions'] = {'care_max_years': 5}
-        first, = snapshot['rates'][0]['result']['observations']
-        first['conditions']['care_max_years'] = 3
-        second = deepcopy(first)
-        second['value'] = '4'
-        second['conditions']['care_max_years'] = 5
-        snapshot['rates'][0]['result']['observations'].append(second)
+        snapshot['rates'][0]['result'] = rate_result([
+            (dict(age=21, sex='male', payment_years=3, care_max_years=n), value)
+            for n, value in ((3, '2'), (5, '4'))])
         conditions = Conditions(table_key=key, age=21, sex='male', payment_years=3, basic_amount=1000)
         result = illustration(8, snapshot, conditions, years=[3])
         self.assertEqual(result['rate_source']['conditions']['care_max_years'], 5)
@@ -101,11 +114,9 @@ class CashValueModelTest(unittest.TestCase):
         template = model['tables'][key]
         model['tables'] = {f'care-{n}': dict(template, rate_conditions={'care_max_years': n})
                            for n in (3, 5)}
-        observation, = snapshot['rates'][0]['result']['observations']
-        snapshot['rates'][0]['result']['observations'] = [
-            dict(observation, conditions=dict(observation['conditions'], care_max_years=n), value=value)
-            for n, value in ((3, '2'), (5, '4'))
-        ]
+        snapshot['rates'][0]['result'] = rate_result([
+            (dict(age=21, sex='male', payment_years=3, care_max_years=n), value)
+            for n, value in ((3, '2'), (5, '4'))])
         _, _, ordinary_product = sample()
         ordinary_product['rates'][0]['source']['product_id'] = 9
         ordinary_product['formulas'][0]['product_id'] = 9

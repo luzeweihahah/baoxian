@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, patch
 from baoxian_api.illustration_rules import digest
 from fastapi.testclient import TestClient
 from baoxian_api.app import create_app
+from numeric_fixtures import rate_result
 
 
 KEY = '现金价值|男|1年交|至24周岁'
@@ -46,10 +47,8 @@ class IllustrationTest(unittest.TestCase):
 
     def test_official_rate_without_cash_value(self):
         rate = dict(artifact_id=9, source=dict(product_id=7, document_id=40),
-                    result=dict(document_type='premium_rate', observations=[dict(
-                        conditions=dict(age=0, sex='male', payment_years=1), status='value',
-                        value='1891.0', source=dict(page=1, row=3, column=1),
-                        measure=dict(quantity='sum_assured', denominator='annual_premium', basis=1000, unit='CNY'))]))
+                    result=rate_result([(dict(age=0, sex='male', payment_years=1), '1891.0')],
+                        measure=dict(quantity='sum_assured', denominator='annual_premium', basis=1000, unit='CNY')))
         self.read.return_value = dict(formulas=[], rates=[rate])
         result = self.run_case(age=0, sex='male', payment_years=1, annual_premium='2000')
         self.assertEqual(result['basic_amount'], '3782.0')

@@ -194,6 +194,15 @@ class MySQLReviewReporter(MySQLCompanyService):
                 connection.rollback()
                 raise
 
+    def count_pending_product_identities(self, company_id):
+        with self._connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) AS n FROM review_item WHERE status='pending' AND type='product_identity' "
+                "AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.incoming.companyId')) = %s",
+                (str(company_id),),
+            )
+            return cursor.fetchone()['n']
+
     def list(self, status=None, item_type=None):
         filters = [(column, value) for column, value in (('status', status), ('type', item_type)) if value is not None]
         sql = 'SELECT * FROM review_item'

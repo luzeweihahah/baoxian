@@ -7,9 +7,11 @@ from decimal import Decimal
 from functools import reduce
 from operator import add, eq, ge, gt, le, lt, mul, ne, sub, truediv
 import re
+from typing import Literal, get_args
 
 
-TYPES = {'decimal', 'integer', 'boolean', 'string', 'date'}
+FactKind = Literal['decimal', 'integer', 'boolean', 'string', 'date']
+TYPES = frozenset(get_args(FactKind))
 _NUMBER = re.compile(r'-?[0-9]{1,64}(?:\.[0-9]{1,64})?')
 _DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 
@@ -150,6 +152,17 @@ def validate_expression(expression):
             yield from validate_expression(arg)
 
 
+def expression_references(expression, required):
+    if not isinstance(expression, list):
+        return
+    op, *args = expression
+    if op in ('fact', 'result', 'year_end_cash'):
+        yield op, args, required
+    elif op != 'decimal':
+        for index, arg in enumerate(args):
+            yield from expression_references(arg, required and (index == 0 or op not in ('and', 'or', 'if')))
+
+
 def unresolved(values):
     failures = [value for value in values if isinstance(value, Unavailable)]
     if not failures:
@@ -162,8 +175,11 @@ def unresolved(values):
 
 
 class Evaluation:
-    def __init__(self, facts, result, year_end_cash):
+    def __init__(self, facts, result, year_end_cash, *, assumptions=None):
         self.facts = facts
+        self.assumptions = assumptions or {}
+        self.input_facts = {}
+        self.used_assumptions = {}
         self.result = result
         self.used = {}
         self.dependencies = {}
@@ -185,6 +201,11 @@ class Evaluation:
         if op == 'fact':
             name, kind = args
             value = self.facts.get(name)
+            if name in self.facts:
+                self.input_facts[name] = value
+            elif assumption := self.assumptions.get((name, kind)):
+                value = assumption.value
+                self.used_assumptions[name] = assumption.model_dump()
             if value is None:
                 return Unavailable('missing_input', missing=(name,))
             self.used[name] = value
@@ -197,6 +218,8 @@ class Evaluation:
             amount, detail = self.result(name)
             self.dependencies[name] = detail
             self.used.update(detail['used_facts'])
+            self.input_facts.update(detail['input_facts'])
+            self.used_assumptions.update(detail['used_assumptions'])
             return amount
         if op == 'year_end_cash':
             target, version, evidence = args

@@ -12,16 +12,19 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Path, Query
 from fastapi.responses import JSONResponse, StreamingResponse, Response, HTMLResponse
 from urllib.parse import quote
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 from starlette.routing import Match
 
 from .review_reporter import ReviewItemNotFoundError, ReviewItemAlreadyResolvedError, InvalidReviewResolutionError
 from .documents import (
-    DocumentNotFoundError, DocumentSourceNotFoundError, NumericLayoutError, TextLayoutError,
+    DocumentNotFoundError, DocumentOriginalIntegrityError, DocumentSourceNotFoundError, NumericLayoutError, TextLayoutError,
     UnsupportedNumericDocumentError, UnsupportedTextDocumentError, LayoutStorageError,
     SavedLayoutNotFoundError, UnsupportedLayoutDocumentError,
 )
 from .companies import CompanyNotFoundError, DuplicateCompanyError
+from .company_material_routes import mount_company_materials
+from .company_profile import CompanyProfileUnavailable
+from .company_materials import CompanyMaterials
 from .conversation_materials import ProductDocumentRead
 from .products import ProductNotFoundError
 from .illustration_chat import ChatInput
@@ -29,13 +32,19 @@ from .insurance_conversation import conversation_router
 from .client_credentials import ClientCredentials, is_client_token
 from .identity import ManagementPrincipal, Principal, TenantPrincipal
 from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
+from .product_distribution import ASSOCIATION_CATEGORIES, DistributionSalesStatus, ProductDistribution
 from .quote_cases import CaseError, QuoteCases
 from .quote_case_routes import mount_quote_cases
-from .dividend.notices import NoticeReader
+from .dividend.notices import NoticeReader, PublishedNotices
+from .dividend.queries import (
+    DividendHistory, DividendHistoryUnavailable, DividendSummary, company_dividend_summary,
+    add_edition_formula_evidence, product_dividends, series_dividends, validate_report_year,
+)
 from .dividend.routes import mount_dividends
 from .illustration import Conditions, RateConditions, illustration, read_external
 from .illustration_tools import YearsInput, calculate_premium, full_illustration, query_years
-from .benefits import BenefitInput, BenefitResult, calculate_benefits
+from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
+from .benefit_requirements import BenefitRequirements
 from .schedules import DuplicateScheduleError, ScheduleNotFoundError
 from .tasks import AssociationDisabledError, QueueUnavailableError, TaskNotControllableError, TaskNotFoundError
 
@@ -45,6 +54,7 @@ def authenticated_principal(request: Request) -> Principal:
 
 
 AuthenticatedPrincipal = Annotated[Principal, Depends(authenticated_principal)]
+DividendReportYear = Annotated[int, Query(ge=1000, le=9999), AfterValidator(validate_report_year)]
 
 _IDENTITY_QUERY = {"tenant_id", "tenantId", "principal_id", "principalId", "client_id", "clientId"}
 _IDENTITY_HEADERS = {"x-tenant-id", "x-principal-id", "x-client-id"}
@@ -219,7 +229,9 @@ class ScheduleUpdate(BaseModel):
 def create_app(*, internal_api_token: str, company_service=None, product_service=None, settings_service=None, task_service=None, schedule_service=None, document_service=None, review_service=None, refresh_scheduler=None,
                illustration_reader=None, illustration_lookup=read_external, illustration_chat=None, illustration_rate_reader=None,
                conversation_service=None, client_credentials: ClientCredentials | None = None,
-               quote_cases: QuoteCases | None = None, tenant_conversations=None, crawl_access=None, dividend_notices: NoticeReader | None = None) -> FastAPI:
+               quote_cases: QuoteCases | None = None, tenant_conversations=None,
+               dividend_notices: NoticeReader | None = None, dividend_history=None, company_materials=None,
+               script_service=None, delivery_view=None) -> FastAPI:
     if not internal_api_token or is_client_token(internal_api_token):
         raise ValueError("INTERNAL_API_TOKEN 必须是独立的管理端令牌")
     management = ManagementPrincipal()
@@ -236,21 +248,22 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         yield
 
     app = FastAPI(lifespan=lifespan)
-    mount_dividends(app, product_service, document_service, dividend_notices or NoticeReader())
+    mount_dividends(app, product_service, document_service, dividend_notices or PublishedNotices())
     identity_routes = APIRouter()
     business_routes = APIRouter()
     # Tenant credentials can only reach routes registered with an explicit scope.
     conversations = conversation_router(conversation_service, product_service, illustration_reader,
                                         illustration_lookup, illustration_rate_reader, tenant_conversations)
     tenant_routes = [("identity:read", identity_routes), ("insurance:calculate", business_routes)]
-    if crawl_access is not None:
-        from .conversation_crawl import crawl_router
-        crawl_routes = crawl_router(crawl_access)
-        tenant_routes.append(("insurance:calculate", crawl_routes))
-        app.include_router(crawl_routes)
     if tenant_conversations is not None:
         tenant_routes.append(("insurance:calculate", conversations))
     business = InsuranceService(product_service, lookup=illustration_lookup, documents=document_service)
+    if company_materials is None and all(service is not None for service in (
+            company_service, product_service, document_service)):
+        company_materials = CompanyMaterials(company_service, product_service, document_service, task_service,
+                                             dividend_history)
+    if company_materials is not None:
+        mount_company_materials(business_routes, company_materials)
     if quote_cases is not None:
         mount_quote_cases(business_routes, quote_cases, business, illustration_reader,
                           illustration_rate_reader or illustration_reader)
@@ -263,6 +276,14 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     @app.exception_handler(CaseError)
     async def quote_case_error(request: Request, error: CaseError):
         return JSONResponse(status_code=error.status, content=error.payload)
+
+    @app.exception_handler(DividendHistoryUnavailable)
+    async def dividend_history_unavailable(request: Request, error: DividendHistoryUnavailable):
+        return JSONResponse(status_code=503, content={'code': error.code, 'message': error.message})
+
+    @app.exception_handler(CompanyProfileUnavailable)
+    async def company_profile_unavailable(request: Request, error: CompanyProfileUnavailable):
+        return JSONResponse(status_code=503, content={'code': error.code, 'message': error.message})
 
     @app.exception_handler(ReviewItemNotFoundError)
     async def review_not_found(request: Request, error: ReviewItemNotFoundError):
@@ -279,6 +300,11 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     @app.exception_handler(DocumentNotFoundError)
     async def document_not_found_handler(request: Request, error: DocumentNotFoundError):
         return JSONResponse(status_code=404, content={'code': 'not_found', 'message': f'文件不存在：{error}'})
+
+    @app.exception_handler(DocumentOriginalIntegrityError)
+    async def document_original_integrity_error(request: Request, error: DocumentOriginalIntegrityError):
+        return JSONResponse(status_code=503, content={'code': 'original_integrity_error',
+                                                      'message': f'留存原件未通过完整性校验：{error}'})
 
     @app.exception_handler(DocumentSourceNotFoundError)
     async def document_source_not_found_handler(request: Request, error: DocumentSourceNotFoundError):
@@ -357,6 +383,10 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
     def read_identity(principal: AuthenticatedPrincipal) -> Principal:
         return principal
 
+    if script_service is not None:
+        from .script_routes import mount_script_routes
+        mount_script_routes(business_routes, script_service)
+
     if refresh_scheduler is not None:
         @app.post('/api/index-refresh/check')
         async def check_index_refresh():
@@ -382,10 +412,27 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
     @app.get("/api/categories")
     async def categories():
-        names = ("人寿保险", "年金保险", "健康保险", "意外伤害保险", "委托管理业务")
-        return {"source": "association", "items": [{"code": f"PubNewProdTypeCode_{index:02d}", "name": name} for index, name in enumerate(names)]}
+        return {"source": "association", "items": [{"code": code, "name": name} for code, name in ASSOCIATION_CATEGORIES.items()]}
 
     if company_service is not None:
+        @business_routes.get('/api/insurance/companies/{company_id}/dividends/series', response_model=DividendHistory)
+        def get_insurance_series_dividend_history(
+            principal: AuthenticatedPrincipal,
+            company_id: Annotated[int, Path(gt=0)],
+            series_name: Annotated[str, Query(min_length=1, max_length=255)],
+            report_year: DividendReportYear | None = None,
+            snapshot_id: Annotated[int | None, Query(gt=0)] = None,
+        ):
+            return series_dividends(dividend_history, company_service, company_id, series_name, report_year, snapshot_id)
+
+        @business_routes.get('/api/insurance/companies/{company_id}/dividends/summary', response_model=DividendSummary)
+        def get_insurance_company_dividend_summary(
+            principal: AuthenticatedPrincipal,
+            company_id: Annotated[int, Path(gt=0)],
+            report_year: DividendReportYear,
+        ):
+            return company_dividend_summary(dividend_history, company_service, company_id, report_year)
+
         @app.get("/api/companies")
         def list_companies():
             return {"items": company_service.list()}
@@ -434,12 +481,32 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             _, output = await asyncio.to_thread(business.calculate, product_id, full_illustration, data, snapshot=rules)
             return output
 
+        @business_routes.get('/api/products/{product_id}/illustration/benefits/schema', response_model=BenefitRequirements)
+        async def product_benefit_requirements(
+            principal: AuthenticatedPrincipal,
+            product_id: int = Path(gt=0),
+            group_keys: Annotated[list[BenefitGroupKey] | None, Query(min_length=1, max_length=30)] = None,
+        ):
+            snapshot = await product_snapshot(product_id, illustration_reader)
+            return await asyncio.to_thread(business.benefit_requirements, product_id, snapshot, group_keys)
+
         @business_routes.post('/api/products/{product_id}/illustration/benefits', response_model=BenefitResult)
         async def product_benefits(data: BenefitInput, principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
             snapshot = await product_snapshot(product_id, illustration_reader)
-            return await asyncio.to_thread(calculate_benefits, product_id, snapshot, data, lookup=illustration_lookup)
+            return await asyncio.to_thread(business.calculate_benefits, product_id, snapshot, data)
 
     if product_service is not None:
+        @business_routes.get('/api/insurance/products/{product_id}/dividends/history', response_model=DividendHistory)
+        async def get_insurance_product_dividend_history(
+            principal: AuthenticatedPrincipal,
+            product_id: Annotated[int, Path(gt=0)],
+            report_year: DividendReportYear | None = None,
+            snapshot_id: Annotated[int | None, Query(gt=0)] = None,
+        ):
+            result = await asyncio.to_thread(product_dividends, dividend_history, product_service,
+                                             product_id, report_year, snapshot_id)
+            return await add_edition_formula_evidence(result, illustration_reader)
+
         @business_routes.get('/api/insurance/products')
         def search_insurance_products(
             principal: AuthenticatedPrincipal,
@@ -455,6 +522,14 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             except InvalidProductQuery as exc:
                 return JSONResponse(status_code=400, content={'code': 'validation_error', 'message': str(exc)})
             return {'items': items}
+
+        @business_routes.get('/api/insurance/products/distribution', response_model=ProductDistribution)
+        def get_insurance_product_distribution(
+            principal: AuthenticatedPrincipal,
+            company_id: Annotated[int, Query(gt=0)],
+            sales_status: DistributionSalesStatus | None = None,
+        ):
+            return business.product_distribution(company_id, sales_status=sales_status, reviews=review_service)
 
         @business_routes.get('/api/insurance/products/{product_id}')
         def get_insurance_product(principal: AuthenticatedPrincipal, product_id: int = Path(gt=0)):
@@ -477,10 +552,19 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             if 'error' in result:
                 status = {
                     'document_outside_product': 404, 'document_unavailable': 404,
-                    'document_storage_unavailable': 503, 'document_parse_failed': 422,
+                    'document_storage_unavailable': 503, 'document_not_ready': 409,
                 }.get(result['code'], 400)
                 return JSONResponse(status_code=status, content=result)
             return result
+
+        def describe(rows):
+            if delivery_view is None:
+                return {}
+            try:
+                return {'deliverySummary': delivery_view(rows)}
+            except Exception:
+                # An offline local catalog must not prevent access to the development database.
+                return {'deliverySummary': {'error': '演示目录或发布存储暂不可读，请核对服务与版本'}}
 
         @app.get("/api/products")
         def list_products(
@@ -493,7 +577,8 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
             materialType: Literal['clause', 'rate_table', 'cash_value_table', 'prospectus'] | None = None,
             materialStatus: Literal['not_run', 'not_found', 'downloaded', 'search_failed', 'download_failed', 'attribution_pending'] | None = None,
         ):
-            return {"items": product_service.list(company_id=companyId, status=status, q=q, integration_status=integrationStatus, limit=limit, offset=offset, material_type=materialType, material_status=materialStatus)}
+            rows = product_service.list(company_id=companyId, status=status, q=q, integration_status=integrationStatus, limit=limit, offset=offset, material_type=materialType, material_status=materialStatus)
+            return {'items': rows, **describe(rows)}
 
         @app.patch("/api/products/{product_id}")
         def correct_product(data: ProductCorrection, product_id: int = Path(gt=0)):
@@ -501,7 +586,9 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
 
         @app.get("/api/products/{product_id}")
         def get_product(product_id: int = Path(gt=0)):
-            return product_service.get(product_id)
+            row = product_service.get(product_id)
+            describe([row])
+            return row
 
     if review_service is not None:
         @app.post('/api/review-items/{item_id}/resolve')
@@ -575,7 +662,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         @app.get('/api/documents/{document_id}/parsed-content')
         async def document_parsed_content(document_id: int = Path(gt=0)):
             try:
-                return await document_service.get_parsed_content(document_id)
+                return await document_service.get_parsed_content(document_id, prefer_saved=True)
             except UnsupportedTextDocumentError:
                 return JSONResponse(status_code=415, content={
                     'code': 'unsupported_text_document', 'message': '仅支持产品条款和说明书 PDF',
@@ -695,7 +782,7 @@ def create_app(*, internal_api_token: str, company_service=None, product_service
         @app.get("/api/crawl-tasks")
         def list_tasks(
             status: Literal['queued', 'running', 'completed', 'partial_failed', 'failed', 'cancelled'] | None = None,
-            type: Literal['association_index', 'company_documents', 'company_site_discovery'] | None = None,
+            type: Literal['association_index', 'company_documents', 'company_site_discovery', 'company_upstream'] | None = None,
             companyId: int | None = Query(default=None, gt=0), productId: int | None = Query(default=None, gt=0),
             limit: int | None = Query(default=None, ge=1, le=100), offset: int = Query(default=0, ge=0),
         ):

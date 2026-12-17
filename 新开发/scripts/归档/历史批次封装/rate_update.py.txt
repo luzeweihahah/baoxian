@@ -1,0 +1,103 @@
+"""Version the accumulation fix with the 47 prior registrations and unchanged sample inputs."""
+import shutil,sys,os,subprocess
+from freeze import BASE,CUT,DEV,read,write,sha
+from pathlib import Path
+
+PARENT={'release': 'release-10', 'sha256': '8620bfdbdf190bf275164c1a612af8483a62a8f17bd78b3c9b63cd481cf28eef'}
+HERE=Path(__file__).resolve().parent
+WEB=DEV/'apps/illustration-review'
+def rebuild(root,manifest,policy):
+    from package16 import checks
+    sys.path.insert(0,str(root/'app'))
+    from dividend16.bridge import Adapter
+    app=Adapter(root,manifest['products'])
+    for i,item in manifest['products'].items():
+        if not item.get('source_id') or i not in policy:continue
+        pid=int(i)
+        path=root/f'data/{i}.json'
+        record=read(path)
+        prior=record['scenarios'][0]
+        newer=app.run(pid,prior['trialInputs'])['case']
+        assert len(newer['tables'])==len(prior['tables'])==1
+        t0,t1=prior['tables'][0],newer['tables'][0]
+        assert t1['columns']==t0['columns'] and not t1['missing']
+        for x,y in zip(t0['rows'],t1['rows'],strict=True):
+            assert x['year']==y['year']
+            for c,v,w in zip(t0['columns'],x['cells'],y['cells'],strict=True):
+                if c['category']!='non_guaranteed' or '累积红利' not in c['label']:assert v==w,(pid,c['label'])
+        record['scenarios'][0]=newer
+        write(path,record)
+        for j,test in enumerate(item['checks']):
+            req=test['request']
+            updated=checks(app.run(pid,req)['case'],req)
+            if policy[i]['rateMode']!='implied':assert updated==test,(i,j)
+            item['checks'][j]=updated
+
+def package(name):
+    assert read(CUT/'active.json')==PARENT and name.startswith('release-') and name[8:].isdigit()
+    prev=CUT/PARENT['release']
+    assert sha(prev/'seal.json')==PARENT['sha256'] and (CUT/('accepted-'+PARENT['sha256'])).is_file()
+    root=CUT/name
+    root.mkdir(exist_ok=False)
+    for file,h in read(prev/'seal.json').items():
+        dst=root/file
+        dst.parent.mkdir(exist_ok=True,parents=True)
+        shutil.copyfile(prev/file,dst)
+        assert sha(dst)==h,file
+    manifest=read(root/'manifest.json')
+    manifest['previous_edition']=PARENT
+    shutil.copyfile(WEB/'annual_rates.json',root/'app/annual_rates.json')
+    policy=read(root/'app/annual_rates.json')
+    assert len(policy)==27
+    for i,r in policy.items():
+        assert manifest['products'][i]['documents'][str(r['documentId'])]==r['sha256']
+    for file in ['dividend_methods.py','dividend_curve.py','live.py']:
+        shutil.copyfile(WEB/file,root/'app'/file)
+    for file in ['bridge.py','taikang/module.py','taiping/module.py']:
+        shutil.copyfile(HERE/file,root/'app/dividend16'/file)
+    # Carry only the changed form logic into the pinned version of the page.
+    js=root/'app/app.js'
+    before=js.read_text(encoding='utf8')
+    new=(WEB/'app.js').read_text(encoding='utf8')
+    for first,last in [('function conditionLabel(', 'function originalLink('),
+                       ('function methodFor(', 'function rememberDraft('),
+                       ('function captureTrialForm(', 'function trialNotice('),
+                       ('async function submitTrial(', 'function displayNumber('),
+                       ('function refreshTrialFields(', "query('#workspace').addEventListener('change'")]:
+        before=before[:before.index(first)] + new[new.index(first):new.index(last)] + before[before.index(last):]
+    assert all(key not in before for key in ('curveMode','说明书参考案例','policy-evidence','curve-help','curve-summary'))
+    assert 'function ratePolicy(' in before
+    js.write_text(before,encoding='utf8')
+    mcp=root/'app/published_mcp.py'
+    mcp.write_text(mcp.read_text(encoding='utf8').replace('可选 accumulation_rate（年累息率百分数）、dividend_scenario_id、dividend_factor 百分比、partner_basic_amount。','仅 rateMode=assumption 的累积生息产品接受自选 accumulation_rate（百分数）。其他产品按同版披露或推算的固定基准。可选 dividend_scenario_id、dividend_factor 百分比、partner_basic_amount。'),encoding='utf8')
+    for i,product in manifest['products'].items():
+        if not product.get('source_id'):continue
+        path=root/f'registrations/{i}.json'
+        snap=read(path)
+        snap.update(code=sha(root/f"app/dividend16/{product['module']}/module.py"),adapter=sha(root/'app/dividend16/bridge.py'))
+        snap['annual_rate_policy']=policy.get(i)
+        write(path,snap)
+        product.update(edition=sha(path),snapshot_sha256=sha(path))
+    rebuild(root,manifest,policy)
+    manifest['files']={p.relative_to(root).as_posix():sha(p) for p in root.rglob('*') if p.is_file() and p.name!='manifest.json'}
+    write(root/'manifest.json',manifest)
+    write(root/'seal.json',{**manifest['files'],'manifest.json':sha(root/'manifest.json')})
+    pin=dict(release=name,sha256=sha(root/'seal.json'))
+    write(CUT/('checks-'+name)/'pin.json',pin)
+    print(pin,flush=True)
+def prepare_mcp(name):
+    from deploy import child,MCP
+    from verify_http import staging
+    with staging(name,18718) as tok:
+        with (CUT/('checks-'+name)/'stage-mcp.log').open('w',encoding='utf8') as log:
+            child([str(MCP),'-B','-X','utf8',str(HERE/'mcp16.py'),name],env=dict(os.environ,STAGE_TOKEN=tok),stderr=log)
+if __name__=='__main__':
+    action,name=sys.argv[1:3]
+    if action=='package':package(name)
+    elif action=='mcp':prepare_mcp(name)
+    elif action=='publish':
+        import deploy
+        assert read(CUT/name/'manifest.json')['previous_edition']==PARENT
+        deploy.BASE_PIN=PARENT
+        deploy.publish(name)
+    else:raise ValueError(action)

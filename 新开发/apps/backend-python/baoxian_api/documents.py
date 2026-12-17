@@ -1,15 +1,19 @@
 import asyncio
+from collections import deque
+from hashlib import sha256
 import json
 import logging
 from weakref import WeakValueDictionary
 
 from .companies import MySQLCompanyService
+from .database_helpers import qualified_database
 from .products import ProductNotFoundError
 from .tasks import public_row
 
 
 class DocumentNotFoundError(Exception): pass
 class DocumentSourceNotFoundError(Exception): pass
+class DocumentOriginalIntegrityError(Exception): pass
 class UnsupportedNumericDocumentError(Exception): pass
 class NumericLayoutError(Exception): pass
 class UnsupportedTextDocumentError(Exception): pass
@@ -27,8 +31,32 @@ DOCUMENT_FIELDS = 'id,type,mime_type,sha256,storage_key'
 logger = logging.getLogger(__name__)
 
 
+def _is_pdf(mime_type):
+    return (mime_type or '').partition(';')[0].strip().lower() == 'application/pdf'
+
+
 def _layout_key(row):
     return f'layouts/{LAYOUT_STORAGE_VERSION}/{row["id"]}/{row["type"]}/{row["sha256"]}.json'
+
+
+def _check_saved_layout(body, row):
+    from .numeric_pdf.common import stable_hash
+
+    try:
+        layout = json.loads(body)
+    except ValueError as error:
+        raise LayoutStorageError('已保存的解析结果损坏，请重新解析') from error
+    version = stable_hash(['document-version-v1', str(row['id']), row['sha256']])
+    kind = row['type']
+    schema = 'mapping-input-v1' if kind in NUMERIC_LAYOUT_TYPES else 'document-content-v1'
+    if (not isinstance(layout, dict) or layout.get('schema') != schema
+            or layout.get('source_sha256') != row['sha256']
+            or layout.get('document_version_id') != version
+            or layout.get('document_type') != LAYOUT_TYPES.get(kind)
+            or not isinstance(layout.get('pages'), list)
+            or (kind in NUMERIC_LAYOUT_TYPES and not isinstance(layout.get('tables'), list))):
+        raise LayoutStorageError('已保存的解析结果与资料版本不符，请重新解析')
+    return layout
 
 
 def _layout_status(layout):
@@ -84,6 +112,7 @@ class DocumentService:
         self.crawl = MySQLCompanyService(crawl_database_url)
         self.storage = storage
         self._layout_locks = WeakValueDictionary()
+        self._validated_saved_layouts = deque(maxlen=32)
 
     def _query(self, database, sql, args):
         with database._connect() as connection:
@@ -111,13 +140,13 @@ class DocumentService:
 
     async def get_numeric_layout(self, document_id):
         row = await self._layout_document(document_id)
-        if row['type'] not in NUMERIC_LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
+        if row['type'] not in NUMERIC_LAYOUT_TYPES or not _is_pdf(row['mime_type']):
             raise UnsupportedNumericDocumentError(document_id)
         return await self._extract_layout(row, _parse_numeric_layout, NUMERIC_LAYOUT_TYPES[row['type']])
 
     async def get_parsed_content(self, document_id, *, prefer_saved=False):
         row = await self._layout_document(document_id)
-        if row['type'] not in TEXT_LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
+        if row['type'] not in TEXT_LAYOUT_TYPES or not _is_pdf(row['mime_type']):
             raise UnsupportedTextDocumentError(document_id)
         if prefer_saved:
             from .numeric_pdf.common import stable_hash
@@ -145,7 +174,8 @@ class DocumentService:
         fields = ','.join('d.' + field for field in DOCUMENT_FIELDS.split(','))
         marks = ','.join(['%s'] * len(LAYOUT_TYPES))
         sql = (f'SELECT {fields} FROM product p LEFT JOIN document d ON d.product_id=p.id '
-               f"AND d.link_status='current' AND d.mime_type='application/pdf' AND d.type IN ({marks}) "
+               f"AND d.link_status='current' AND d.type IN ({marks}) "
+               "AND LOWER(TRIM(SUBSTRING_INDEX(d.mime_type, ';', 1)))='application/pdf' "
                'WHERE p.id=%s ORDER BY d.id')
         rows = await asyncio.to_thread(self._query, self.product, sql, (*LAYOUT_TYPES, product_id))
         if not rows:
@@ -179,9 +209,17 @@ class DocumentService:
     async def get_saved_layout(self, document_id):
         row = await self._layout_document(document_id)
         key = _layout_key(row)
-        if not await self._storage_call(self.storage.exists, key):
+        obj = await self._storage_call(self.storage.get_if_present, key)
+        if obj is None:
             raise SavedLayoutNotFoundError(document_id)
-        return await self._read_saved_layout(key)
+        body = obj['body']
+        # The official key can be replaced by a reparse. Cache validation only
+        # for the exact bytes fetched under the current document metadata.
+        snapshot = (key, sha256(body).digest())
+        if snapshot not in self._validated_saved_layouts:
+            await asyncio.to_thread(_check_saved_layout, body, row)
+            self._validated_saved_layouts.append(snapshot)
+        return body
 
     async def _save_partial_or_failed_layout(self, key, body, kind, status):
         while True:
@@ -202,7 +240,7 @@ class DocumentService:
 
     async def _parse_and_save(self, row, force, summarize=False):
         kind = row['type']
-        if kind not in LAYOUT_TYPES or row['mime_type'] != 'application/pdf':
+        if kind not in LAYOUT_TYPES or not _is_pdf(row['mime_type']):
             raise UnsupportedLayoutDocumentError(row['id'])
         key = _layout_key(row)
         async with self._layout_lock(key):
@@ -267,6 +305,78 @@ class DocumentService:
         sql = 'SELECT id,document_id,task_id,snapshot_kind,source_url,download_url,snapshot_key,page_title,supporting_text,fetched_at FROM document_snapshot WHERE task_id=%s ORDER BY id DESC'
         return [public_row(row) for row in await asyncio.to_thread(self._query, self.crawl, sql, (task_id,))]
 
+    async def _task_material_sources(self, task_id, source_id=None):
+        product_database = qualified_database(self.crawl, self.product)
+        sql = f"""SELECT s.id AS source_id, s.task_id, s.document_id, s.product_ids, s.source_url,
+                         s.download_url, s.fetched_at, s.snapshot_key, s.snapshot_kind, s.page_title,
+                         s.supporting_text, d.product_id, d.type, d.link_status, d.sha256,
+                         d.storage_key, d.filename, d.mime_type, d.size
+                  FROM document_snapshot s LEFT JOIN {product_database}.document d ON d.id=s.document_id
+                  WHERE s.task_id=%s"""
+        args = (task_id,)
+        if source_id is not None:
+            sql += ' AND s.id=%s'
+            args += (source_id,)
+        rows = await asyncio.to_thread(self._query, self.crawl, sql + ' ORDER BY s.id', args)
+        for row in rows:
+            row['product_ids'] = json.loads(row['product_ids'])
+        return [public_row(row) for row in rows]
+
+    async def list_task_material_sources(self, task_id):
+        return await self._task_material_sources(task_id)
+
+    async def list_product_material_sources(self, company_id, product_id=None):
+        """Read linked originals and unassigned originals retained by the company's tasks."""
+        return await self._product_material_sources(company_id, product_id=product_id)
+
+    async def _product_material_sources(self, company_id, *, product_id=None, document_id=None):
+        product_database = qualified_database(self.crawl, self.product)
+        sql = f"""SELECT d.id AS document_id, d.product_id, d.type, d.link_status, d.sha256,
+                         d.storage_key, d.filename, d.mime_type, d.size,
+                         d.source_url AS product_url, COALESCE(s.download_url,d.download_url) AS download_url,
+                         s.id AS source_id, s.task_id, s.product_ids,
+                         COALESCE(s.source_url,d.source_url) AS source_url, s.snapshot_key, s.snapshot_kind,
+                         COALESCE(s.page_title,d.page_title) AS page_title, s.supporting_text,
+                         COALESCE(s.fetched_at,d.created_at) AS fetched_at
+                  FROM {product_database}.document d
+                  LEFT JOIN {product_database}.product p ON d.product_id=p.id
+                  LEFT JOIN document_snapshot s ON s.document_id=d.id
+                  LEFT JOIN crawl_task t ON t.id=s.task_id AND d.product_id IS NULL
+                  WHERE (p.company_id=%s OR (d.product_id IS NULL AND t.scope->'$.company.id'=%s))"""
+        args = (company_id, company_id)
+        if product_id is not None:
+            sql += ' AND (p.id=%s OR (d.product_id IS NULL AND JSON_CONTAINS(s.product_ids, CAST(%s AS JSON))))'
+            args += (product_id, str(product_id))
+        if document_id is not None:
+            sql += ' AND d.id=%s'
+            args += (document_id,)
+        rows = await asyncio.to_thread(self._query, self.crawl, sql + ' ORDER BY d.id,s.id', args)
+        for row in rows:
+            row['product_ids'] = json.loads(row['product_ids']) if row['product_ids'] is not None else []
+        return [public_row(row) for row in rows]
+
+    async def get_task_material_original(self, task_id, source_id):
+        rows = await self._task_material_sources(task_id, source_id)
+        if not rows:
+            raise DocumentSourceNotFoundError(source_id)
+        source = rows[0]
+        if not source['storageKey']:
+            raise DocumentNotFoundError(source['documentId'])
+        return {**await self._read_material_original(source, source_id), 'source': source}
+
+    async def get_product_material_original(self, company_id, document_id):
+        rows = await self._product_material_sources(company_id, document_id=document_id)
+        if not rows:
+            raise DocumentNotFoundError(document_id)
+        return await self._read_material_original(rows[0], document_id)
+
+    async def _read_material_original(self, source, reference_id):
+        obj = await self.storage.get(source['storageKey'])
+        if sha256(obj['body']).hexdigest() != source['sha256']:
+            raise DocumentOriginalIntegrityError(reference_id)
+        return {'body': obj['body'], 'contentType': source['mimeType'],
+                'filename': source['filename']}
+
     async def get_snapshot(self, source_id):
         rows = await asyncio.to_thread(self._query, self.crawl, 'SELECT snapshot_key FROM document_snapshot WHERE id=%s', (source_id,))
         if not rows: raise DocumentSourceNotFoundError(source_id)
@@ -279,8 +389,12 @@ class DocumentService:
         sql = 'SELECT * FROM document_failure'
         if conditions:
             sql += ' WHERE ' + ' AND '.join(column + '=%s' for column, _ in conditions)
-        sql += ' ORDER BY id DESC LIMIT %s'
-        rows = await asyncio.to_thread(self._query, self.crawl, sql, tuple(value for _, value in conditions) + (limit,))
+        sql += ' ORDER BY id DESC'
+        args = tuple(value for _, value in conditions)
+        if limit is not None:
+            sql += ' LIMIT %s'
+            args += (limit,)
+        rows = await asyncio.to_thread(self._query, self.crawl, sql, args)
         async def names(table, ids):
             if not ids: return {}
             sql = 'SELECT id,name FROM ' + table + ' WHERE id IN (' + ','.join(['%s'] * len(ids)) + ')'

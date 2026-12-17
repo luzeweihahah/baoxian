@@ -19,6 +19,7 @@ from baoxian_api.insurance_conversation import ConversationService, Conversation
 from baoxian_api.insurance_service import InsuranceService
 from baoxian_api.products import ProductNotFoundError
 from test_illustration import KEY, RULE, TABLE
+from numeric_fixtures import rate_result
 
 
 def lookup(definition, *, table_key, age, year):
@@ -45,10 +46,8 @@ async def read(product_id):
 
 RATE = dict(
     artifact_id=9, source=dict(product_id=382),
-    result=dict(document_type='premium_rate', observations=[dict(
-        conditions=dict(age=0, sex='male', payment_years=1), status='value', value='2500', source={},
-        measure=dict(quantity='sum_assured', denominator='annual_premium', basis=1000, unit='CNY'),
-    )]),
+    result=rate_result([(dict(age=0, sex='male', payment_years=1), '2500')],
+        measure=dict(quantity='sum_assured', denominator='annual_premium', basis=1000, unit='CNY')),
 )
 
 
@@ -104,6 +103,28 @@ class ControlledRunner:
 
 
 class InsuranceConversationTest(unittest.TestCase):
+    def test_benefit_tools_use_reviewed_binding_without_changing_quote_conditions(self):
+        from unittest.mock import patch
+        from test_benefits import DEATH_FACTS, DEATH_GROUP, PRODUCT, death_fixture
+
+        rows, registry = death_fixture()
+        conditions = {'age': 30}
+        tools = ConversationTools(Products(), lambda _: rows, lookup, PRODUCT, conditions)
+        handlers = {item['schema']['name']: item['handler'] for item in tools.definitions()}
+        with patch('baoxian_api.benefits._registry', return_value=registry):
+            schema = handlers['get_insurance_benefit_requirements']({})
+            self.assertEqual(schema['default_mode'], 'normal')
+            result = handlers['calculate_insurance_benefits'](dict(group_keys=[DEATH_GROUP], facts=DEATH_FACTS))
+        settlement = result['groups'][0]['settlement']
+        self.assertEqual(settlement['status'], 'calculated')
+        self.assertEqual(settlement['branch_id'], 'covered_death')
+        self.assertTrue(settlement['used_assumptions'])
+        self.assertEqual(tools.receipt()['benefit_result'], result)
+        self.assertEqual(tools.receipt()['conditions'], conditions)
+        self.assertIsNone(tools.receipt()['result'])
+        tools.select(383)
+        self.assertIsNone(tools.receipt().get('benefit_result'))
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

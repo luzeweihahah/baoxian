@@ -1,0 +1,1411 @@
+{
+  "summary": {
+    "file_count": 58,
+    "unique": 58,
+    "read": {
+      "ok": 57,
+      "PasswordError": 1
+    },
+    "formulas": 56,
+    "matches": 0
+  },
+  "products": [
+    {
+      "id": 16,
+      "name": "友邦臻裕人生年金保险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 17,
+      "name": "太保鑫福相伴（优享26A）终身寿险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 20,
+      "name": "友邦盛世经典众享版2026终身寿险（分红型）",
+      "exact": [],
+      "check": [
+        "8【步步高3.0版A款+交清增额】利益演示-加密.xlsb",
+        "国华永乐福建议书【减保版】-20241114.xlsx",
+        "国华永享福终身寿险（至尊版）Excel建议书（升级版）20241011.xlsx"
+      ]
+    },
+    {
+      "id": 23,
+      "name": "太保鑫耀鹏程G（恒赢版）终身寿险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 112,
+      "name": "国寿鑫安盈两全保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 114,
+      "name": "国寿康宁保两全保险（庆典版）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 115,
+      "name": "国寿附加康宁保提前给付重大疾病保险（庆典版）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 122,
+      "name": "国寿鑫鸿寿养老年金保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 162,
+      "name": "工银安盛人寿盛享丰年养老年金保险（2.0版）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 163,
+      "name": "工银安盛人寿盛世相守26养老年金保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 164,
+      "name": "工银安盛人寿财富嘉两全保险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 165,
+      "name": "工银安盛人寿鑫享世承终身寿险（2.0版）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 167,
+      "name": "工银安盛人寿盛佑颐养25养老年金保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 213,
+      "name": "平安安盈年金保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 214,
+      "name": "平安盈尊1号终身寿险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 215,
+      "name": "平安安盈1号年金保险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 217,
+      "name": "平安附加生命尊严（A款）提前给付护理保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 220,
+      "name": "平安安盈优享（A款）年金保险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 262,
+      "name": "中邮邮颐安康（康享C款）养老年金保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 264,
+      "name": "中邮臻享一生2025终身寿险（分红型）",
+      "exact": [],
+      "check": [
+        "6信泰倍爱传承（2025）终身寿险单机版计划书20240617（MR审核）.xlsx",
+        "6信泰倍爱传承（2025）终身寿险单机版计划书20240617（MR审核）_1_.xlsx",
+        "8【步步高3.0版A款+交清增额】利益演示-加密.xlsb",
+        "NEW——乐享金生2.0产品计算器（0221版） - 万能.xlsx",
+        "NEW——臻爱一生2.0产品计算器.xlsx",
+        "【计算器4%】《国民福寿双全B01款两全保险（分红型）》计划书20250327.xlsx",
+        "国华万年青（尊享版）建议书20250401.xlsx"
+      ]
+    },
+    {
+      "id": 265,
+      "name": "中邮扬帆985年金保险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 268,
+      "name": "中邮智多星A款教育年金保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 315,
+      "name": "阳光人寿金稳利E款两全保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 316,
+      "name": "阳光人寿金稳利（浓情版）两全保险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 317,
+      "name": "阳光人寿臻安人生（金悦版）终身寿险",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 360,
+      "name": "泰康岁月有约2026养老年金保险（分红型）",
+      "exact": [],
+      "check": [
+        "8【步步高3.0版A款+交清增额】利益演示-加密.xlsb"
+      ]
+    },
+    {
+      "id": 363,
+      "name": "泰康鑫享世家2026（尊享版B款）终身寿险（分红型）",
+      "exact": [],
+      "check": [
+        "8【步步高3.0版A款+交清增额】利益演示-加密.xlsb"
+      ]
+    },
+    {
+      "id": 364,
+      "name": "泰康泰盈人生2026（优享版）年金保险（分红型）",
+      "exact": [],
+      "check": [
+        "8【步步高3.0版A款+交清增额】利益演示-加密.xlsb"
+      ]
+    },
+    {
+      "id": 411,
+      "name": "新华人寿保险股份有限公司宏禧乐尊悦版两全保险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 412,
+      "name": "新华人寿保险股份有限公司宏禧乐安悦版两全保险（分红型）",
+      "exact": [],
+      "check": []
+    },
+    {
+      "id": 415,
+      "name": "新华人寿保险股份有限公司未来星少儿年金保险（分红型）",
+      "exact": [],
+      "check": []
+    }
+  ],
+  "books": [
+    {
+      "sha256": "667961fe79cdb6d7e114587236c2b66ff27f13068847ca4804326e8d34b06b9a",
+      "name": "1183 百年盈悦人生终身寿险（含减保演示）利益演示(1).xlsx",
+      "size": 3900360,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "首页": 7,
+        "利益演示": 1762,
+        "特别声明": 0,
+        "附加医疗险各年保费查询": 400,
+        "模型点": 330,
+        "盈悦人生factor": 60291,
+        "盈悦人生SA": 38758
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "08f5cd629e649f6cf9613d4ed810b12719c285e39b3983487f506cddf1e915fc",
+      "name": "1183 百年盈悦人生终身寿险（含减保演示）利益演示(1)_1_.xlsx",
+      "size": 4252557,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "首页": 7,
+        "利益演示": 1762,
+        "特别声明": 0,
+        "附加医疗险各年保费查询": 400,
+        "模型点": 330,
+        "启悦人生factor": 60291,
+        "启悦人生SA": 38758
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "184478092be37fb6ae9b53aad5ac9e5154d6468086f4084a0399d129e1781cf1",
+      "name": "11泰康盈泰宝3.0版两全保险利益演示工具 - 销售版.xlsx",
+      "size": 669078,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "利益演示": 181,
+        "基础数据": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "34a843bd277d6bbdfb30993db06b5deddb0dd35d8a7df4488d42b2d73961063d",
+      "name": "125欣安逸两全保险利益演示excel版（供银行签约使用) _1113.xlsx",
+      "size": 226325,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "投保信息": 6,
+        "欣安逸两全保险利益演示": 55,
+        "欣安逸两全保险利益演示数据": 2982
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "7e15c3bfd3ba56ac8df8e899c2688970f2a5112896d75d394a984518809653c5",
+      "name": "408臻选世家终身寿险利益演示 excel版（供银行签约使用）.xlsx",
+      "size": 2202335,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "投保信息": 8,
+        "臻选世家终身寿险利益演示": 636,
+        "臻选世家终身寿险利益演示全表": 39476
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "f949c317a9aac45b433bd416a4bc0bc06ee76a41e8e78387a24cf59b40bf1983",
+      "name": "496福盛世家终身寿险利益演示 excel版（供银行签约使用）_0802.xlsx",
+      "size": 2193276,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "投保信息": 8,
+        "福盛世家终身寿险利益演示": 736,
+        "福盛世家终身寿险利益演示全表": 39476
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "cb211c9735d8030db3c3e99d135916c6760cf3cdc8f0cf75872d190cf562b21b",
+      "name": "499福欣世家终身寿险利益演示 excel版（供银行签约使用）.xlsx",
+      "size": 2172844,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "投保信息": 8,
+        "福欣世家终身寿险利益演示": 742,
+        "福欣世家终身寿险利益演示全表": 39011
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "82c82417819e7d9eb9660569ca424792000f52296e7d73b178f1a6ef3e80a9bd",
+      "name": "654宏悦来两全保险（分红型）利益演示excel版（供银行签约使用）.xlsx",
+      "size": 260095,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "投保信息": 6,
+        "宏悦来两全保险（分红型）利益演示": 117,
+        "宏悦来两全保险（分红型）利益演示数据": 3408
+      },
+      "dividend_clue": [
+        "分红型",
+        "保单红利",
+        "年度红利",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "fe0d5be131d695b879945d482a68907d46c1889635987496bd2436afba026b67",
+      "name": "662宏裕来两全保险（分红型）利益演示excel版（供银行签约使用)_1014.xlsx",
+      "size": 168657,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "投保信息": 6,
+        "宏裕来两全保险（分红型）利益演示": 95,
+        "宏裕来两全保险（分红型）利益演示数据": 2130
+      },
+      "dividend_clue": [
+        "分红型",
+        "保单红利",
+        "年度红利",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "85700d30bd2369f254e7b04820667207f572be6e29e48c144ca97c1834212130",
+      "name": "6信泰倍爱传承（2025）终身寿险单机版计划书20240617（MR审核）.xlsx",
+      "size": 1423254,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "填写界面": 3,
+        "利益演示": 744,
+        "主险减保演示": 1366,
+        "主险现价表": 0,
+        "数据有效性": 14
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {
+        "264": [
+          "2025"
+        ]
+      }
+    },
+    {
+      "sha256": "aac8f0d04a6569f6a7c68d18cd010d55015840df8a014a049bc00b5dbb4278f0",
+      "name": "6信泰倍爱传承（2025）终身寿险单机版计划书20240617（MR审核）_1_.xlsx",
+      "size": 1423054,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "填写界面": 3,
+        "利益演示": 744,
+        "主险减保演示": 1366,
+        "主险现价表": 0,
+        "数据有效性": 14
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {
+        "264": [
+          "2025"
+        ]
+      }
+    },
+    {
+      "sha256": "f2c9ee54523805ef11961af65f3f3e4fd26ee44bceeb284640d23cc34d4e9825",
+      "name": "8.瑞众喜临门（典藏版）养老年金保险产品计划书.xlsx",
+      "size": 6520614,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "投保索引": 2,
+        "案例演示": 1165,
+        "隐藏索引": 6,
+        "基本保额": 1908,
+        "现金价值": 137658
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "973e27662265722d0b6e63b3128d7d7649a83a30269fe7e13e2529e0cecaec7d",
+      "name": "8.瑞众富贵竹（典藏版）年金保险产品计划书.xlsx",
+      "size": 353532,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "投保索引": 2,
+        "案例演示": 189,
+        "隐藏索引": 9,
+        "基本保额": 688,
+        "现金价值": 7740
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "c4eac5e05499c3d9e3b27bde5faa3883cc74145d87c538e076edffcedfc752e9",
+      "name": "8.瑞众聚宝盆（典藏版）终身寿险产品计划书.xlsx",
+      "size": 2628512,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "投保索引": 2,
+        "案例演示": 743,
+        "隐藏索引": 2,
+        "基本保额": 802,
+        "现金价值": 58342
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "e2d09a88c3373c90246a57001c1b3f7e00c53d6088e09c6a8cc0437336f920ad",
+      "name": "8.瑞众财富宝（典藏版）两全保险产品计划书.xlsx",
+      "size": 57200,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "投保索引": 2,
+        "案例演示": 46,
+        "基本保额": 152,
+        "现金价值": 912
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "1c50c03eebc834ea87cad1413b2f4c625be8ffb4b002988854c3c2a566f411c5",
+      "name": "8.瑞众财富宝（臻选版）两全保险产品计划书.xlsx",
+      "size": 59643,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "投保索引": 2,
+        "案例演示": 46,
+        "基本保额": 152,
+        "现金价值": 912
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "5d6513cb9182a744067b0bc004045a73b27cd4f4772c983e310b58daa09e0f89",
+      "name": "8.瑞众金满堂（典藏版）年金保险产品计划书.xlsx",
+      "size": 1842341,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "投保索引": 2,
+        "案例演示": 1163,
+        "隐藏索引": 2,
+        "基本保额": 608,
+        "现金价值": 41598
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "bb6a02f2ebada6f7bc48566f0ffcf5f1d18dca82432f186d5097de34c0af3533",
+      "name": "809宏耀世家终身寿险（分红型）利益演示 excel版（供银行签约使用）0820.xlsx",
+      "size": 4067477,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "投保信息": 8,
+        "宏耀世家终身寿险（分红型）利益演示": 1476,
+        "宏耀世家终身寿险（分红型）相关利益演示数据": 38016
+      },
+      "dividend_clue": [
+        "分红型",
+        "保单红利",
+        "年度红利",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "63ed5aa5e707e69d1a0e1e668820aeb8292d6351212c0d7027124505a983ba7a",
+      "name": "8【步步高3.0版A款+交清增额】利益演示-加密.xlsb",
+      "size": 3242946,
+      "format": "xlsb",
+      "read": "ok",
+      "sheets": {
+        "利益演示": null,
+        "prem": null,
+        "基本保额对应部分": null,
+        "交清增额对应部分": null
+      },
+      "dividend_clue": [
+        "分红型",
+        "交清增额",
+        "红利演示",
+        "增额红利"
+      ],
+      "matches": [],
+      "clues": {
+        "20": [
+          "2026"
+        ],
+        "264": [
+          "2025"
+        ],
+        "360": [
+          "2026"
+        ],
+        "363": [
+          "2026"
+        ],
+        "364": [
+          "2026"
+        ]
+      }
+    },
+    {
+      "sha256": "e29076d9dbbbe77e21626267c297d5ed5a746c92878c72a7514f81b5d5e5fd73",
+      "name": "8【步步高3.0版B款+交清增额】利益演示-加密.xlsx",
+      "size": 7840772,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "利益演示": 3063,
+        "prem": 0,
+        "基本保额对应部分": 56835,
+        "交清增额对应部分": 56068
+      },
+      "dividend_clue": [
+        "分红型",
+        "交清增额",
+        "红利演示",
+        "增额红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "889423b1cec0a8c976aa142adb8bc2f773681e63edbd7aeedc53bf652d18f804",
+      "name": "9-丰盈3.0版两全-利益演示器-加密.xlsx",
+      "size": 961389,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "丰盈3.0版两全（分红型）利益演示": 80,
+        "基础数据 (2)": 0
+      },
+      "dividend_clue": [
+        "分红型",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "d72f38b407d55755aabfcb0f9c72c13b245db097018e16c4d6ffb15e885dbdac",
+      "name": "C194昆仑健康安享金生终身护理保险计算器-渠道版.xls",
+      "size": 1052672,
+      "read": "PasswordError",
+      "sheets": {},
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "e3074600507ee0d70a9f66c08683e57237f44650b9156eb0e691448c4206d4bd",
+      "name": "C194昆仑健康安享金生终身护理保险计算器-渠道版_1_.xls",
+      "size": 49753,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "万能险利益演示": 2385,
+        "Premium": 284,
+        "收益测算": 20
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "05fb6d9c9d93846f34d68e2552c207c353c55ec998a77a59eb5cbfe8df8f5790",
+      "name": "NEW——乐享一生产品计算器（0219版）.xlsx",
+      "size": 5608180,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "input": 1,
+        "演示表": 1726,
+        "Cal": 2111,
+        "CV_SYS": 58984,
+        "SA_SYS": 834,
+        "DIV_SYS": 58984
+      },
+      "dividend_clue": [
+        "分红型",
+        "年度红利",
+        "现金红利",
+        "累积红利",
+        "累计红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "d41527a89d82769084f07ab0502b5fb1718de166b2f6edf4ecc50336969a2131",
+      "name": "NEW——乐享金生2.0产品计算器（0221版） - 万能.xlsx",
+      "size": 4812678,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "信息输入": 1,
+        "计划书输出": 1367,
+        "Illustration": 2133,
+        "Cal": 3257,
+        "CV_SYS": 39390,
+        "SA_SYS": 558,
+        "DIV_SYS": 39390
+      },
+      "dividend_clue": [
+        "年度红利",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {
+        "264": [
+          "2025"
+        ]
+      }
+    },
+    {
+      "sha256": "e391b77b3eac095bccc9b44729fca5fcf0822efb4a8f88e8c93680084a382a47",
+      "name": "NEW——至尊恒赢2.0产品计算器.xlsx",
+      "size": 1579722,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "封面页": 7,
+        "计算器": 2022,
+        "简表": 218,
+        "Sheet1": 0,
+        "费率表": 1
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "161fbe21c328c63b6e82e8abcfc47030c71e90ef72b2bc9a3f0391d244897a42",
+      "name": "NEW——臻爱一生2.0产品计算器.xlsx",
+      "size": 312917,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "封面页": 7,
+        "计算器": 1916,
+        "简表": 218,
+        "费率表": 1,
+        "男3": 0,
+        "女3": 0,
+        "男5": 0,
+        "女5": 0,
+        "男10": 0,
+        "女10": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {
+        "264": [
+          "一生20"
+        ]
+      }
+    },
+    {
+      "sha256": "33db6fd9cefe3a676dcd978446526907e50f931ab4ee7bc080ae7965742fce9a",
+      "name": "NEW——鸿享金生2.0产品计算器.xlsx",
+      "size": 5076590,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "封面页": 7,
+        "计算器": 2554,
+        "简表": 218,
+        "费率表": 1,
+        "现价数据": 0,
+        "累计红利保额": 0
+      },
+      "dividend_clue": [
+        "年度红利",
+        "累计红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "09906bf970fdfbe9adae7a7c360e4153c4a5cf1a22a1556510e74468744023b6",
+      "name": "NEW——鸿赢金生2.0产品计算器（0208版）.xlsx",
+      "size": 4408864,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "封面页": 5,
+        "展现表": 1062,
+        "计算器": 2237,
+        "简表": 218,
+        "费率表": 1,
+        "现价数据": 0,
+        "累计红利保额": 0
+      },
+      "dividend_clue": [
+        "年度红利",
+        "现金红利",
+        "累计红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "2800155f6bb9e6c1f6f5c1fce5ad324c38f150dbbba8e044d29360a66cbc2f46",
+      "name": "【计算器3.71%】《国民美好生活年金保险（分红型）》计划书.xlsx",
+      "size": 5161013,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "输入页": 5,
+        "利益演示": 1537,
+        "factor": 107288
+      },
+      "dividend_clue": [
+        "分红型",
+        "年度红利",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "02c7e2410559e6335dfa4f3fe3a07c46dbcd184a994485fcf1d020243165d46d",
+      "name": "【计算器4%】《国民福寿双全B01款两全保险（分红型）》计划书20250327.xlsx",
+      "size": 4725967,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "输入页": 1,
+        "利益演示": 1121,
+        "保费": 2006,
+        "现价": 90264,
+        "法准": 90264
+      },
+      "dividend_clue": [
+        "分红型",
+        "年度红利",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {
+        "264": [
+          "2025"
+        ]
+      }
+    },
+    {
+      "sha256": "257ce5abbcc3a2a0e20e6ed3b754710d030a54957ceb2b620fb84dfaf46c1878",
+      "name": "【计算器】《国民福寿双全A05款两全保险》计划书0725.xlsx",
+      "size": 5695887,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "输入页": 25,
+        "利益演示": 1121,
+        "保费": 2006,
+        "现价": 127758
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "b2ad10cb356262689ea8877b3f2c87458f9e4bc75a21085eedd1b9cb220849d9",
+      "name": "【计算器仅年金】《国民美好生活B05款养老年金保险》计划书0726.xlsx",
+      "size": 6755918,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "输入页": 5,
+        "利益演示": 1301,
+        "保费": 1675,
+        "现价": 127759
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "43263cab4001726b9520d3dfe0f3e9624af54c87c142573b4438360d9f39470a",
+      "name": "人保寿险如意福两全保险简易版计划书.xlsx",
+      "size": 383803,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "人保寿险如意福两全保险": 70,
+        "原始数据": 7855,
+        "标准现价现价": 157,
+        "现金价值（每千元一次性支付保险费）": 0,
+        "基本保险金额（每千元一次性支付保险费）": 0,
+        "1_6_男": 0,
+        "3_6_男": 0,
+        "5_8_男": 0,
+        "1_6_女": 0,
+        "3_6_女": 0,
+        "5_8_女": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "94847539e53d5e73d44fab3818712a8b4b5d6a6e5baf704df15789607e2df5b5",
+      "name": "人保寿险如意福两全保险简易版计划书_1_.xlsx",
+      "size": 2864241,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "主页面-尊赢年华养老年金": 850,
+        "原始数据表": 1173,
+        "尊赢年华养老年金保险基本保险金额（每千元年交保险费）": 797,
+        "尊赢年华养老年金保险现金价值（每千元年交保险费）": 57236
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "29fca998f591b750a89c104b97305095922fa7b97533912cb368ab918f26017d",
+      "name": "人保寿险如意福两全保险简易版计划书_2_.xlsx",
+      "size": 1855674,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "填写页面": 215,
+        "臻悦一生（如意版）": 1702,
+        "基础总表": 2653,
+        "原始数据": 1926,
+        "sheet4": 424,
+        "Sheet1": 0,
+        "Sheet2": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "6733fbf14d6d5cc695e0295d50c2c87979333d24883a4e0d31241be9805cf99e",
+      "name": "人保寿险岁悦风华养老年金保险（B款）简易计划书.xlsx",
+      "size": 5808693,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "主页面-岁悦风华养老年金保险（B款）": 743,
+        "原始数据表": 93901,
+        "现金价值-计算表": 259942,
+        "基本保额-计算表": 712,
+        "55_女": 0,
+        "60_男": 0,
+        "58_女": 0,
+        "63_男": 0,
+        "60_女": 0,
+        "养老年金领取起始年龄及领取起始日": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "5a5be7aaf4d76c2c62435d66d20514b72ea652d0a18a205d30e9c1d7939184a3",
+      "name": "人保寿险岁悦风华养老年金保险（分红型）简易计划书.xlsx",
+      "size": 25257830,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "主页面-岁悦风华养老年金保险（分红型）": 1167,
+        "原始数据表": 224406,
+        "现金价值-计算表": 259942,
+        "基本保额-计算表": 712,
+        "净保费,准备金-计算表": 259942,
+        "55_女": 0,
+        "60_男": 0,
+        "60_女": 0,
+        "65_男": 0,
+        "65_女": 0,
+        "基础数据-评估准备金 （每千元一次性支付或年交保险费）": 0,
+        "基础数据-评估净保费 （每千元一次性支付或年交保险费）": 0,
+        "基础数据-现金价值 （每千元一次性支付或年交保险费）": 0,
+        "基础数据-费率 （每千元一次性支付或年交保险费）": 0,
+        "基础数据红利演示公式及假设": 8,
+        "养老年金领取起始年龄及领取起始日": 0
+      },
+      "dividend_clue": [
+        "分红型",
+        "年度红利",
+        "现金红利",
+        "累积红利",
+        "红利演示",
+        "累计红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "244d37a93a149e2c9c7201157eaf6d3f56879f6d379642d622893e2b0372cbd8",
+      "name": "人保寿险臻悦一生简易版计划书.xlsx",
+      "size": 3508899,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "填写页面": 215,
+        "臻悦一生": 2234,
+        "基础总表": 3289,
+        "原始数据": 1926,
+        "Sheet2": 0,
+        "sheet4": 424,
+        "Sheet1": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "18401830d80f30c9c25b8f882305dcc712192936aff4e899005c323bdf18ea96",
+      "name": "人保寿险臻悦一生（B款）简易版计划书.xlsx",
+      "size": 3480375,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "填写页面": 215,
+        "臻悦一生": 2340,
+        "基础总表": 3289,
+        "原始数据": 1926,
+        "(每千元年交保险费)": 0,
+        "现金价值": 0,
+        "Sheet4": 424
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "507d816117addd30f51fc5e550d20584cfbd5bdc28134b038b1e9f0264c5bb91",
+      "name": "人保寿险臻悦一生（B款）简易版计划书_1_.xlsx",
+      "size": 2220317,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "瑞鑫一生-保额算保费": 967,
+        "原始数据-保额算保费": 879,
+        "最低投保金额-保额算保费": 5,
+        "人保寿险瑞鑫一生终身寿险现金价值（每万元基本保险金额）": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "d990704798a172f4954e817686cebad0e42c2a6d9cf9b2dcfe56c1e068702c86",
+      "name": "人保寿险臻悦一生（B款）简易版计划书_2_.xlsx",
+      "size": 812634,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "人保寿险花开美满两全保险": 80,
+        "原始数据": 7855,
+        "标准现价现价": 157,
+        "现金价值（每千元一次性支付保险费）": 0,
+        "基本保险金额（每千元一次性支付保险费）": 0,
+        "1_5_男": 0,
+        "1_6_男": 0,
+        "1_8_男": 0,
+        "3_8_男": 0,
+        "3_10_男": 0,
+        "5_8_男": 0,
+        "5_10_男": 0,
+        "1_5_女": 0,
+        "1_6_女": 0,
+        "1_8_女": 0,
+        "3_8_女": 0,
+        "3_10_女": 0,
+        "5_8_女": 0,
+        "5_10_女": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "090a9805417988ca2d50b488fa70d838fb0a9a0b89f4dba59ddefe19dc11c547",
+      "name": "保盈3.0版两全-利益演示器-保护.xlsx",
+      "size": 850681,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "保盈3.0版两全（分红型）利益演示": 80,
+        "基础数据 (2)": 0
+      },
+      "dividend_clue": [
+        "分红型",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "2ec200402a3b2ee014422a81ac2d655b33ae7b6029ccc78213d03ff6a5779cbf",
+      "name": "和谐财富安心终身护理保险   利益演示工具.xlsx",
+      "size": 7089910,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "填写界面": 2,
+        "财富安心终身护理保险 利益演示--假设没有发生减保": 1273,
+        "财富安心终身护理保险  利益演示--减保后--比例": 1990,
+        "财富安心终身护理保险  利益演示--减保后--金额": 2409,
+        "check": 8,
+        "Factor": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "d36542763a3de37e5d298dae83ea35dcec5c1258f0bcf17d8d76cf41f8958eda",
+      "name": "和谐财富赢家终身护理保险  利益演示工具.xlsx",
+      "size": 6531637,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "填写界面": 2,
+        "和谐财富赢家终身护理保险 利益演示--假设没有发生减保": 1167,
+        "和谐财富赢家终身护理保险  利益演示-减保后--比例": 1884,
+        "和谐财富赢家终身护理保险  利益演示-减保后--金额": 2303,
+        "check": 8,
+        "Factor": 0
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "3657abd4cb551bef9a82087ee487291de6f3fe72a20c8ac32af85445a7a10c6d",
+      "name": "国华万年青建议书excel建议书（80岁）20241113.xlsx",
+      "size": 4749077,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "信息录入": 1209,
+        "基本保额": 1674,
+        "现金价值": 98490,
+        "公用参数": 5
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "00a2d946c0a3eaec14ed9a257cee33f425cd09d38849829ed4ed7227a976f744",
+      "name": "国华万年青（尊享版）建议书20250401.xlsx",
+      "size": 2696786,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "信息录入": 250,
+        "年领累积生息版": 2376,
+        "月领版": 2090,
+        "现金价值": 49550,
+        "基本保额": 710,
+        "公用参数": 6
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {
+        "264": [
+          "2025"
+        ]
+      }
+    },
+    {
+      "sha256": "f1dfbbff9ca7c9a918a4a77b7c0ee08a011fc28e474d2f06aba1cbbb95a67e02",
+      "name": "国华永乐福建议书【减保版】-20241114.xlsx",
+      "size": 7745258,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "封面": 0,
+        "产品简介": 0,
+        "信息录入": 188,
+        "完整利益演示表": 2554,
+        "减保(现价)": 2821,
+        "减保(保额)": 2612,
+        "间隔十年利益演示": 390,
+        "p1公司简介2022": 0,
+        "p2公司简介2022": 0,
+        "基本保险金额表": 720,
+        "公用参数": 5,
+        "现金价值表": 49970
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {
+        "20": [
+          "版202"
+        ]
+      }
+    },
+    {
+      "sha256": "2cb79125ba4760e59df542a1d241a8bbee33a5cc75fff70a1e99117a115146a4",
+      "name": "国华永享福终身寿险（至尊版）Excel建议书（升级版）20241011.xlsx",
+      "size": 6476381,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "封面": 0,
+        "产品简介": 0,
+        "信息录入": 188,
+        "完整利益演示表": 2566,
+        "间隔十年利益演示": 396,
+        "现金价值表": 49970,
+        "p1公司简介2022": 0,
+        "p2公司简介2022": 0,
+        "基本保险金额表": 720,
+        "公用参数": 5
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {
+        "20": [
+          "版202"
+        ]
+      }
+    },
+    {
+      "sha256": "6eb4ad807e1ab61d0002eafb9bd2ca39967741e6fc8e429e168f4fe9ad1f066c",
+      "name": "国华稳如意（分红型）excel建议书20240914.xlsx",
+      "size": 1481394,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "稳如意（分红型）": 124,
+        "现金价值": 1562,
+        "周年红利（中）": 1562,
+        "基本保额": 284,
+        "公共参数": 4
+      },
+      "dividend_clue": [
+        "分红型",
+        "保单红利",
+        "年度红利",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "4d0c410de8c9c0e3289ec318b6674558640314abb60590eeeb9d49a3c9c691d8",
+      "name": "国华鑫如意两全保险（经典版）建议书20240926.xlsx",
+      "size": 1275597,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "鑫如意（经典版）": 56,
+        "基本保额": 284,
+        "现金价值": 1562,
+        "公共参数": 2
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "6c4c8782afbb3362ab903665734bbe79f3445c685ca6e6437b0cddbdaf203a15",
+      "name": "国华鸿运福（分红型）建议书20240909.xlsx",
+      "size": 4365906,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "国华鸿运福（分红）保险": 1368,
+        "基本保额": 729,
+        "现金价值": 50308,
+        "公共参数": 1,
+        "周年红利（中）": 51037
+      },
+      "dividend_clue": [
+        "分红型",
+        "保单红利",
+        "年度红利",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "694bf85a3f358c96a6f654859ddd9345c2e6df32ef9eba0e5e25c8a94ec1e3c4",
+      "name": "大家佑享养老年金保险 计算器 至渠道.xlsx",
+      "size": 2411290,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "填写页面": 1,
+        "利益演示": 637,
+        "DEMO": 1062,
+        "SUMMARY": 6,
+        "GP table": 618,
+        "CV table": 41878
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "2c16e53d8b740b416cb61c755b86295be70de89234a31beb74bf15b80018efb6",
+      "name": "大家佑享养老年金保险 计算器 至渠道_1_.xlsx",
+      "size": 295866,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "填写页面": 3,
+        "封面.内页": 15,
+        "利益演示": 37,
+        "DEMO": 320,
+        "CV table": 1673,
+        "GP table": 1673
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "0e1604534321dade4adc9b765a0483315f9edbe91088233829756087c9953b46",
+      "name": "宏盈来两全保险（分红型）利益演示excel版（供银行签约使用）.xlsx",
+      "size": 946335,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "投保信息": 8,
+        "宏盈来两全保险（分红型）利益演示": 208,
+        "宏盈来两全保险（分红型）相关利益演示数据": 13825
+      },
+      "dividend_clue": [
+        "分红型",
+        "保单红利",
+        "年度红利",
+        "累积红利"
+      ],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "5418f0604d94c1ba3f5f932732ed36ee54c7a81d31a595f6eb76ae3c210a282a",
+      "name": "泰康长寿人生保险产品计划3.0版利益演示器.xlsx",
+      "size": 4956817,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "qx": 212,
+        "others": 0,
+        "基础数据": 0,
+        "利益演示": 4662
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "66fb4c6307bf139f55afaf52e2c9e062ff8f0b5d19174b8c7f00d463ed0fb6ef",
+      "name": "泰康长寿人生保险产品计划尊赢3.0版利益演示器.xlsx",
+      "size": 5355521,
+      "format": "xlsx",
+      "external_or_macro": true,
+      "read": "ok",
+      "sheets": {
+        "qx": 212,
+        "others": 0,
+        "基础数据": 0,
+        "利益演示": 4662
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    },
+    {
+      "sha256": "910ca6c42181bb6e4ecc2569bf605a2792476dc570009d9675cab8168b02e711",
+      "name": "金穗瑞享利益演示表.xlsx",
+      "size": 1392525,
+      "format": "xlsx",
+      "external_or_macro": false,
+      "read": "ok",
+      "sheets": {
+        "建议书": 1273,
+        "GP": 509,
+        "CV": 40618
+      },
+      "dividend_clue": [],
+      "matches": [],
+      "clues": {}
+    }
+  ]
+}

@@ -1,0 +1,168 @@
+"""Seal the reviewed 31-product refresh into a separate, read-only production edition."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+
+import pin
+from replay_run import read, encode, digest, sha, APP, ENGINE, PREVIEW, REL
+from final_replay import CANDIDATE, FINAL
+
+ROOT = pin.CUT
+RR = CANDIDATE.parent
+SCRIPTS = Path(__file__).resolve().parent
+NAME = "release-04"
+TARGET = ROOT / NAME
+PENDING = ROOT / (NAME + ".building")
+CHECKS = ROOT / ("checks-" + NAME)
+COMPONENTS = ('live.py','build.py','dividend_curve.py','dividend_curve_sources.py','evidence_policy.py',
+              'dividend_methods.py','dividend_prices.py','tk360_prices.py','tk360_prices.json',
+              'payment_options.py','payment_rules.json','normal_display.py','paired.py','product17.py',
+              'product20.py','product17-rules.json','index.html','app.js','style.css','published_server.py',
+              'published_mcp.py')
+
+
+def condition(ok, detail):
+    if not ok:
+        raise ValueError(detail)
+
+
+def put(rel, body):
+    path = PENDING / rel
+    condition(path.resolve().is_relative_to(PENDING), rel)
+    path.parent.mkdir(exist_ok=True, parents=True)
+    path.write_bytes(body)
+
+
+def copy(path, rel, expected):
+    dest = PENDING / rel
+    condition(dest.resolve().is_relative_to(PENDING), rel)
+    dest.parent.mkdir(exist_ok=True, parents=True)
+    shutil.copyfile(path, dest)
+    condition(sha(dest)==expected, 'copy mismatch '+str(rel))
+
+
+def first_hash(table):
+    data = []
+    for line in table['rows']:
+        for col,cell in zip(table['columns'],line['cells'],strict=True):
+            number=(cell.get('approximation') or {}).get('amount',cell.get('amount'))
+            if number is not None and not cell.get('gap'):
+                data.append((line['year'],col['column_key'],str(number)))
+    return hashlib.sha256(json.dumps(data).encode()).hexdigest()
+
+
+def index(item):
+    item['note'] = item['note'].removeprefix('隔离候选，')
+    item['current'] = True
+    return item
+
+
+def package():
+    pin.freeze()
+    condition(not TARGET.exists(), 'edition already exists')
+    PENDING.mkdir(exist_ok=True)
+    condition(not (PENDING/'seal.json').exists(),'sealed working directory')
+    CHECKS.mkdir(exist_ok=True)
+    baseline = read(ROOT/'active.json')
+    condition((ROOT/('accepted-'+baseline['sha256'])).exists(),'unaccepted rollback')
+    report = read(RR/'impact.json')
+    source = read(CANDIDATE/'comparison.json')
+    control = read(CANDIDATE/'archive-review.json')
+    condition(baseline==source['base']==report['active'] and sha(CANDIDATE/'comparison.json')==report['manifest'],'baseline')
+    condition(source['totals']['full_projection']==31 and control['totals']['scenarios']==80,'review incomplete')
+    condition(len(source['products'])==31 and not read(RR/'skill/candidate-bindings.json')['issue_count'],'bindings')
+    pinned = read(pin.OUT/'pins.json')['files']
+    old = read(REL/'manifest.json')
+    proofs = read(FINAL/'replacement/summary.json')
+    condition(proofs['summary']['seal_checks']==62 and proofs['summary']['review_matches']==80,'missing controls')
+    meta=dict(engine=old['engine'],products={},files={},base=baseline,format='canonical-review-v1',
+              review_manifest=report['manifest'],handoff=source['handoff'])
+    condition(ENGINE=='engine-'+meta['engine'],'wrong engine')
+    layout_index = read(RR/'evidence/note_layouts.json')
+    for name,h in read(REL/'seal.json').items():
+        if name.startswith('originals/'):
+            copy(REL/name,name,h)
+    archive=CANDIDATE/'review-current'
+    condition(sha(archive/'catalog.json')==control['files']['catalog.json'],'catalog changed')
+    catalog=[index(x) for x in read(archive/'catalog.json')]
+    condition({str(x['id']) for x in catalog} == set(old['products']) == set(source['products']),'catalog mismatch')
+    put('data/catalog.json',encode(catalog))
+    hooks = None
+    for k,info in old['products'].items():
+        rev=source['products'][k]
+        f=k+'.json'
+        condition(sha(archive/f)==control['files'][f],f)
+        item=index(read(archive/f))
+        primary = info['documents']
+        listed = {str(d['id']):d['sha'] for d in item['documents']}
+        expected = dict(primary)
+        if k=='115' and any(c.get('trialInputs',{}).get('partner_basic_amount') for c in item['scenarios']):
+            expected.update(old['products']['114']['documents'])
+        condition(listed == expected, k+' original list')
+        for i,h in expected.items():
+            condition(sha(PENDING/f'originals/{i}.pdf')==h, i)
+        put('data/'+f,encode(item))
+        snapshot='published/'+f+'.gz'
+        copy(CANDIDATE/snapshot,snapshot,rev['candidate_sha256'])
+        trial=read(FINAL/'candidate'/(f+'.gz'))
+        stamp=trial['stamp']
+        condition(stamp['sources'][k]==rev['candidate_sha256'] and
+                  stamp['inputs']==sha(FINAL/'inputs'/f), f+' changed trial material')
+        if hooks is None:
+            hooks=stamp['candidate_hooks']
+        condition(hooks==stamp['candidate_hooks'],f+' different runtime')
+        checks=[]
+        for c in info['checks']:
+            query=c['request']
+            case=trial['results'][digest(query)]['case']
+            tables=case['tables']
+            checks.append(dict(request=query,tables=len(tables),digest=digest(tables),
+                               prior_hash=first_hash(tables[0]),guarantee=case.get('guarantee_status'),
+                               display=case.get('publication_status')))
+        meta['products'][k]=dict(info,checks=checks,documents=listed,primary_documents=primary,
+                                 review_registration_sha256=rev['candidate_registration'],
+                                 snapshot_sha256=rev['candidate_sha256'],brochure_sha256=rev['merged_brochure'])
+        for role,doc in layout_index[k].items():
+            rel=doc['layout_key']
+            condition(doc['source_sha256']==info['documents'][str(doc['document_id'])],k+' layout version')
+            copy(pin.DEV/rel,rel,doc['layout_sha256'])
+        condition(layout_index[k]['brochure']['layout_sha256']==rev['merged_brochure'], k+' layout')
+    for filename,expected in hooks.items():
+        if filename=='167_cases':
+            copy(RR/'fix167/cases.json','cases167/cases.json',expected)
+        elif filename.endswith('.json'):
+            copy(RR/'evidence'/filename,'citations/'+filename,expected)
+        elif filename in ('evidence.py','fixaxis.py','fix167.py','death415.py'):
+            copy(SCRIPTS/filename,'app/'+filename,expected)
+    copy(SCRIPTS/'published_hooks.py','app/published_hooks.py',sha(SCRIPTS/'published_hooks.py'))
+    for name in COMPONENTS:
+        src=APP/name
+        condition(sha(src)==pinned[src.relative_to(pin.DEV).as_posix()],name)
+        if name=='published_server.py':
+            text=src.read_text(encoding='utf-8')
+            keyword='live.snapshot = live.snapshot.__wrapped__'
+            condition(text.count(keyword)==1,'server integration')
+            put('app/'+name,text.replace(keyword,keyword+'\nimport published_hooks\npublished_hooks.install()').encode())
+        elif name=='app.js':
+            put('app/'+name,src.read_text(encoding='utf-8').replace('正在读取隔离登记','正在读取已发布版本').encode())
+        else:
+            copy(src,'app/'+name,sha(src))
+    engine=PREVIEW/ENGINE
+    for src in (engine/'baoxian_api').rglob('*'):
+        if src.is_file() and '__pycache__' not in src.parts and src.suffix!='.pyc':
+            rel=src.relative_to(PREVIEW)
+            copy(src,rel,pinned[src.relative_to(pin.DEV).as_posix()] if src.suffix=='.py' else sha(src))
+    meta['files']={p.relative_to(PENDING).as_posix():sha(p) for p in PENDING.rglob('*') if p.is_file()}
+    put('manifest.json',encode(meta))
+    put('seal.json',encode({**meta['files'],'manifest.json':sha(PENDING/'manifest.json')}))
+    new=dict(release=NAME,sha256=sha(PENDING/'seal.json'))
+    os.rename(PENDING,TARGET)
+    (CHECKS/'pin.json').write_bytes(encode(new))
+    (CHECKS/'previous.json').write_bytes(encode(baseline))
+    print(new,len(meta['files']),flush=True)
+
+
+if __name__=='__main__':
+    package()

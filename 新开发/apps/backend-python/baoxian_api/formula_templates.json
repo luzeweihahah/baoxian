@@ -1,0 +1,542 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "template_id": "death.max_scaled_paid_premium_or_cash",
+      "version": 1,
+      "content_sha256": "9c2c6b08b1e2da85c1f5582b73e05bb9f6811ed196522435fc3205db17efa1f8",
+      "status": "released",
+      "family": "payout_branch",
+      "variant": "max_scaled_paid_premium_or_cash",
+      "applicability": "仅适用于证据已核定的合资格身故分支及同一年龄档；年龄、等待期及免责资格由有来源的 eligible 事实或依赖提供，ratio 逐分支绑定。",
+      "inputs": {
+        "eligible": {
+          "kind": "boolean",
+          "unit": "1"
+        },
+        "paid_premium": {
+          "kind": "decimal",
+          "unit": "CNY"
+        },
+        "event_cash": {
+          "kind": "decimal",
+          "unit": "CNY",
+          "timing": "event_day"
+        }
+      },
+      "params": {
+        "ratio": {
+          "kind": "decimal",
+          "unit": "1",
+          "min": "0",
+          "max": "100"
+        }
+      },
+      "output": {
+        "kind": "decimal",
+        "unit": "CNY",
+        "quantity": "gross_benefit"
+      },
+      "branches": [
+        {
+          "id": "eligible",
+          "when": [
+            "input",
+            "eligible"
+          ],
+          "amount": [
+            "max",
+            [
+              "mul",
+              [
+                "input",
+                "paid_premium"
+              ],
+              [
+                "param",
+                "ratio"
+              ]
+            ],
+            [
+              "input",
+              "event_cash"
+            ]
+          ]
+        }
+      ],
+      "test_refs": [
+        "tests/test_formula_templates.py"
+      ],
+      "rounding": {
+        "scale": 2,
+        "mode": "ROUND_HALF_UP"
+      }
+    },
+    {
+      "template_id": "death.deduct_cash_then_max",
+      "version": 1,
+      "content_sha256": "50c74d9c4c4b363f0ea336b2119fcec35273130c1c587252ae01bf1dcaa2996c",
+      "status": "released",
+      "family": "payout_branch",
+      "variant": "deduct_cash_then_max",
+      "applicability": "仅用于已核条款指定的已付扣减顺序；不隐含零下限、资格判断或债务扣款。",
+      "inputs": {
+        "eligible": {
+          "kind": "boolean",
+          "unit": "1"
+        },
+        "paid_premium": {
+          "kind": "decimal",
+          "unit": "CNY"
+        },
+        "event_cash": {
+          "kind": "decimal",
+          "unit": "CNY",
+          "timing": "event_day"
+        },
+        "paid_benefits": {
+          "kind": "decimal",
+          "unit": "CNY"
+        }
+      },
+      "params": {},
+      "output": {
+        "kind": "decimal",
+        "unit": "CNY",
+        "quantity": "gross_benefit"
+      },
+      "branches": [
+        {
+          "id": "eligible",
+          "when": [
+            "input",
+            "eligible"
+          ],
+          "amount": [
+            "max",
+            [
+              "input",
+              "paid_premium"
+            ],
+            [
+              "sub",
+              [
+                "input",
+                "event_cash"
+              ],
+              [
+                "input",
+                "paid_benefits"
+              ]
+            ]
+          ]
+        }
+      ],
+      "test_refs": [
+        "tests/test_formula_templates.py"
+      ],
+      "rounding": {
+        "scale": 2,
+        "mode": "ROUND_HALF_UP"
+      }
+    },
+    {
+      "template_id": "death.max_then_deduct",
+      "version": 1,
+      "content_sha256": "c831f13808df2529f7cfbf90a102b642c47a1b74d383400373e7f9b6102e9b9c",
+      "status": "released",
+      "family": "payout_branch",
+      "variant": "max_then_deduct",
+      "applicability": "仅用于已核条款指定的已付扣减顺序；不隐含零下限、资格判断或债务扣款。",
+      "inputs": {
+        "eligible": {
+          "kind": "boolean",
+          "unit": "1"
+        },
+        "paid_premium": {
+          "kind": "decimal",
+          "unit": "CNY"
+        },
+        "event_cash": {
+          "kind": "decimal",
+          "unit": "CNY",
+          "timing": "event_day"
+        },
+        "paid_benefits": {
+          "kind": "decimal",
+          "unit": "CNY"
+        }
+      },
+      "params": {},
+      "output": {
+        "kind": "decimal",
+        "unit": "CNY",
+        "quantity": "gross_benefit"
+      },
+      "branches": [
+        {
+          "id": "eligible",
+          "when": [
+            "input",
+            "eligible"
+          ],
+          "amount": [
+            "sub",
+            [
+              "max",
+              [
+                "input",
+                "paid_premium"
+              ],
+              [
+                "input",
+                "event_cash"
+              ]
+            ],
+            [
+              "input",
+              "paid_benefits"
+            ]
+          ]
+        }
+      ],
+      "test_refs": [
+        "tests/test_formula_templates.py"
+      ],
+      "rounding": {
+        "scale": 2,
+        "mode": "ROUND_HALF_UP"
+      }
+    },
+    {
+      "template_id": "maturity.stated_amount",
+      "version": 1,
+      "content_sha256": "e1faeec515f1e78f6e8fb35b11012b1bb0cf15554a1b5bc9c62989a31b753abb",
+      "status": "released",
+      "family": "maturity_amount",
+      "variant": "stated_amount",
+      "applicability": "满期当日合同有效且生存，取合同约定金额；同日其他责任是否同付由独立关系声明处理。",
+      "inputs": {
+        "in_force": {
+          "kind": "boolean",
+          "unit": "1"
+        },
+        "alive": {
+          "kind": "boolean",
+          "unit": "1"
+        },
+        "event_date": {
+          "kind": "date",
+          "unit": "ISO-date"
+        },
+        "maturity_date": {
+          "kind": "date",
+          "unit": "ISO-date"
+        },
+        "agreed_amount": {
+          "kind": "decimal",
+          "unit": "CNY"
+        }
+      },
+      "params": {},
+      "output": {
+        "kind": "decimal",
+        "unit": "CNY",
+        "quantity": "gross_benefit"
+      },
+      "branches": [
+        {
+          "id": "maturity",
+          "when": [
+            "and",
+            [
+              "input",
+              "in_force"
+            ],
+            [
+              "input",
+              "alive"
+            ],
+            [
+              "eq",
+              [
+                "input",
+                "event_date"
+              ],
+              [
+                "input",
+                "maturity_date"
+              ]
+            ]
+          ],
+          "amount": [
+            "input",
+            "agreed_amount"
+          ]
+        }
+      ],
+      "test_refs": [
+        "tests/test_formula_templates.py"
+      ],
+      "rounding": {
+        "scale": 2,
+        "mode": "ROUND_HALF_UP"
+      }
+    },
+    {
+      "template_id": "surrender.cooling_then_cash",
+      "version": 1,
+      "content_sha256": "4f4c1e16b2d6385a9efd019180e2c42eb2864ffc8c57790e5a47177e8970ca8f",
+      "status": "released",
+      "family": "surrender_amount",
+      "variant": "cooling_then_cash",
+      "applicability": "自愿退保，起点含当日，期末开闭由原文证据参数指定；犹豫期实收保费扣已核可扣费用，期后取条款指定事件日现价。费用上限须已核入 verified_fee；红利、账户和债务不隐含合并。",
+      "inputs": {
+        "eligible": {
+          "kind": "boolean",
+          "unit": "1"
+        },
+        "paid_premium": {
+          "kind": "decimal",
+          "unit": "CNY"
+        },
+        "verified_fee": {
+          "kind": "decimal",
+          "unit": "CNY"
+        },
+        "event_cash": {
+          "kind": "decimal",
+          "unit": "CNY",
+          "timing": "event_day"
+        },
+        "event_date": {
+          "kind": "date",
+          "unit": "ISO-date"
+        },
+        "cooling_start": {
+          "kind": "date",
+          "unit": "ISO-date"
+        },
+        "cooling_end": {
+          "kind": "date",
+          "unit": "ISO-date"
+        }
+      },
+      "params": {
+        "end_inclusive": {
+          "kind": "boolean",
+          "unit": "1"
+        }
+      },
+      "output": {
+        "kind": "decimal",
+        "unit": "CNY",
+        "quantity": "gross_benefit"
+      },
+      "branches": [
+        {
+          "id": "cooling_off",
+          "when": [
+            "and",
+            [
+              "input",
+              "eligible"
+            ],
+            [
+              "gte",
+              [
+                "input",
+                "event_date"
+              ],
+              [
+                "input",
+                "cooling_start"
+              ]
+            ],
+            [
+              "if",
+              [
+                "param",
+                "end_inclusive"
+              ],
+              [
+                "lte",
+                [
+                  "input",
+                  "event_date"
+                ],
+                [
+                  "input",
+                  "cooling_end"
+                ]
+              ],
+              [
+                "lt",
+                [
+                  "input",
+                  "event_date"
+                ],
+                [
+                  "input",
+                  "cooling_end"
+                ]
+              ]
+            ]
+          ],
+          "amount": [
+            "sub",
+            [
+              "input",
+              "paid_premium"
+            ],
+            [
+              "input",
+              "verified_fee"
+            ]
+          ]
+        },
+        {
+          "id": "after_cooling",
+          "when": [
+            "and",
+            [
+              "input",
+              "eligible"
+            ],
+            [
+              "gte",
+              [
+                "input",
+                "event_date"
+              ],
+              [
+                "input",
+                "cooling_start"
+              ]
+            ],
+            [
+              "if",
+              [
+                "param",
+                "end_inclusive"
+              ],
+              [
+                "gt",
+                [
+                  "input",
+                  "event_date"
+                ],
+                [
+                  "input",
+                  "cooling_end"
+                ]
+              ],
+              [
+                "gte",
+                [
+                  "input",
+                  "event_date"
+                ],
+                [
+                  "input",
+                  "cooling_end"
+                ]
+              ]
+            ]
+          ],
+          "amount": [
+            "input",
+            "event_cash"
+          ]
+        }
+      ],
+      "test_refs": [
+        "tests/test_formula_templates.py"
+      ],
+      "rounding": {
+        "scale": 2,
+        "mode": "ROUND_HALF_UP"
+      }
+    },
+    {
+      "template_id": "cash_value_at.event_day",
+      "version": 1,
+      "content_sha256": "b5f1a7025865f47f6f4454d804ac30e5e341f0f6cd3370146fd88e6825776ca2",
+      "status": "released",
+      "family": "cash_value_at",
+      "variant": "event_day",
+      "applicability": "读取合同认可的事件日现价事实；不得用年度末表值替代。",
+      "inputs": {
+        "cash": {
+          "kind": "decimal",
+          "unit": "CNY",
+          "timing": "event_day"
+        }
+      },
+      "params": {},
+      "output": {
+        "kind": "decimal",
+        "unit": "CNY",
+        "timing": "event_day",
+        "quantity": "cash_value"
+      },
+      "branches": [
+        {
+          "id": "event_day",
+          "when": true,
+          "amount": [
+            "input",
+            "cash"
+          ]
+        }
+      ],
+      "test_refs": [
+        "tests/test_formula_templates.py"
+      ],
+      "rounding": {
+        "scale": 2,
+        "mode": "ROUND_HALF_UP"
+      }
+    },
+    {
+      "template_id": "cash_value_at.year_end",
+      "version": 1,
+      "content_sha256": "76a22c960abaec59e57e1464a38c2525e6f1bc3f068166a9aa540203b868651f",
+      "status": "released",
+      "family": "cash_value_at",
+      "variant": "year_end",
+      "applicability": "读取固定公式和证据摘要的已发布同版年度末现价；不得推断事件日等价。",
+      "inputs": {
+        "cash": {
+          "kind": "decimal",
+          "unit": "CNY",
+          "timing": "year_end"
+        }
+      },
+      "params": {},
+      "output": {
+        "kind": "decimal",
+        "unit": "CNY",
+        "timing": "year_end",
+        "quantity": "cash_value"
+      },
+      "branches": [
+        {
+          "id": "year_end",
+          "when": true,
+          "amount": [
+            "input",
+            "cash"
+          ]
+        }
+      ],
+      "test_refs": [
+        "tests/test_formula_templates.py"
+      ],
+      "rounding": {
+        "scale": 2,
+        "mode": "ROUND_HALF_UP"
+      }
+    }
+  ]
+}

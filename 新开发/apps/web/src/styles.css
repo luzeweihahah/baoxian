@@ -526,6 +526,35 @@ details { padding: 12px 16px; margin: 12px 0; border: 1px solid #cbd5e1; border-
   font-size: 15px;
 }
 
+.benefit-receipt {
+  margin-top: 1rem;
+  border-top: 1px solid #d3dde6;
+  overflow-wrap: anywhere;
+}
+
+.benefit-group {
+  border: 1px solid #d3dde6;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin: 0.75rem 0;
+}
+
+.benefit-group h4 {
+  margin: 0;
+}
+
+.benefit-group details {
+  margin-bottom: 0.5rem;
+}
+
+.benefit-group summary {
+  cursor: pointer;
+}
+
+.benefit-sources q {
+  display: block;
+}
+
 .insurance-turn pre {
   max-height: 24rem;
   overflow: auto;

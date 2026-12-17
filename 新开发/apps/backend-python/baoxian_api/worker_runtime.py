@@ -24,8 +24,12 @@ from .settings import MySQLSettingsService
 from .schedules import MySQLScheduleService
 from .site_worker import CompanySiteDiscoveryProcessor
 from .storage import MinioStorage
-from .tasks import MySQLTaskService
+from .tasks import MySQLTaskService, UPSTREAM_TASK
 from .worker import create_worker
+from .company_upstream import CompanyUpstream
+from .company_refresh import CompanyRefresh
+from .dividend.acquisition import DividendAcquisition
+from .dividend.history_store import MySQLDividendHistory
 
 
 def build_association(env, client, limiter, settings):
@@ -107,6 +111,13 @@ async def create_runtime(env, *, client=None, storage=None, download=None, enabl
         queue_name = env.get('CRAWL_QUEUE_NAME', '').strip() or 'crawl'
         queue = BullMQTaskQueue(redis_url, queue_name)
         task_service = MySQLTaskService(crawl_url, settings=settings, queue=queue, product_database_url=product_url)
+        dividends = DividendAcquisition(MySQLDividendHistory(product_url), storage, gateway, limiter)
+        upstream = CompanyUpstream(product_url, task_service, storage, dividends=dividends)
+        upstream.refresh = CompanyRefresh(gateway, upstream, product_url,
+                                          enabled=env.get('BAOXIAN_COMPANY_REFRESH_ENABLED', '').lower() == 'true')
+        processors[UPSTREAM_TASK] = upstream
+        if upstream.refresh.enabled:
+            await upstream.refresh.schedule(queue.queue)
         if enable_recovery:
             await task_service.reconcile_worker_state()
         refresh = IndexRefreshScheduler(crawl_url, settings, task_service)
@@ -114,7 +125,7 @@ async def create_runtime(env, *, client=None, storage=None, download=None, enabl
             await queue.queue.upsertJobScheduler('association-refresh-check', {'every': 60000}, job_name='association_refresh_check', job_data={}, opts={'removeOnComplete': 10, 'removeOnFail': 100})
         if enable_recovery:
             await queue.queue.upsertJobScheduler('task-state-recovery', {'every': 60000}, job_name='task_state_recovery_check', job_data={}, opts={'removeOnComplete': 10, 'removeOnFail': 100})
-        worker = create_worker(queue_name, redis_url, task_service, processors, concurrency=initial_settings['globalConcurrency'], company_lock=RedisCompanyLock(redis_client), refresh_scheduler=refresh, schedule_service=MySQLScheduleService(crawl_url, queue), worker_options=worker_options)
+        worker = create_worker(queue_name, redis_url, task_service, processors, concurrency=initial_settings['globalConcurrency'], company_lock=RedisCompanyLock(redis_client), refresh_scheduler=refresh, schedule_service=MySQLScheduleService(crawl_url, queue), worker_options=worker_options, source_refresh=upstream.refresh)
         return WorkerRuntime(worker, redis_client, client, owns_client, queue)
     except BaseException:
         resources = []

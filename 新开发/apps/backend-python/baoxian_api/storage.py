@@ -52,12 +52,11 @@ class MinioStorage:
         try:
             return await self._get(key, include_etag=True)
         except S3Error as error:
-            if error.code == 'NoSuchKey':
+            if error.code in ('NoSuchKey', 'NoSuchBucket'):
                 return None
             raise
 
     async def _get(self, key, include_etag=False):
-        await self._ensure_bucket()
         def read():
             response = self.client.get_object(self.bucket, key)
             try:
@@ -71,12 +70,25 @@ class MinioStorage:
                 response.release_conn()
         return await asyncio.to_thread(read)
 
+    def published_ids(self):
+        """List pointer keys only. Snapshot content is read only for selected products."""
+        from .published_materials import pointer
+        result = set()
+        try:
+            for row in self.client.list_objects(self.bucket, prefix='published/v1/', recursive=True):
+                segment = row.object_name.split('/')[2]
+                if segment.isdecimal() and int(segment) > 0 and row.object_name == pointer(int(segment)):
+                    result.add(int(segment))
+        except S3Error as exc:
+            if exc.code != 'NoSuchBucket':
+                raise
+        return result
+
     async def exists(self, key):
-        await self._ensure_bucket()
         try:
             await asyncio.to_thread(self.client.stat_object, self.bucket, key)
         except S3Error as error:
-            if error.code == 'NoSuchKey':
+            if error.code in ('NoSuchKey', 'NoSuchBucket'):
                 return False
             raise
         return True

@@ -1,0 +1,475 @@
+{
+  "version": 2,
+  "annotated_independently": true,
+  "seed_script_count": 67,
+  "summary_counts": {
+    "covered": 19,
+    "partially_covered": 5,
+    "uncovered_in_scope": 6,
+    "in_domain_ood": 10
+  },
+  "cases": [
+    {
+      "id": "BQ2-01",
+      "bucket": "single_intent",
+      "query": "我爸体检报告写了轻度脂肪肝，医生就说少喝酒，买百万医疗填健康告知的时候这行也得报吗？",
+      "user_intent": "确认体检发现的轻度脂肪肝是否需要在投保时告知。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "CLAUSE_INQUIRY_DISCLOSURE"
+      ],
+      "missing_aspect": null,
+      "rationale": "话术说明应逐条核对投保问卷，是否告知体检发现的轻度脂肪肝取决于问卷是否问及。"
+    },
+    {
+      "id": "BQ2-02",
+      "bucket": "single_intent",
+      "query": "我给闺女买的重疾险刚过一个月，学校体检说甲状腺可能有问题，让过阵子去复查，要是过了等待期才查明白，还算等待期里的事吗？",
+      "user_intent": "了解等待期内首次发现异常、期后确诊时如何判断是否影响理赔。",
+      "coverage_status": "uncovered_in_scope",
+      "expected_any": [],
+      "missing_aspect": "重疾险等待期内仅发现异常、期满后才确诊时的责任认定",
+      "rationale": "通用重疾等待期说明仅讨论等待期内发生保险事故，涉及检查异常后续影响的话术适用于医疗险报销，无法回答这份重疾险的跨期认定。"
+    },
+    {
+      "id": "BQ2-03",
+      "bucket": "single_intent",
+      "query": "我妈的医疗险说这个系列不卖了，但她这一年的保单还在，到了明年交钱的时候还能接着保吗？",
+      "user_intent": "判断产品停售后现有保单到期能否续保。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "OBJ_MEDICAL_STOP_SALE",
+        "INTRO_MEDICAL_GUARANTEED_RENEWAL"
+      ],
+      "missing_aspect": null,
+      "rationale": "两条医疗险话术都把能否续保落在原合同的保证续保约定和有效期间上，并说明期间内停售不构成单独拒绝续保的理由。"
+    },
+    {
+      "id": "BQ2-04",
+      "bucket": "single_intent",
+      "query": "我买的那份增额寿交了三年，现在家里装修差点钱，想拿一点出来，怎么看这张表上今年最多能减多少？",
+      "user_intent": "了解如何确认当年保单减保额度。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "ILLUST_PARTIAL_SURRENDER_RULES",
+        "ILLUST_PARTIAL_SURRENDER_TIMING"
+      ],
+      "missing_aspect": null,
+      "rationale": "两条话术明确应核对首次可减年度、该保单年度的减保上限和计算基数，可据此确定当年的额度。"
+    },
+    {
+      "id": "BQ2-05",
+      "bucket": "single_intent",
+      "query": "想靠养老年金给自己每月补点菜钱，要是我刚领几年人就没了，合同里写的保证领二十年，剩下那些还会给谁啊？",
+      "user_intent": "确认未领满保证领取期即身故时，剩余年金付给谁。",
+      "coverage_status": "partially_covered",
+      "expected_any": [
+        "ILLUST_ANNUITY_TARGET_AND_GUARANTEE"
+      ],
+      "missing_aspect": "保证领取期内身故后剩余金额的具体领款人顺序与认定规则",
+      "rationale": "话术说明保证领取期内早逝仍可按合同将约定剩余金额留给家人，但没有给出如何确定具体领款人。"
+    },
+    {
+      "id": "BQ2-06",
+      "bucket": "single_intent",
+      "query": "我本来是冲着比存定期划算才看的分红险，销售发来的图上写着红利实现率一百多，这是不是说以后也能按图上那个数拿？",
+      "user_intent": "弄清历史红利实现率能否用来判断未来实际红利。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "DIV_REALIZATION_GUIDE",
+        "DIV_NON_GUARANTEED"
+      ],
+      "missing_aspect": null,
+      "rationale": "两条话术分别解释历史红利实现率的计算含义以及演示红利的非保证性质。"
+    },
+    {
+      "id": "BQ2-07",
+      "bucket": "single_intent",
+      "query": "公司群里有人说我保单那家保险公司偿付能力掉了，我还得交七年，光看这个数能判断这份保单以后靠不靠谱吗？",
+      "user_intent": "了解偿付能力指标能否单独作为判断保单稳健性的依据。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "DIV_SOLVENCY_GUIDE",
+        "OBJ_COMPANY_SAFETY"
+      ],
+      "missing_aspect": null,
+      "rationale": "偿付能力话术要求综合核对核心及综合充足率和风险评级，保司安全话术同时说明人寿保单的制度保护。"
+    },
+    {
+      "id": "BQ2-08",
+      "bucket": "single_intent",
+      "query": "我老婆现在在家全职带俩娃，一分钱工资也没有，我俩做定寿预算是不是只给我买就行了？",
+      "user_intent": "判断家庭定期寿险规划是否也要覆盖全职照护者。",
+      "coverage_status": "uncovered_in_scope",
+      "expected_any": [],
+      "missing_aspect": "无工资的全职照护者是否需要配置定寿及如何评估照护替代成本",
+      "rationale": "家庭配置和定寿话术讨论收入支柱及双职工配置，未说明全职照护者保障需求如何判断。"
+    },
+    {
+      "id": "BQ2-09",
+      "bucket": "single_intent",
+      "query": "大夫让我拿处方去外面药房买，说医院暂时没药，我有百万医疗，像这样不是在医院窗口付的钱还能报吗？",
+      "user_intent": "判断凭医院处方在院外购买的药品能否走医疗险报销。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "OBJ_OUT_OF_HOSPITAL_DRUG",
+        "COMP_MEDICAL_OUTPATIENT_DRUG"
+      ],
+      "missing_aspect": null,
+      "rationale": "外购药话术直接说明报销取决于合同是否包含外购药责任，以及处方、药品清单、药房和审核等要求。"
+    },
+    {
+      "id": "BQ2-10",
+      "bucket": "single_intent",
+      "query": "我妈乳腺结节复查好几年都没变，上回问重疾险给拒了，再去申请防癌险还有机会吗？",
+      "user_intent": "了解有稳定乳腺结节且曾被重疾险拒保时能否申请防癌险。",
+      "coverage_status": "uncovered_in_scope",
+      "expected_any": [],
+      "missing_aspect": "乳腺结节长期稳定且曾被重疾险拒保时申请防癌险的核保条件",
+      "rationale": "话术库只有结节通用告知流程和针对三高或高龄群体的防癌医疗替代建议，未覆盖结节合并既往拒保这一投保场景。"
+    },
+    {
+      "id": "BQ2-11",
+      "bucket": "single_intent",
+      "query": "住院的钱出院当天已经刷医保结了，医院就给我个电子票据，我再找商业医疗险报销要另外去医院开什么？",
+      "user_intent": "确认医保结算后申请商业医疗险理赔需要补齐哪些材料。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "CLAUSE_MEDICAL_CLAIM_SOCIAL_INSURANCE_DOCS"
+      ],
+      "missing_aspect": null,
+      "rationale": "该话术逐项列出医保结算后申请商业医疗险理赔所需的住院资料、电子票据、费用清单及医保结算单。"
+    },
+    {
+      "id": "BQ2-12",
+      "bucket": "single_intent",
+      "query": "我在家切南瓜把手划了，缝了好几针，同事说意外险只管摔跤车祸，这种自己手滑弄的能算意外吗？",
+      "user_intent": "确认做饭时误伤自己是否属于个人意外险承保的意外。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "CLAUSE_ACCIDENT_SCOPE_AND_EXCLUSIONS"
+      ],
+      "missing_aspect": null,
+      "rationale": "该话术提供外来、突发、非本意和非疾病四个判断条件，可直接用于判断做饭时手滑割伤的事故性质。"
+    },
+    {
+      "id": "BQ2-13",
+      "bucket": "single_intent",
+      "query": "买保险那会儿受益人写的前夫，离完婚合同我一直没动，现在想改成我妈，是不是还得找他来签字？",
+      "user_intent": "确认将身故受益人由前配偶改为母亲是否需要原受益人签字。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "CLAUSE_BENEFICIARY_CHANGE_PROCEDURE"
+      ],
+      "missing_aspect": null,
+      "rationale": "话术明确原身故受益人通常无需签字，并区分被保险人同意与原受益人同意两种情形。"
+    },
+    {
+      "id": "BQ2-14",
+      "bucket": "single_intent",
+      "query": "我去年换号漏看提醒，重疾险扣款卡里又正好没钱，现在缴费日都过去三个多月了，原来这份还有办法续上吗？",
+      "user_intent": "判断重疾险逾期缴费后能否通过复效恢复原合同。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "CLAUSE_GRACE_AND_REINSTATEMENT"
+      ],
+      "missing_aspect": null,
+      "rationale": "该话术说明超过宽限期的合同中止后仍可在约定复效期内申请复效，以及补交本息和重新核保的条件。"
+    },
+    {
+      "id": "BQ2-15",
+      "bucket": "single_intent",
+      "query": "给孩子买东西的时候两边老人各给娃买了一份带身故赔偿的意外险，我才知道这事，真出了事是两家的钱都能拿到吗？",
+      "user_intent": "了解未成年人有多份含身故责任的保单时赔付能否叠加。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "CLAUSE_MINOR_DEATH_LIMIT"
+      ],
+      "missing_aspect": null,
+      "rationale": "该话术直接说明未成年人身故保额跨公司累计计算，实际给付还要满足各合同约定和监管限额。"
+    },
+    {
+      "id": "BQ2-16",
+      "bucket": "single_intent",
+      "query": "我手里就这点预算，单位有医保但没补充险，平时也不怕小病花钱，就怕住次院把存款掏空，医疗险和重疾险我该先买哪个？",
+      "user_intent": "判断预算有限且主要担心高额住院支出时应优先配置哪类保障。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "COMP_CI_VS_MEDICAL"
+      ],
+      "missing_aspect": null,
+      "rationale": "该话术比较住院医疗费用报销与重疾定额给付，并直接说明有限预算时可优先配置百万医疗险。"
+    },
+    {
+      "id": "BQ2-17",
+      "bucket": "short_fragment",
+      "query": "能代办退保吗",
+      "user_intent": "确认是否可以委托他人代办退保。",
+      "coverage_status": "uncovered_in_scope",
+      "expected_any": [],
+      "missing_aspect": "委托亲友等合法代理人办理退保的可行性、授权及材料要求",
+      "rationale": "代理退保风险话术针对声称全额退保的黑灰产，未回答正常委托代办是否可行。"
+    },
+    {
+      "id": "BQ2-18",
+      "bucket": "short_fragment",
+      "query": "血压高能保吗",
+      "user_intent": "了解高血压是否影响个人投保。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "OBJ_HEALTH_DISCLOSURE_FEAR",
+        "COMP_CANCER_VS_MILLION_MEDICAL"
+      ],
+      "missing_aspect": null,
+      "rationale": "健康告知话术直接涉及血压偏高并说明按问卷及核保结果判断，防癌医疗话术补充高血压群体仍可能投保的产品路径。"
+    },
+    {
+      "id": "BQ2-19",
+      "bucket": "short_fragment",
+      "query": "这钱几年回本",
+      "user_intent": "询问保单通常要持有到哪一年才能回本。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "ILLUST_BREAKEVEN_NODE",
+        "ILLUST_KEY_TERMS"
+      ],
+      "missing_aspect": null,
+      "rationale": "话术给出按年度比较保证现金价值和累计已交保费来判断回本节点的办法。"
+    },
+    {
+      "id": "BQ2-20",
+      "bucket": "short_fragment",
+      "query": "减保扣钱不",
+      "user_intent": "询问办理减保时是否要付费或被扣款。",
+      "coverage_status": "uncovered_in_scope",
+      "expected_any": [],
+      "missing_aspect": "减保是否另收手续费或从可领取现金价值中扣费",
+      "rationale": "减保话术只说明按比例领取现金价值及保额和剩余现金价值随之下降，未说明减保办理的费用或扣费规则。"
+    },
+    {
+      "id": "BQ2-21",
+      "bucket": "short_fragment",
+      "query": "保单咋贷钱",
+      "user_intent": "询问怎样用现有保单申请贷款。",
+      "coverage_status": "partially_covered",
+      "expected_any": [
+        "ILLUST_POLICY_LOAN_GUIDE"
+      ],
+      "missing_aspect": "保单贷款的申请渠道、材料及办理步骤",
+      "rationale": "话术说明可依据合同申请保单贷款及可贷额度、期限和本息规则，但未说明具体怎么办理。"
+    },
+    {
+      "id": "BQ2-22",
+      "bucket": "short_fragment",
+      "query": "已经过犹豫期？",
+      "user_intent": "确认保单是否已经超过犹豫期。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "CLAUSE_COOLING_OFF"
+      ],
+      "missing_aspect": null,
+      "rationale": "话术给出从签收合同次日起算并按合同约定犹豫期判断是否逾期的方法。"
+    },
+    {
+      "id": "BQ2-23",
+      "bucket": "multi_intent",
+      "query": "两个人给我发的是同一家保险公司的重疾险，一个说单次够用一个让我上多次，还都说找他买以后理赔省事，我预算又紧，该挑哪种、在经纪人和代理人那边买理赔会有区别吗？",
+      "user_intent": "比较有限预算下单次与多次赔付重疾险的取舍，并了解两个销售渠道的理赔服务差异。",
+      "coverage_status": "partially_covered",
+      "expected_any": [
+        "COMP_CI_SINGLE_VS_MULTI",
+        "COMP_AGENT_VS_BROKER"
+      ],
+      "missing_aspect": "经纪人与代理人提供的理赔协助内容及服务承诺如何核实",
+      "rationale": "话术回答有限预算下的单次与多次赔付取舍，并说明承保公司承担理赔责任，但没有具体比较两种渠道的理赔协助服务。"
+    },
+    {
+      "id": "BQ2-24",
+      "bucket": "multi_intent",
+      "query": "我给我爸看百万医疗，对方在群里说今晚不投就停售，可我爸去年查过乙肝小三阳也没吃药，现在填告知要写吗，赶上这批买了以后就能一直续吗？",
+      "user_intent": "确认乙肝小三阳是否需要告知，并判断停售消息对投保时机和后续续保的影响。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "OBJ_HEALTH_DISCLOSURE_FEAR",
+        "OBJ_MEDICAL_STOP_SALE",
+        "OBJ_STOP_SALE_HYPE"
+      ],
+      "missing_aspect": null,
+      "rationale": "三条话术分别回应乙肝异常按问卷告知、保证续保只在合同约定期间内成立，以及如何看待停售倒计时。"
+    },
+    {
+      "id": "BQ2-25",
+      "bucket": "multi_intent",
+      "query": "手上这笔钱五年内可能要拿来给娃上学，银行三年定期和那款带分红的寿险到底怎么比，演示表里的收益率能拿来比吗，到第五年拿钱会不会还倒亏？",
+      "user_intent": "了解如何比较定存和分红寿险的收益率，并判断保单第五年退出的亏损风险。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "ILLUST_IRR_GUIDE",
+        "DIV_NON_GUARANTEED",
+        "OBJ_VS_DEPOSIT"
+      ],
+      "missing_aspect": null,
+      "rationale": "三条话术分别给出按持有年限和保单现金流测算回报的方法、区分保证收益与分红演示的原则，以及定存和保险的流动性差异，可据第五年现金价值核对退出损失。"
+    },
+    {
+      "id": "BQ2-26",
+      "bucket": "multi_intent",
+      "query": "孩子才上幼儿园，我房贷还有二十来年，夫妻俩要是各配一份寿险，保到房贷还完够不够、有没有必要买终身，受益人直接填孩子名字行吗？",
+      "user_intent": "确定家庭寿险的保障期限，判断是否需要终身保障，并确认能否指定未成年子女为受益人。",
+      "coverage_status": "partially_covered",
+      "expected_any": [
+        "INTRO_TERM_LIFE_COVERAGE"
+      ],
+      "missing_aspect": "家庭寿险定期与终身的具体取舍、未成年子女能否被指定为受益人",
+      "rationale": "定寿话术能用房贷结清与子女独立来判断责任期限，但没有回答是否有必要改买终身寿险或未成年子女的受益资格。"
+    },
+    {
+      "id": "BQ2-27",
+      "bucket": "multi_intent",
+      "query": "给我妈投的医疗险里翻到一条写着腰椎相关的免责，她最近摔了大夫准备给她做腰上的手术，这算原来那条里的吗，还能再找她另外一份意外险报一遍手术费吗？",
+      "user_intent": "确认摔伤手术是否落入腰椎相关免责，并了解意外险医疗费用能否与医疗险补偿叠加。",
+      "coverage_status": "uncovered_in_scope",
+      "expected_any": [],
+      "missing_aspect": "意外摔伤所致腰椎手术如何适用既有腰椎免责，以及医疗险与意外医疗险的费用补偿衔接",
+      "rationale": "现行话术仅指向一般免责原文和单份保障范围，未提供上述免责因果判断或同一笔手术费跨险种报销的规则。"
+    },
+    {
+      "id": "BQ2-28",
+      "bucket": "multi_intent",
+      "query": "我上周在手机上给自己买了份年金，扣款短信是周一来的、合同周三才看到，犹豫期按哪个日子算，我现在点退的话第一笔能全回来吗？",
+      "user_intent": "确认线上年金保单犹豫期从哪一天起算，以及现在退保能否退回首期保费。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "CLAUSE_COOLING_OFF"
+      ],
+      "missing_aspect": null,
+      "rationale": "该话术同时说明犹豫期以签收合同的次日起算，并说明期内解除通常退还首期已交保费及可能的工本费。"
+    },
+    {
+      "id": "BQ2-29",
+      "bucket": "multi_intent",
+      "query": "第二年保费快扣了，我这两个月工资又拖着没发，增额寿能不能先用保单贷点钱顶上，跟直接退掉相比各要亏多少？",
+      "user_intent": "判断保单贷款能否缓解短期缴费压力，并比较贷款成本和退保损失。",
+      "coverage_status": "covered",
+      "expected_any": [
+        "ILLUST_POLICY_LOAN_GUIDE",
+        "ILLUST_KEY_TERMS",
+        "OBJ_EARLY_SURRENDER"
+      ],
+      "missing_aspect": null,
+      "rationale": "话术说明保单贷款周转取决于合同额度和本息要求，并以可退现金价值与累计保费的差额衡量退保的本金损失。"
+    },
+    {
+      "id": "BQ2-30",
+      "bucket": "multi_intent",
+      "query": "我两年多前填重疾险告知时漏了那张血糖偏高的化验单，现在体检查出糖尿病，朋友说熬过两年就没事了，我到底该不该补说，以后真申请理赔还会查这张单子吗？",
+      "user_intent": "了解投保时的遗漏是否应补充告知，并确认两年不可抗辩对后续理赔核查的影响。",
+      "coverage_status": "partially_covered",
+      "expected_any": [
+        "OBJ_TWO_YEAR_INCONTESTABILITY_MYTH"
+      ],
+      "missing_aspect": "既有保单漏报异常后的补充告知流程、血糖化验单的具体理赔核查口径",
+      "rationale": "不可抗辩话术回应超过两年仍可能存在理赔争议，但未说明如何补报既有保单的遗漏或如何核查该化验单。"
+    },
+    {
+      "id": "BQ2-31",
+      "bucket": "in_domain_ood",
+      "query": "昨晚回小区那段路积水，车开进去熄火了，我以为是我操作问题又按了一下启动，拖修的人说发动机进水了，这种车险还管吗？",
+      "user_intent": "确认涉水熄火后再次启动造成的发动机损失能否由车险赔付。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "涉水后二次启动造成的发动机损失属于机动车保险理赔。"
+    },
+    {
+      "id": "BQ2-32",
+      "bucket": "in_domain_ood",
+      "query": "我家猫绝育拆线前伤口发炎，半夜去医院还留了一晚，宠物保险说绝育不报，那消炎和住院的钱也一起不管吗？",
+      "user_intent": "了解宠物险是否赔付绝育手术并发症产生的治疗费用。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "绝育并发症的治疗费用属于宠物保险理赔。"
+    },
+    {
+      "id": "BQ2-33",
+      "bucket": "in_domain_ood",
+      "query": "下周去香港开银行账户，朋友让我顺便买份美元保单，说回来照样能交钱，以后我要把钱取回内地也是从香港账户走吗？",
+      "user_intent": "确认香港美元保单后续领取款项并汇回内地的操作方式。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "香港美元保单款项领取与汇回内地属于境外保单及跨境资金操作。"
+    },
+    {
+      "id": "BQ2-34",
+      "bucket": "in_domain_ood",
+      "query": "租的房子楼上水管爆了，水把我自买的床垫都泡透了，房东说他给这套房上了保险，我能用他的那份赔我自己的东西吗？",
+      "user_intent": "确认房东的家财险是否覆盖租客自有财物的水损。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "出租房水损是否涵盖租客自有财物属于家财保险责任。"
+    },
+    {
+      "id": "BQ2-35",
+      "bucket": "in_domain_ood",
+      "query": "我开了间早餐店，帮忙的阿姨每天就来仨小时，昨天端蒸笼烫伤去医院了，店里那份雇主险没写她名字还能用吗？",
+      "user_intent": "确认雇主责任险是否承保未列名的小时工在工作中受伤。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "未列名小时工受伤是否受保属于雇主责任保险。"
+    },
+    {
+      "id": "BQ2-36",
+      "bucket": "in_domain_ood",
+      "query": "机票延误快四小时，航空公司直接给我改到隔天了，可保险页面写的是延误和取消分开算，我这到底能按哪个赔？",
+      "user_intent": "确认航班延误后被改签至次日应按哪项航空险责任申请赔付。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "延误后改签到次日按何种责任赔付属于航班延误或取消保险。"
+    },
+    {
+      "id": "BQ2-37",
+      "bucket": "in_domain_ood",
+      "query": "打算带我爸妈去法国玩，申根签要交保险，我爸过两周还想自己去瑞士多住几天，我们买一张全家通用的行程险签证能认吗？",
+      "user_intent": "确认同行家人行程不一致时共用保单能否满足签证的保险证明要求。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "行程不一致时的申根签证保险证明属于境外旅游保险。"
+    },
+    {
+      "id": "BQ2-38",
+      "bucket": "in_domain_ood",
+      "query": "同一个订单买了三件衣服，我分两个快递退了两次，页面上只亮了一次运费险，这第二单的快递费还能报吗？",
+      "user_intent": "确认电商订单分批退货时运费险能否赔付第二次寄件。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "订单分批退货时第二次寄件是否获赔属于电商运费保险。"
+    },
+    {
+      "id": "BQ2-39",
+      "bucket": "in_domain_ood",
+      "query": "手机背面的玻璃摔得全是裂纹，正面还能照常划，我买的时候有勾个碎屏保障，背面玻璃也能给我换吗？",
+      "user_intent": "确认手机碎屏保障是否覆盖背面玻璃。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "手机背面玻璃是否受保属于设备碎屏保障。"
+    },
+    {
+      "id": "BQ2-40",
+      "bucket": "in_domain_ood",
+      "query": "我给外地客户寄了几箱陶瓷，签收时纸箱好好的，隔天拆开才看到里面碎了一半，这个货运险现在还能报吗？",
+      "user_intent": "判断货物运输险是否受理签收后才发现的货物破损。",
+      "coverage_status": "in_domain_ood",
+      "expected_any": [],
+      "missing_aspect": null,
+      "rationale": "签收后发现陶瓷货损如何索赔属于货物运输保险。"
+    }
+  ]
+}

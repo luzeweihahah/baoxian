@@ -22,6 +22,7 @@ from .documents import (
 )
 from .numeric_pdf.common import stable_hash
 from .numeric_pdf.models import ParseConfig
+from .agent_runtime.numeric_table_model import require_numeric_v2
 from .products import ProductNotFoundError, _company_conflict
 
 
@@ -95,7 +96,8 @@ class FormulaInputService:
             raise FormulaInputError('document_outside_formula_scope')
         return [by_id[document_id] for document_id in document_ids]
 
-    async def prepare(self, termsno, *, document_ids=None, retained_manifest=None):
+    async def prepare(self, termsno, *, document_ids=None, retained_manifest=None,
+                      numeric_repository=None, numeric_artifact_ids=()):
         if not _valid_identifier(termsno):
             raise FormulaInputError('invalid_association_record')
         if document_ids is not None:
@@ -111,7 +113,10 @@ class FormulaInputService:
         retained = {}
         if retained_manifest is not None:
             retained = await self._prepare_retained(termsno, index, Path(retained_manifest))
-        documents = [await self._prepare_document(product_id, row) for row in rows]
+        published = await self._registered_numeric(product_id, rows, numeric_repository, numeric_artifact_ids)
+        by_document = {item['source']['document_id']: item for item in published.values()}
+        documents = [self._prepare_numeric_document(row, by_document[row['id']]) if row['id'] in by_document
+                     else await self._prepare_document(product_id, row) for row in rows]
         try:
             latest_index = await self._index(termsno)
             latest_available = await self.documents._current_layout_documents(product_id)
@@ -124,11 +129,50 @@ class FormulaInputService:
             'termsno': termsno, 'product_id': product_id, 'index_record_id': index['index_record_id'],
             'company_id': index['company_id'], 'company_name': index['company_name'], 'product_name': index['name'],
             'filing_number': index['filing_number'], 'index_source_url': index['source_url'],
-            'documents': documents, 'retained_attachments': [], **retained,
+            'documents': documents, 'retained_attachments': [], 'published_numeric': published, **retained,
             'missing_document_types': [
                 kind for kind in LAYOUT_TYPES if not any(row['type'] == kind for row in latest_available)
             ],
         }
+
+    async def _registered_numeric(self, product_id, rows, repository, artifact_ids):
+        if artifact_ids and repository is None:
+            raise FormulaInputError('numeric_artifact_repository_required')
+        documents = {row['id']: row for row in rows}
+        artifacts, selected = {}, {}
+        for artifact_id in dict.fromkeys(artifact_ids):
+            if type(artifact_id) is not int or artifact_id < 1:
+                raise FormulaInputError('invalid_numeric_artifact_id')
+            artifact = await repository.read(product_id, artifact_id, include_layout=True)
+            if artifact is None:
+                raise FormulaInputError('numeric_artifact_not_found')
+            source, layout, result = artifact['source'], artifact['layout'], artifact['result']
+            require_numeric_v2(result)
+            row = documents.get(source['document_id'])
+            version = stable_hash(['document-version-v1', str(source['document_id']), source['source_sha256']])
+            if (source['product_id'] != product_id or row is None or row['type'] not in NUMERIC_LAYOUT_TYPES
+                    or source['source_sha256'] != row['sha256'] or source['layout_version'] != 'mapping-input-v1'
+                    or layout['document_version_id'] != version or result['document_version_id'] != version
+                    or layout['document_type'] != LAYOUT_TYPES[row['type']]
+                    or result['document_type'] != LAYOUT_TYPES[row['type']]):
+                raise FormulaInputError('numeric_artifact_snapshot_mismatch')
+            identity = source['layout_sha256'], source['layout_revision_id']
+            if selected.setdefault(row['id'], identity) != identity:
+                raise FormulaInputError('numeric_artifact_layout_conflict')
+            artifacts[artifact_id] = artifact
+        return artifacts
+
+    @staticmethod
+    def _prepare_numeric_document(row, artifact):
+        source, layout = artifact['source'], artifact['layout']
+        return dict(document_id=row['id'], type=row['type'], source_sha256=row['sha256'],
+                    source_pdf_key=row['storage_key'], source_kind='product_document',
+                    original_verified=True, original_verification='numeric_registration',
+                    layout=layout, layout_schema=source['layout_version'],
+                    document_version_id=layout['document_version_id'], layout_key=source['layout_key'],
+                    layout_sha256=source['layout_sha256'],
+                    coverage=_coverage(layout, max((page.get('page', page.get('page_number'))
+                                                    for page in layout['pages']), default=0)))
 
     async def _prepare_document(self, product_id, row):
         document_id, kind, digest = row['id'], row['type'], row['sha256']

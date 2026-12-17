@@ -19,18 +19,32 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
+from .benefits import BenefitInput, BenefitResult, Key as BenefitGroupKey
+from .benefit_requirements import BenefitRequirements
+from .companies import CompanyNotFoundError
+from .company_lookup import CompanyLookupQuery
+from .company_materials_agent import CompanyMaterialsAgentInput, company_materials_agent_result
+from .company_profile import CompanyProfileUnavailable
 from .conversation_materials import ProductDocumentRead
+from .dividend.queries import DividendHistoryUnavailable
 from .illustration import Conditions, RateConditions
 from .illustration_tools import CALCULATION_REPLY, calculation_definitions, calculation_inputs
-from .identity import TenantPrincipal
+from .identity import ManagementPrincipal, TenantPrincipal
 from .insurance_service import InsuranceService, InvalidProductQuery, product_identity
 from .products import ProductNotFoundError
 from .quote_cases import CaseError, Revision
+from .tasks import TaskNotFoundError
 
 
 _OWNER = 'local'
 _ID = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 _LOG = logging.getLogger(__name__)
+
+
+class BenefitSelection(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    group_keys: list[BenefitGroupKey] = Field(default_factory=list, max_length=30)
+
 
 _BINDING_SCHEMA = (
     """CREATE TABLE IF NOT EXISTS conversation_profile (
@@ -59,6 +73,9 @@ class TurnInput(BaseModel):
     product_id: int | None = Field(default=None, strict=True, gt=0)
     case_id: UUID | None = None
     revision: Revision | None = None
+    edition: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    trial_conditions: dict | None = None
+    intent: str | None = Field(default=None, pattern='^(product|year|general)$')
 
     @model_validator(mode='after')
     def validate_selection(self):
@@ -82,6 +99,7 @@ def _turn_payload(data):
     excluded = {'conversation_id'}
     if data.case_id is None:
         excluded.update(('case_id', 'revision'))
+    excluded.update(k for k in ('edition','trial_conditions','intent') if getattr(data,k) is None)
     return _json(data.model_dump(mode='json', exclude=excluded))
 
 
@@ -217,11 +235,10 @@ class ConversationStore:
 
 
 class ConversationService(ConversationStore):
-    def __init__(self, directory, run_turn, sessions, *, crawl_tasks=None, documents=None, profile=None, cases=None,
-                 crawl_access=None):
+    def __init__(self, directory, run_turn, sessions, *, documents=None, profile=None, cases=None,
+                 company_materials=None):
         super().__init__(directory, profile=profile, cases=cases)
-        self.crawl_tasks = crawl_tasks
-        self.crawl_access = crawl_access
+        self.company_materials = company_materials
         self.documents = documents
         self.run_turn = run_turn
         self.sessions = sessions
@@ -355,12 +372,10 @@ class ConversationService(ConversationStore):
                 case_context = {field: selection[field] for field in ('case_id', 'revision')}
                 product_id, conditions = selection['product_id'], selection['conditions']
             turn_id = uuid4().hex
-            crawl_tasks = self.crawl_tasks
-            if self.profile and self.crawl_access is not None:
-                crawl_tasks = self.crawl_access.for_turn(self.principal, turn_id)
             tools = ConversationTools(products, read, lookup, product_id, conditions,
-                                      read_rates=read_rates, crawl_tasks=crawl_tasks, documents=self.documents,
-                                      case_context=case_context)
+                                      read_rates=read_rates, documents=self.documents,
+                                      case_context=case_context, company_materials=self.company_materials,
+                                      principal=self.principal if self.profile else ManagementPrincipal())
             if data.product_id is not None:
                 tools.select(data.product_id)
             receipt = dict(conversation_id=key, turn_id=turn_id, request_id=data.request_id,
@@ -380,8 +395,6 @@ class ConversationService(ConversationStore):
                                       checkpoint=result['checkpoint'], finished_at=_now()), result['checkpoint'])
             else:
                 status = 'interrupted' if result['status'] == 'interrupted' else 'failed'
-                if tools.crawl_submissions:
-                    receipt['crawl_tasks'] = tools.crawl_submissions
                 self._finish(db, dict(receipt, status=status, finished_at=_now(),
                                       error={'code': f'turn_{status}', 'message': '保险 Agent 未完成当前回合'}))
             return self._request_receipt(db, key, data.request_id)
@@ -397,17 +410,18 @@ class ConversationService(ConversationStore):
 
 
 class ConversationTools:
-    def __init__(self, products, read, lookup, product_id, conditions, *, read_rates=None, crawl_tasks=None,
-                 documents=None, case_context=None):
+    def __init__(self, products, read, lookup, product_id, conditions, *, read_rates=None, 
+                 documents=None, case_context=None, company_materials=None, principal=ManagementPrincipal()):
         self.business = InsuranceService(products, read, lookup, read_rates=read_rates, documents=documents)
         self.read_rates = read_rates
-        self.crawl_tasks = crawl_tasks
+        self.company_materials = company_materials
+        self.principal = principal
         self.documents = documents
-        self.crawl_submissions = []
         self.product_id, self.conditions = product_id, conditions
         self.case_context = case_context
         self.snapshot = None
         self.result = None
+        self.benefit_result = None
         self.evidence = []
         self.candidates = []
         self.lock = Lock()
@@ -418,6 +432,7 @@ class ConversationTools:
             self.product_id = product_id
             self.conditions = Conditions().model_dump(mode='json')
             self.snapshot = self.result = None
+            self.benefit_result = None
             self.case_context = None
             self.evidence = []
         self.candidates = []
@@ -439,6 +454,14 @@ class ConversationTools:
             return {'error': str(error)}
         return self.candidates
 
+    def _product_coverage(self, args):
+        from .illustration_coverage import ProductCoverageQuery
+        try:
+            query = ProductCoverageQuery.model_validate(args)
+        except ValidationError:
+            return {'error': '请检查查询视图、产品或保司 ID 以及分页参数。'}
+        return self.business.product_coverage(query)
+
     def _snapshot(self):
         if self.snapshot is None:
             self.snapshot = self.business.read_snapshot(self.product_id)
@@ -453,41 +476,29 @@ class ConversationTools:
             self.evidence.append(response)
         return response
 
-    def _submit_crawl_task(self, args):
-        if not getattr(self.crawl_tasks, 'can_submit', True):
-            return {'code': 'crawl_write_forbidden', 'error': '当前客户端无权发起采集任务'}
-        product_ids = args.get('product_ids', [self.product_id] if self.product_id is not None else [])
-        if not isinstance(product_ids, list) or not product_ids or any(
-                type(product_id) is not int or product_id <= 0 for product_id in product_ids):
-            return {'code': 'invalid_products', 'error': '请先选择要采集的产品版本，或提供非空产品 ID 列表。'}
-        product_ids = sorted(set(product_ids))
-        for index, submission in enumerate(self.crawl_submissions):
-            if submission['product_ids'] == product_ids:
-                if (submission.get('code') != 'submission_unconfirmed'
-                        or getattr(self.crawl_tasks, 'can_retry_unconfirmed', False) is not True):
-                    return submission
-                company_id = submission['company_id']
-                break
-        else:
-            index = len(self.crawl_submissions)
-            try:
-                companies = {self.business.get_product(product_id).get('companyId') for product_id in product_ids}
-            except ProductNotFoundError:
-                return {'code': 'product_not_found', 'error': '采集范围包含不存在的产品。'}
-            if len(companies) != 1 or None in companies:
-                return {'code': 'invalid_company_scope', 'error': '请选择属于同一家保司且已有关联的产品版本。'}
-            company_id = next(iter(companies))
-        response = self.crawl_tasks.submit(company_id, product_ids)
-        if 'task_id' in response or response.get('code') == 'submission_unconfirmed':
-            response = {**response, 'company_id': company_id, 'product_ids': product_ids}
-            self.crawl_submissions[index:index + 1] = [response]
-        return response
+    def _find_companies(self, args):
+        try:
+            query = CompanyLookupQuery.model_validate(args)
+        except ValidationError:
+            return {'code': 'validation_error', 'error': '请提供有效的公司名称、外部编码或时点。'}
+        try:
+            return asyncio.run(self.company_materials.find_companies(query))
+        except CompanyProfileUnavailable as error:
+            return {'code': error.code, 'error': error.message}
 
-    def _get_crawl_task(self, args):
-        task_id = args.get('task_id')
-        if type(task_id) is not int or task_id <= 0:
-            return {'code': 'invalid_task_id', 'error': '请输入有效的采集任务 ID。'}
-        return self.crawl_tasks.get(task_id)
+    def _company_materials(self, args):
+        try:
+            request = CompanyMaterialsAgentInput.model_validate(args)
+        except ValidationError:
+            return {'code': 'validation_error', 'error': '请提供有效的法人 ID 和资料范围。'}
+        try:
+            result = asyncio.run(self.company_materials.read(request.company_id, request.query, principal=self.principal))
+        except (CompanyNotFoundError, ProductNotFoundError, TaskNotFoundError):
+            return {'code': 'not_found', 'error': '所选法人、产品或补采回执不存在。'}
+        except DividendHistoryUnavailable:
+            return {'code': 'dividend_history_unavailable', 'error': '历史红利快照服务未就绪。'}
+        self.evidence.extend(citation for citation in result['citations'] if citation not in self.evidence)
+        return company_materials_agent_result(request, result)
 
     def _diagnose_materials(self, args):
         if self.product_id is None:
@@ -536,16 +547,39 @@ class ConversationTools:
             self.result = result
         return output
 
+    def _benefit_requirements(self, args):
+        if self.product_id is None:
+            return {'error': '请先确定产品版本'}
+        try:
+            selection = BenefitSelection.model_validate(args)
+        except ValidationError:
+            return {'error': '请提供有效的责任组列表'}
+        result = self.business.benefit_requirements(self.product_id, self._snapshot(), selection.group_keys or None)
+        return BenefitRequirements.model_validate(result).model_dump(mode='json')
+
+    def _calculate_benefits(self, args):
+        if self.product_id is None:
+            return {'error': '请先确定产品版本'}
+        try:
+            request = BenefitInput.model_validate(args)
+        except ValidationError as error:
+            return {'error': '给付试算输入无效', 'issues': [
+                {'field': issue['loc'], 'message': issue['msg']} for issue in error.errors()
+            ]}
+        result = self.business.calculate_benefits(self.product_id, self._snapshot(), request)
+        self.benefit_result = BenefitResult.model_validate(result).model_dump(mode='json')
+        return self.benefit_result
+
     def instructions(self):
         state = _json(dict(product_id=self.product_id, conditions=self.conditions, **(self.case_context or {})))
-        crawl = ''
-        if self.crawl_tasks is not None:
-            crawl = '用户询问进度时查询原任务号。'
-            if getattr(self.crawl_tasks, 'can_submit', True):
-                crawl += ('用户明确要求采集官网资料时，先确认产品版本，再提交采集任务。'
-                          '提交后向用户说明任务号和当前状态。未确认入队时保留当前回执并说明状态。')
         return (
             '你是保险产品助手，当前业务状态为 ' + state + '。'
+            '用户查询产品总数、分保司分布、全量产品清单或哪些产品可以试算时，先用 get_insurance_product_coverage。'
+            '总数取工具的 product_count，按产品版次计。可试算数取 illustration_count，产品名单按 next_offset 续查。'
+            '展示已登记的具体年龄、性别、交费期和保单年度范围。搜索命中和随意选条件试算的结果只能描述该次查询。'
+            '可试算数为零只说明没有核验通过的费率与现价组合，原件、解析、费率或现价的单项缺口需另查资料。'
+            'payment_mode=single 表述为趸交（一次性交清），保障期限以 coverage_years 为准。'
+            '可换算保额和查年末现价的范围以覆盖工具为准，合同给付金额需要另外核验责任绑定和合同事实。'
             '沿用已选产品。用户指定其他产品或当前产品不明时查询目录；'
             '同名或版本有歧义时列出候选请用户选择，唯一命中时直接选定。'
             '换产品后确认条件，旧产品的条件和证据不能沿用。按依赖顺序逐次调用工具。'
@@ -553,11 +587,30 @@ class ConversationTools:
             '界面展示完整演示表，正文可以解释相关假设和用户关心的结果。'
             '用户明确询问依据时，引用相关的已核验记录。'
             '用户询问资料是否齐全或缺失原因时，核对协会披露、官网最新结果及当前与历史原件。'
-            '查阅条款正文时先核对正式原件版本，再按章节或 PDF 物理页取证；引用文档号和页码。解析不完整时保留缺口。'
-            + CALCULATION_REPLY + crawl
+            '查阅已发布条款时先核对现行版本，再按章节或 PDF 物理页取证，引用文档号和页码。'
+            '用户询问合同给付演示或实际合同给付核算时，先发现当前产品的责任组及事实要求，再用给付工具计算。'
+            '给付试算默认采用正常情景。用户强调严谨或真实核算时仍采用正常情景，并列明实际采用的假设和待核事实。'
+            '仅在用户明确要求按已核事实计算、不用假设或选择严格模式时传 mode=strict。'
+            '事实只填用户明确提供或已核验的值，保留明确未知为 null，省略未给的事实。'
+            '事件、时点、关键金额和估值证据须有依据。说明给付分支、金额或缺项、条款来源及此次试算的口径。'
+            + CALCULATION_REPLY + '只能读取已发布的产品资料。缺失或待核时说明缺口，由外部 Codex 接入，不能采集、解析或发布。'
+            + ('先用 find_insurance_companies 按法人名称、别名或外部编码定位保司。保留多法人候选和证据时点。'
+               '查询保司资料时用 get_insurance_company_materials，按类别、产品、期间或回执限定范围。'
+               '查询单季偿付时指定 categories=["solvency"] 和 report_period，并引用该期现行报告及对应物理页。'
+               '按官网披露的产品全名查历史红利时，传 query.official_product_name。官网系列名传 series_name，本地版本传 product_id。'
+               '按官网产品名读取时核对 official_product_match 和快照，报告候选、来源及本地待核归属。'
+               '名称未匹配、同名待消歧和所选范围暂无留存结果分别说明。'
+               '披露机构按工具返回的 company.name 和原件写明，产品归属按官网候选及本地核验状态分别陈述。'
+               '按实际查到的年度和累计区间回答。缺值或不适用不能用于推断开售年份、首个派发年度或整个累计区间实际计入的年度。'
+               '同时查年度和累计红利时，省略 report_year 或使用 view=dossier 单列累计披露窗口。'
+               '查主档、股东、机构沿革、季报或年度红利统计时，传 query.view=dossier。按机构键查询时传 institution_key。'
+               '用 as_of 指定主档时点、start_period 和 end_period 指定季度区间、start_year 和 end_year 指定红利年度。'
+               '引用对应快照、报告版次或文档号及原件链接，待核归属和覆盖缺口按回执说明。'
+               if self.company_materials is not None else '')
         )
 
     def definitions(self):
+        from .illustration_coverage import ProductCoverageQuery
         def serial(handler):
             def invoke(*args):
                 with self.lock:
@@ -570,22 +623,46 @@ class ConversationTools:
                 required=[key] if key and required else [])), handler=serial(handler))
 
         tools = [
-            tool('search_insurance_products', '按名称搜索并区分产品版本。', self._search, 'query', {'type': 'string'}),
+            tool('search_insurance_products', '按名称搜索最多 10 条候选并区分版本。全库统计和试算范围使用 get_insurance_product_coverage。',
+                 self._search, 'query', {'type': 'string'}),
+            dict(schema=dict(
+                name='get_insurance_product_coverage',
+                description='查询全库产品总数、在售停售和分保司统计，以及有同版费率和年末现价可用的产品与明确条件。'
+                '默认 summary 含分保司统计和可试算产品，catalog 分页列全量目录，illustration 分页列可试算产品及条件。'
+                '可按 company_id 或 product_id 缩小范围，用 next_offset 续查。查询不切换会话产品。',
+                parameters=ProductCoverageQuery.model_json_schema(),
+            ), handler=serial(self._product_coverage)),
             tool('select_insurance_product', '选择用户明确确认的产品版本，切换会清除旧条件。', self._select,
                  'product_id', {'type': 'integer'}),
             tool('read_insurance_evidence', '读取当前产品已核验的公式原件引用，可指定公式 ID。', self._evidence,
                  'formula_id', {'type': 'integer'}, required=False),
             tool('diagnose_product_materials', '查询当前产品的协会备案、逐类披露、官网查证结果及现行与历史原件。',
                  self._diagnose_materials),
+            dict(schema=dict(
+                name='get_insurance_benefit_requirements',
+                description='读取当前产品的已核验给付责任、分支事实、可用假设及估值证据要求。',
+                parameters=BenefitSelection.model_json_schema(),
+            ), handler=serial(self._benefit_requirements)),
+            dict(schema=dict(
+                name='calculate_insurance_benefits',
+                description='计算当前产品指定责任组的合同给付。省略模式使用正常情景。仅按用户明确要求使用 strict。',
+                parameters=BenefitInput.model_json_schema(),
+            ), handler=serial(self._calculate_benefits)),
             *calculation_definitions(serial(self._calculate)),
         ]
-        if self.crawl_tasks is not None:
+        if self.company_materials is not None:
             tools.extend((
-                tool('submit_company_document_task', '为用户明确要求的产品异步采集官网资料。省略产品列表时使用已选产品版本。',
-                     self._submit_crawl_task, 'product_ids', {'type': 'array', 'minItems': 1,
-                                                             'items': {'type': 'integer', 'minimum': 1}}, required=False),
-                tool('get_crawl_task', '查询现有采集任务的状态、处理数量及失败原因。', self._get_crawl_task,
-                     'task_id', {'type': 'integer', 'minimum': 1}),
+                dict(schema=dict(
+                    name='find_insurance_companies',
+                    description='按名称、别名、曾用名或外部编码查法人候选及证据。编码使用字符串并保留前导零。',
+                    parameters=CompanyLookupQuery.model_json_schema(),
+                ), handler=serial(self._find_companies)),
+                dict(schema=dict(
+                    name='get_insurance_company_materials',
+                    description='按法人查留存资料。红利官网产品全名传 query.official_product_name，系列名传 series_name。'
+                    '按法人查留存资料。单季偿付用 report_period。可用 detail 和 offset 续查大档案中的偿付或覆盖。',
+                    parameters=CompanyMaterialsAgentInput.model_json_schema(),
+                ), handler=serial(self._company_materials)),
             ))
         if self.documents is not None:
             tools.append(dict(schema=dict(
@@ -604,8 +681,8 @@ class ConversationTools:
         receipt = dict(product_id=self.product_id, conditions=self.conditions, candidates=self.candidates,
                        result=self.result, evidence=evidence + list(events.values()),
                        missing=result.get('missing', []), gaps=result.get('gaps', []))
-        if self.crawl_submissions:
-            receipt['crawl_tasks'] = self.crawl_submissions
+        if self.benefit_result is not None:
+            receipt['benefit_result'] = self.benefit_result
         if self.case_context:
             receipt.update(self.case_context)
         return receipt
@@ -631,6 +708,9 @@ class TurnStream:
     def detach(self):
         with self.lock:
             self.agent = None
+
+    def notice(self, event, data):
+        self.loop.call_soon_threadsafe(self.events.put_nowait, (event, data))
 
     def delta(self, text):
         if isinstance(text, str) and text:

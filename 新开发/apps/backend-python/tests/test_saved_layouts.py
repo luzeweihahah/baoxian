@@ -1,8 +1,10 @@
 import asyncio
+from contextlib import closing
 import hashlib
 from dataclasses import replace
 from io import BytesIO
 import json
+import sqlite3
 import unittest
 from unittest.mock import patch
 
@@ -62,9 +64,14 @@ class SavedLayoutsTests(unittest.TestCase):
         self.body = table_pdf()
         digest = hashlib.sha256(self.body).hexdigest()
         self.rows = [
-            dict(id=index, type=kind, mime_type='application/pdf', sha256=digest,
+            dict(id=index, type=kind, mime_type=mime_type, sha256=digest,
                  storage_key=f'documents/{index}.pdf')
-            for index, kind in enumerate(('clause', 'rate_table', 'cash_value_table', 'prospectus'), 1)
+            for index, (kind, mime_type) in enumerate((
+                ('clause', 'application/pdf;charset=UTF-8'),
+                ('rate_table', 'application/pdf; charset=UTF-8'),
+                ('cash_value_table', ' Application/PDF '),
+                ('prospectus', 'application/pdf'),
+            ), 1)
         ]
         for row in self.rows:
             self.storage.objects[row['storage_key']] = self.body
@@ -74,7 +81,7 @@ class SavedLayoutsTests(unittest.TestCase):
 
         def query(_, sql, args):
             if 'LEFT JOIN document' in sql:
-                self.assertIn("d.link_status='current' AND d.mime_type='application/pdf'", sql)
+                self.assertIn("d.link_status='current'", sql)
                 if args[-1] == 12:
                     return self.rows
                 return [{'id': None}] if args[-1] == 13 else []
@@ -109,6 +116,69 @@ class SavedLayoutsTests(unittest.TestCase):
         replay = self.client.post(self.batch, headers=self.auth)
         self.assertEqual([item['state'] for item in replay.json()['items']], ['reused'] * 4)
         self.assertEqual(sum(key.startswith('documents/') for key in self.storage.reads), 4)
+
+    def test_batch_pdf_media_types_are_filtered_by_the_selection_query(self):
+        rows = self.rows + [
+            dict(self.rows[0], id=5, mime_type='application/pdfx'),
+            dict(self.rows[0], id=6, mime_type='text/html'),
+            dict(self.rows[0], id=7, mime_type=None),
+            dict(self.rows[0], id=8, mime_type='application/pdf', link_status='historical'),
+        ]
+
+        def query(_, sql, args):
+            with closing(sqlite3.connect(':memory:')) as db:
+                db.row_factory = sqlite3.Row
+                db.create_function('SUBSTRING_INDEX', 3, lambda value, delimiter, count:
+                                   None if value is None else delimiter.join(value.split(delimiter)[:count]))
+                db.execute('CREATE TABLE product (id INTEGER PRIMARY KEY)')
+                db.execute('INSERT INTO product VALUES (12)')
+                db.execute(
+                    'CREATE TABLE document (id INTEGER, product_id INTEGER, type TEXT, mime_type TEXT,'
+                    ' sha256 TEXT, storage_key TEXT, link_status TEXT)'
+                )
+                db.executemany(
+                    'INSERT INTO document VALUES (:id, 12, :type, :mime_type, :sha256, :storage_key, :link_status)',
+                    [{'link_status': 'current', **row} for row in rows],
+                )
+                selected = [dict(row) for row in db.execute(sql.replace('%s', '?'), args)]
+                self.assertEqual([row['id'] for row in selected], [1, 2, 3, 4])
+                return selected
+
+        with patch.object(self.service, '_query', side_effect=query):
+            response = self.client.post(self.batch, headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item['state'] for item in response.json()['items']], ['saved'] * 4)
+
+    def test_saved_layout_rejects_corruption_and_uses_the_latest_source(self):
+        row = self.rows[1]
+        path = '/api/documents/2/saved-layout'
+        saved_key = f'layouts/v1/2/rate_table/{row["sha256"]}.json'
+        saved = self.client.post(path, headers=self.auth)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.get(path, headers=self.auth).content, saved.content)
+        for field, corrupted in (
+            ('json', b'invalid JSON'),
+            ('source_sha256', json.dumps({**saved.json(), 'source_sha256': '0' * 64}).encode()),
+            ('document_version_id', json.dumps({**saved.json(), 'document_version_id': '0' * 64}).encode()),
+        ):
+            with self.subTest(field=field):
+                self.storage.objects[saved_key] = corrupted
+                self.storage.reads.clear()
+                self.assertEqual(self.client.get(path, headers=self.auth).status_code, 503)
+                self.assertEqual(self.storage.reads, [saved_key])
+        self.assertEqual(self.client.post(path + '?force=true', headers=self.auth).content, saved.content)
+        self.assertEqual(self.client.get(path, headers=self.auth).content, saved.content)
+
+        # A new source uses a different saved key even while the previous object still exists.
+        source = self.body + b'\n'
+        self.storage.objects[row['storage_key']] = source
+        row['sha256'] = hashlib.sha256(source).hexdigest()
+        self.assertEqual(self.client.get(path, headers=self.auth).status_code, 404)
+        updated = self.client.post(path + '?force=true', headers=self.auth)
+        self.assertEqual(updated.status_code, 200, updated.text[:500])
+        self.assertEqual(updated.json()['source_sha256'], row['sha256'])
+        self.assertEqual(self.client.get(path, headers=self.auth).content, updated.content)
 
     def test_batch_continues_after_parse_and_object_write_failures(self):
         self.rows[0]['sha256'] = '0' * 64
@@ -157,7 +227,8 @@ class SavedLayoutsTests(unittest.TestCase):
             self.assertEqual(partial.status_code, 200, partial.text)
             self.assertEqual(partial.json()['status'], 'partial')
             self.assertEqual([page['status'] for page in partial.json()['pages']], ['completed', 'needs_ocr'])
-            for prior in (b'{"status":"completed_with_warnings","tables":[]}', partial.content):
+            complete = json.dumps({**partial.json(), 'status': 'completed_with_warnings'}).encode()
+            for prior in (complete, partial.content):
                 with self.subTest(prior_status=prior[:80]):
                     self.storage.objects[key] = prior
                     failed = self.client.post(f'{path}?force=true', headers=self.auth)
@@ -193,7 +264,7 @@ class SavedLayoutsTests(unittest.TestCase):
                                             'state': 'reused', 'layoutStatus': expected_status})
                     for prior_status in ('completed', 'completed_with_warnings', 'partial'):
                         with self.subTest(kind=row['type'], new=expected_status, prior=prior_status):
-                            prior = ('{"status":"' + prior_status + '"}').encode()
+                            prior = json.dumps({**initial.json(), 'status': prior_status}).encode()
                             self.storage.objects[key] = prior
                             response = self.client.post(f'{path}?force=true', headers=self.auth)
                             self.assertEqual(response.status_code, 422)

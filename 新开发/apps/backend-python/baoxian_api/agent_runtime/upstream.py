@@ -1,4 +1,4 @@
-"""Task-scoped acquisition tools for the Hermes host."""
+"""Task-scoped acquisition tools for the external Codex host."""
 
 import asyncio
 import json
@@ -23,7 +23,7 @@ from ..official_identity import (
 )
 from ..product_catalog import ProductCatalog, candidate_reference, failure_receipt
 from ..products import MATERIAL_LABELS, MySQLProductService, ProductNotFoundError
-from .hermes_host import run_hermes
+from ..codex_session import run_external
 
 
 @dataclass(frozen=True)
@@ -552,16 +552,16 @@ class _DisclosureTask:
         return 'query_failed' if queries else 'unsearched'
 
 
-async def run_upstream(goal, *, scope, task_id, provider_config, output_dir,
+async def run_upstream(goal, *, scope, task_id, session_config, output_dir,
                        company_service: MySQLCompanyService | None = None,
                        product_services=None, disclosure_gateway: CompanyHttpGateway | None = None):
-    """Run Hermes in the caller's isolated Hermes environment and save its delivery manifest.
+    """Execute acquisition calls from the external operator and save the delivery manifest.
 
     Inject live resources on the calling loop. The caller owns those resources,
     including their closing. Resolve the local company ID through the trusted
     product company registry. Use a fresh per-task output directory. Product
     acquisition uses the optional existing crawl task context without driving its
-    Worker lifecycle. Business deliveries and Hermes exit status are recorded separately.
+    Worker lifecycle. Business deliveries and external Codex exit status are recorded separately.
     """
     output = Path(output_dir)
     if isinstance(scope, ProductScope) and product_services is not None:
@@ -611,14 +611,14 @@ async def run_upstream(goal, *, scope, task_id, provider_config, output_dir,
         return call
 
     tools = [{**tool, 'handler': bridge(tool['handler'])} for tool in task.tools()]
-    turn = asyncio.create_task(asyncio.to_thread(run_hermes, task_message, system_message, provider_config, task_id, tools))
+    turn = asyncio.create_task(asyncio.to_thread(run_external, task_message, system_message, session_config, task_id, tools))
     try:
-        hermes = await asyncio.shield(turn)
+        external = await asyncio.shield(turn)
     except asyncio.CancelledError:
         stopped.set()
         await turn  # Keep supplied services open until the host releases the task handlers.
         raise
-    result = {'taskId': task_id, 'scope': json.loads(_json_bytes(context)), 'hermes': hermes,
+    result = {'taskId': task_id, 'scope': json.loads(_json_bytes(context)), 'external': external,
               'tools': [tool['schema']['name'] for tool in tools], 'delivery': task.delivery(),
               'manifestPath': 'manifest.json'}
     await asyncio.to_thread(_write_manifest, output, result['manifestPath'], result)

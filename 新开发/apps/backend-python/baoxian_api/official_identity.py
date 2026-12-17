@@ -51,6 +51,39 @@ def _association_code(product):
     return None, 'association_filing_missing'
 
 
+def company_product_identities(products):
+    """Resolve one legal entity's product identities before applying a product filter."""
+    by_name, by_code = defaultdict(list), defaultdict(set)
+    filings = {}
+    for product in products:
+        product_id = product['id']
+        by_name[normalize_text(product['name'])].append(product_id)
+        filings[product_id] = _association_code(product)
+        for record in product.get('filingEvidence', []):
+            filing = record.get('filing') or {}
+            if filing.get('normalized'):
+                by_code[filing['normalized']].add(product_id)
+
+    results = {}
+    for ids in by_name.values():
+        codes = {filings[product_id][0] for product_id in ids}
+        unresolved = len(ids) > 1 and (None in codes or len(codes) != len(ids))
+        for product_id in ids:
+            code, reason = filings[product_id]
+            if reason not in ('association_company_conflict', 'association_filing_conflict'):
+                if unresolved:
+                    reason = 'same_name_unresolved'
+                elif code and len(by_code[code]) > 1:
+                    reason = 'duplicate_filing_version'
+            results[product_id] = code, reason, ids
+    return results
+
+
+def _failure_applies(failure, name, code):
+    scope = failure.get('identityScope')
+    return not scope or not code or name in scope['names'] or code in scope['filings']
+
+
 async def resolve_official_rows(products, rows, failures, read_filing, *, decisions=None):
     products_by_name, rows_by_name = defaultdict(list), defaultdict(list)
     for product in products:
@@ -65,7 +98,9 @@ async def resolve_official_rows(products, rows, failures, read_filing, *, decisi
         if not identities:
             continue
         association = [_association_code(product) for product in identities]
-        lookup_needed = not failures and any(code for code, _ in association)
+        relevant_failures = [failure for failure in failures
+                             if any(_failure_applies(failure, name, code) for code, _ in association)]
+        lookup_needed = not relevant_failures and any(code for code, _ in association)
         official = []
         for row in alternatives:
             urls = row.get('termsUrls', (row['termsUrl'],) if row['termsUrl'] else ())
@@ -91,13 +126,13 @@ async def resolve_official_rows(products, rows, failures, read_filing, *, decisi
                             for product, (code, reason) in zip(identities, association)],
             'official': [{'rowKey': row['rowKey'], 'sourceRef': row['sourceRef'], 'termsUrl': row['termsUrl'],
                           'filing': filing} for row, filing in zip(alternatives, official)],
-            'catalogFailures': failures,
+            'catalogFailures': relevant_failures,
         }
         for row, code, filing in zip(alternatives, codes, official):
             matches = [product['id'] for product, (expected, _) in zip(identities, association)
                        if code and expected == code]
             product_ids = [product['id'] for product in identities]
-            if failures:
+            if relevant_failures:
                 reason = 'incomplete_catalog'
             elif len(identities) == len(set(groups)) == 1 and association[0][1] == 'association_filing_missing':
                 reason = 'unique_name'
@@ -338,6 +373,41 @@ async def _resolve_historical(historical, current, decisions, products, read_fil
     return resolved, failures, pending
 
 
+async def _parent_history_failure_scope(coverage, failure, rows, read_filing):
+    if not coverage.entry.parent_history or coverage.parent is None or failure.parent != coverage.parent:
+        return None
+    parents = [row for row in rows if row.ref == coverage.parent]
+    if len(parents) != 1 or parents[0].parent is not None or parents[0].version_status != 'current':
+        return None
+    chain = [parents[0]]
+    references = {coverage.parent}
+    children = defaultdict(list)
+    for row in rows:
+        children[row.parent].append(row)
+    for row in chain:
+        for child in children[row.ref]:
+            if child.ref in references:
+                return None
+            references.add(child.ref)
+            chain.append(child)
+
+    names, codes, proof = set(), set(), []
+    for row in chain:
+        name = normalize_text(row.name)
+        if not name:
+            return None
+        names.add(name)
+        if row.version_status == 'unknown' and not row.attachments:
+            continue  # A linked metadata row has no competing filing of its own.
+        urls = [item.url for item in row.attachments if item.kind == 'clause' and item.status == 'available' and item.url]
+        filing = await _probe_terms(urls, read_filing, {})
+        if not _verified_terms(filing):
+            return None
+        codes.add(filing['normalized'])
+        proof.append({'rowRef': asdict(row.ref), 'clauses': _terms_checks(urls[0], filing)})
+    return {'names': sorted(names), 'filings': sorted(codes), 'filingProofs': proof}
+
+
 async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writable_ids=None, name_key=None):
     """Resolve a walk against products of its trusted legal entity.
 
@@ -348,6 +418,14 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
     products = [product for product in products if name_key is None or normalize_text(product['name']) == name_key]
     writable_ids = {product['id'] for product in products} if writable_ids is None else set(writable_ids)
     product_ids = [product['id'] for product in products if product['id'] in writable_ids]
+    filing_cache = {}
+
+    async def cached_filing(url):
+        if url not in filing_cache:
+            filing_cache[url] = await read_filing(url)
+        return filing_cache[url]
+
+    complete_roots = catalog.full_scope and all(scope.complete for scope in catalog.coverage if scope.parent is None)
     failures, locations, pages, statuses = [], {}, [], []
     for coverage in catalog.coverage:
         for query, page in coverage.pages:
@@ -363,10 +441,18 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
                 if row.parent is None and row.sales_status and row.sales_status not in statuses:
                     statuses.append(row.sales_status)
         for failure in coverage.failures:
-            failures.append({'url': failure.url, 'code': failure.code, 'message': failure.message,
-                             'catalogKey': failure.entry_key, 'pageIndex': failure.cursor,
-                             'parentRef': asdict(failure.parent) if failure.parent else None,
-                             'productIds': product_ids, 'details': dict(failure.details)})
+            evidence = {'url': failure.url, 'code': failure.code, 'message': failure.message,
+                        'catalogKey': failure.entry_key, 'pageIndex': failure.cursor,
+                        'parentRef': asdict(failure.parent) if failure.parent else None,
+                        'productIds': product_ids, 'details': dict(failure.details)}
+            if products and complete_roots:
+                scope = await _parent_history_failure_scope(coverage, failure, catalog.rows, cached_filing)
+                if scope is not None:
+                    evidence['identityScope'] = scope
+                    evidence['productIds'] = [p['id'] for p in products if p['id'] in writable_ids
+                                              and _failure_applies(evidence, normalize_text(p['name']),
+                                                                   _association_code(p)[0])]
+            failures.append(evidence)
     if (not catalog.complete and not failures and catalog.coverage
             and not all(scope.entry.scoped for scope in catalog.coverage)):
         failures.append({'code': 'incomplete_catalog_scope', 'message': '本轮查询未覆盖完整官网目录',
@@ -422,13 +508,6 @@ async def resolve_catalog(catalog: CatalogResult, products, read_filing, *, writ
         parent['termsUrl'] = next(iter(parent['termsUrls']), None)
         parent['candidates'].extend(row['candidates'])
         parent['attachmentFailures'].extend(row['attachmentFailures'])
-
-    filing_cache = {}
-
-    async def cached_filing(url):
-        if url not in filing_cache:
-            filing_cache[url] = await read_filing(url)
-        return filing_cache[url]
 
     decisions = {}
     candidates, field_failures, pending = await resolve_official_rows(

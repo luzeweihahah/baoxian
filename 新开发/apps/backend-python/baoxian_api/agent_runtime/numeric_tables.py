@@ -6,8 +6,8 @@ from math import isfinite
 import re
 from unicodedata import normalize
 
-from .artifacts import _index, _range
-from .numeric_table_model import build_numeric_table
+from .artifacts import TaskArtifacts, _index, _range
+from .numeric_table_model import build_numeric_table, cell_source as _source, matching_scopes, pack_cell, region_rows
 
 
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?")
@@ -64,15 +64,6 @@ def _table(tables, table_id):
     if not _name(table_id) or table_id not in tables:
         raise ValueError(f"unknown_table_id: {table_id!r}")
     return tables[table_id]
-
-
-def _source(table, row, column, *, rowspan=1, colspan=1):
-    source = {"table_id": table["table_id"], "page": table["page"], "row": row, "column": column}
-    xs, ys = table.get("x_edges", []), table.get("y_edges", [])
-    if len(xs) == table["column_count"] + 1 and len(ys) == len(table["grid"]) + 1:
-        if column + colspan < len(xs) and row + rowspan < len(ys):
-            source["bbox"] = [xs[column], ys[row], xs[column + colspan], ys[row + rowspan]]
-    return source
 
 
 def _axis_specs(specs, field, limit):
@@ -195,11 +186,9 @@ def _region_scope(tables, table, region, evidence):
     return scope
 
 
-def _region_observations(tables, table, region, scope, conditions, markers):
+def _normalize_region(tables, table, region, scope, conditions, markers, declared, pending, segment_id, evidence):
     grid, width = table["grid"], table["column_count"]
-    r0, r1 = scope["rows"]
     c0, c1 = scope["columns"]
-    excluded = set(scope["exclude_rows"])
     header = scope.get("header", {"table_id": table["table_id"], "column_start": c0})
     header_table, header_start = tables[header["table_id"]], header["column_start"]
     inference = table.get("empty_cell_inference")
@@ -225,46 +214,38 @@ def _region_observations(tables, table, region, scope, conditions, markers):
     header_anchors = row_anchors
     if header_table is not table and column_axes:
         header_anchors = _merge_sources(header_table["grid"])
-    column_specs = column_axes.items()
-    column_bindings = {
-        column: {
-            name: _axis_value(header_table, spec["row"], header_start + column - c0, spec, header_anchors)
-            for name, spec in column_specs
-        }
-        for column in range(c0, c1)
-    }
-    column_values = {
-        column: {name: values[column - c0] for name, values in column_conditions.items()}
-        for column in range(c0, c1)
-    }
-    for row in range(r0, r1):
-        if row in excluded:
-            continue
-        row_bindings = {
-            name: _axis_value(table, row, spec["column"], spec, row_anchors)
-            for name, spec in row_axes.items()
-        }
-        for column in range(c0, c1):
-            bindings = {**row_bindings, **column_bindings[column]}
-            axes = {name: value for name, (value, _) in bindings.items() if value is not None}
-            missing_axes = [name for name, (value, _) in bindings.items() if value is None]
+    rows = region_rows(scope)
+    cols = range(c0, c1)
+    row_values = {name: [list(_axis_value(table, row, spec['column'], spec, row_anchors)) for row in rows]
+                  for name, spec in row_axes.items()}
+    col_values = {name: [list(_axis_value(header_table, spec['row'], header_start + i, spec, header_anchors))
+                        for i in range(len(cols))] for name, spec in column_axes.items()}
+    missing_cols = [any(values[i][0] is None for values in col_values.values()) for i in range(len(cols))]
+    matrix = []
+    spans = {}
+    for i, row in enumerate(rows):
+        out = []
+        missing_row = any(values[i][0] is None for values in row_values.values())
+        for j, column in enumerate(cols):
             cell = grid[row][column]
             # Recovered continuations serialize unoccupied slots as empty
             # singletons. The table marker can survive a value revision.
             inferred_empty = inherited_empty_slots and cell == ["", 1, 1]
             status, raw, value = _value(None if inferred_empty else cell, markers)
             rowspan, colspan = cell[1:] if isinstance(cell, list) else (1, 1)
-            observation = {
-                "source": _source(table, row, column, rowspan=rowspan, colspan=colspan),
-                "axis_sources": {name: source for name, (_, source) in bindings.items()},
-                "conditions": {**conditions, **column_values[column], **axes},
-                "raw": raw, "value": value, "status": status,
-            }
-            if inferred_empty:
-                observation["empty_cell_inference"] = {"method": inference["method"]}
-            if missing_axes:
-                observation.update(status="unresolved", value=None, unknown_conditions=missing_axes)
-            yield observation
+            if (rowspan, colspan) != (1, 1):
+                spans[f'{row},{column}'] = [rowspan, colspan]
+            missing_axis = missing_row or missing_cols[j]
+            specified = matching_scopes(declared, row, column)
+            if missing_axis or specified:
+                status, value = 'unresolved', None
+            if status == 'unresolved' and not specified:
+                pending.append({'source': _source(table, row, column, rowspan=rowspan, colspan=colspan),
+                                'segment': segment_id, 'reason': 'unbound_axis' if missing_axis else 'unreadable_value',
+                                'raw': raw, 'evidence': evidence, 'candidates': []})
+            out.append(pack_cell(status, raw, value, inferred_empty))
+        matrix.append(out)
+    scope.update(axis_values={'rows': row_values, 'columns': col_values}, cells=matrix, spans=spans)
 
 
 def _strings(value, error):
@@ -304,31 +285,8 @@ def _unresolved_scopes(artifacts, layout, tables, unresolved):
     return scopes
 
 
-def _mark_unresolved(observation, scopes):
-    row, column = observation["source"]["row"], observation["source"]["column"]
-    matches = [
-        scope for scope in scopes
-        if scope["rows"][0] <= row < scope["rows"][1]
-        and scope["columns"][0] <= column < scope["columns"][1]
-    ]
-    if matches:
-        unknown = list(dict.fromkeys([
-            *observation.get("unknown_conditions", []),
-            *(name for scope in matches for name in scope["unknown_conditions"]),
-        ]))
-        observation.update(
-            status="unresolved", value=None, unknown_conditions=unknown,
-            candidates=[candidate for scope in matches for candidate in scope["candidates"]],
-        )
-        for name in unknown:
-            observation["conditions"].pop(name, None)
-        for scope in matches:
-            observation["evidence"].extend(scope["evidence"])
-    return bool(matches)
-
-
 def normalize_numeric_tables(artifacts, *, version_id, segments, unresolved=()):
-    """Return a JSON-ready batch from an explicit TaskArtifacts layout version.
+    """Build a JSON-ready table from a bound layout, storing axes and measures once.
 
     Each segment has an id, optional fixed conditions, T02 evidence refs,
     a measure with quantity/denominator/basis/unit, and one or more regions.
@@ -369,7 +327,6 @@ def normalize_numeric_tables(artifacts, *, version_id, segments, unresolved=()):
     scopes_by_table = {}
     for scope in pending:
         scopes_by_table.setdefault(scope["table_id"], []).append(scope)
-    observations = []
     normalized_segments = []
     segment_ids = set()
     for segment in segments:
@@ -388,7 +345,7 @@ def normalize_numeric_tables(artifacts, *, version_id, segments, unresolved=()):
         if not isinstance(regions, (list, tuple)) or not regions:
             raise ValueError("segment_regions_required")
         normalized_regions = []
-        for region_index, region in enumerate(regions):
+        for region in regions:
             if not isinstance(region, dict):
                 raise ValueError("invalid_region")
             table = _table(tables, region.get("table_id"))
@@ -396,27 +353,34 @@ def normalize_numeric_tables(artifacts, *, version_id, segments, unresolved=()):
             artifacts._check_evidence(region_evidence, layout)
             scope = _region_scope(tables, table, region, region_evidence)
             normalized_regions.append(scope)
-            scopes = scopes_by_table.get(table["table_id"], ())
-            for observation in _region_observations(tables, table, region, scope, conditions, markers):
-                observation.update(
-                    segment=segment_id, region_index=region_index, measure=measure,
-                    direction={"from": measure["denominator"], "to": measure["quantity"]},
-                    evidence=[*evidence, *region_evidence],
-                )
-                declared = _mark_unresolved(observation, scopes)
-                if observation["status"] == "unresolved" and not declared:
-                    pending.append({
-                        "source": observation["source"], "segment": segment_id,
-                        "reason": "unbound_axis" if observation.get("unknown_conditions") else "unreadable_value",
-                        "raw": observation["raw"],
-                        "evidence": observation["evidence"], "candidates": [],
-                    })
-                observations.append(observation)
+            _normalize_region(tables, table, region, scope, conditions, markers,
+                              scopes_by_table.get(table['table_id'], ()), pending, segment_id,
+                              [*evidence, *region_evidence])
         normalized_segments.append({
             "id": segment_id, "conditions": conditions, "measure": measure,
             "evidence": list(evidence), "regions": normalized_regions,
             "not_applicable": sorted(markers),
         })
     return build_numeric_table(
-        layout, artifacts.base_version_id, version_id, normalized_segments, observations, pending,
+        layout, artifacts.base_version_id, version_id, normalized_segments, pending,
     )
+
+
+def normalize_layout(layout, *, revision_id, segments, unresolved=()):
+    """Normalize an already accepted layout without reading the PDF or opening a task."""
+    pages = {item['page']: [0, 0, item['width'], item['height']] for item in layout['pages']}
+
+    class SavedLayout:
+        source_sha256 = layout['source_sha256']
+        base_version_id = revision_id
+        _check_evidence = TaskArtifacts._check_evidence
+
+        def read_layout(self, version):
+            return layout
+
+        def _page_box(self, page):
+            if type(page) is not int or page not in pages:
+                raise ValueError(f'unknown_page: {page!r}')
+            return pages[page]
+
+    return normalize_numeric_tables(SavedLayout(), version_id=revision_id, segments=segments, unresolved=unresolved)

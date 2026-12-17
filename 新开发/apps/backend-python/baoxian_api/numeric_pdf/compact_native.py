@@ -6,17 +6,21 @@ from pathlib import Path
 from hashlib import sha256
 from io import BytesIO
 from statistics import median
+import re
 
 import pdfplumber
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from .common import file_hash
 from .continuations import bind_continuations
 from .layout import native_lines
 from .models import ParseConfig
 from .preflight import inspect_page
+from .sectioned_matrix import inherit_section_conditions, read_sectioned_matrices, read_side_matrix_conditions
 from .table_evidence import capture
 from .tables import extract_native_tables, temporary_table_cells
+from .watermarks import native_watermarks
 
 
 def _grid(table):
@@ -45,6 +49,19 @@ def _grid(table):
 
 def _relations(line, tables, page=None):
     box = [line['x0'], line['top'], line['x1'], line['bottom']]
+    if page is not None and re.search(r'保险期间|缴费|交费|性别|[男女]性|终身|趸交|\d+年交', line.get('text', '')):
+        height = box[3] - box[1]
+        beside = []
+        for table in tables:
+            if table['page_number'] != page or not table.get('cells'):
+                continue
+            left, top, right, bottom = table['native_bounding_box']
+            gap = max(left - box[2], box[0] - right)
+            if (0 <= gap <= max(12, 2*height) and box[3] > top and box[1] < bottom
+                    and abs(box[1] - top) <= max(12, 4*height)):
+                beside.append(table)
+        if len(beside) == 1:
+            return box, [{'table_id': beside[0]['table_id'], 'position': 'beside'}]
     compatible = [t for t in tables if min(box[2], t['native_bounding_box'][2]) >
                   max(box[0], t['native_bounding_box'][0])]
     before = [t for t in compatible if (page is not None and t['page_number'] < page) or
@@ -121,6 +138,28 @@ def _group_contexts(lines):
     return groups
 
 
+def _append_section_contexts(tables, contexts, opening):
+    note_contexts = {}
+    for table in tables:
+        if 'section_scope' not in table:
+            continue
+        context_ids = []
+        for role, note in table['section_scope'].items():
+            key = (note['page'], tuple(note['bbox']), note['text'], role)
+            if key not in note_contexts:
+                first = opening is not None and (note['page'], note['bbox'][3]) <= opening
+                note_contexts[key] = {
+                    'context_id': f'c{len(contexts)+1}', 'page': note['page'], 'bbox': note['bbox'],
+                    'text': note['text'], 'relations': [],
+                    'document_position': 'opening' if first else 'body',
+                }
+                contexts.append(note_contexts[key])
+            context = note_contexts[key]
+            context['relations'].append({'table_id': table['table_id'], 'position': 'section_scope'})
+            context_ids.append(context['context_id'])
+        table['context_ids'] = context_ids
+
+
 def serialize_grid(table):
     cells, tokens = table.get('cells', []), table.get('tokens', [])
     grid = _grid(table) if cells else []
@@ -144,7 +183,25 @@ def serialize_grid(table):
     if table.get('continuation_status') == 'ambiguous':
         item['continuation_status'] = 'ambiguous'
         item['continuation_candidates'] = table['continuation_candidates']
+    if 'section_scope' in table:
+        item['section_scope'] = table['section_scope']
+        item['age_axis'] = table['age_axis']
+        item['context_ids'] = table['context_ids']
     return item
+
+
+def _table_geometry(tables):
+    return [(table['row_edges_native'], table['column_edges_native']) for table in tables]
+
+
+def _native_candidates(page, transform, digest, *, allow_section_scope, previous_section):
+    if allow_section_scope:
+        tables, next_section = read_sectioned_matrices(page, transform, digest, previous_section)
+        if tables:
+            return tables, [], next_section
+    rejected = []
+    tables = extract_native_tables(page, transform, digest, allow_borderless=True, rejected=rejected)
+    return tables, rejected, None
 
 
 def extract_mapping_input(source, document_version_id, document_type, *, config=None, expected_source_sha256=None):
@@ -167,12 +224,20 @@ def extract_mapping_input(source, document_version_id, document_type, *, config=
     digest = sha256(source).hexdigest() if in_memory else file_hash(source)
     if expected_source_sha256 is not None and digest != expected_source_sha256:
         raise ValueError('file_hash_mismatch')
-    reader = PdfReader(BytesIO(source) if in_memory else source, strict=True)
+    repaired_xref = False
+    try:
+        reader = PdfReader(BytesIO(source) if in_memory else source, strict=True)
+    except PdfReadError as error:
+        if str(error) != 'Broken xref table':
+            raise
+        reader = PdfReader(BytesIO(source) if in_memory else source, strict=False)
+        repaired_xref = True
     if reader.is_encrypted and not reader.decrypt(''):
         raise ValueError('encrypted_pdf_not_supported')
     if not reader.pages or len(reader.pages) > config.max_pages:
         raise ValueError('compact_native_page_count_invalid')
     pages, tables, lines = [], [], []
+    previous_section = None
     with pdfplumber.open(BytesIO(source) if in_memory else source) as pdf:
         if len(pdf.pages) != len(reader.pages):
             raise ValueError('pdf_page_count_mismatch')
@@ -182,36 +247,61 @@ def extract_mapping_input(source, document_version_id, document_type, *, config=
             if needs_ocr and config.ocr_mode == 'off':
                 raise ValueError('compact_native_page_needs_ocr')
             found = []
+            table_page = page
+            next_section = None
             if not needs_ocr or (config.ocr_mode != 'force' and info['content_type'] == 'mixed'
                                  and info['suspicious_char_ratio'] <= config.suspicious_char_ratio):
                 with temporary_table_cells():
-                    rejected = []
-                    found = extract_native_tables(page, info['native_to_standard'], digest,
-                                                  allow_borderless=True, rejected=rejected)
-                    found = capture(page, found, info['native_to_standard'], digest, rejected, compact=True)
+                    arguments = {'allow_section_scope': not needs_ocr and document_type == 'cash_value',
+                                 'previous_section': previous_section}
+                    found, rejected, next_section = _native_candidates(page, info['native_to_standard'],
+                                                                       digest, **arguments)
+                    excluded, watermarks = native_watermarks(page, found)
+                    if excluded:
+                        filtered = page.filter(lambda obj: id(obj) not in excluded)
+                        cleaned, filtered_rejected, clean_section = _native_candidates(
+                            filtered, info['native_to_standard'], digest, **arguments)
+                        if _table_geometry(cleaned) == _table_geometry(found):
+                            table_page, found, rejected = filtered, cleaned, filtered_rejected
+                            next_section = clean_section
+                        else:
+                            for watermark in watermarks:
+                                watermark['status'] = 'needs_review'
+                    if watermarks:
+                        info['watermarks'] = watermarks
+                    if next_section is None:
+                        found = capture(table_page, found, info['native_to_standard'], digest,
+                                        rejected, compact=True)
+                        if not needs_ocr and document_type == 'cash_value':
+                            read_side_matrix_conditions(table_page, found)
+            previous_section = next_section
             info['status'] = 'completed' if any(table.get('cells') for table in found) else 'needs_review'
             info['review_reasons'] = [r for r in info['review_reasons']
                                       if r not in ('ocr_not_implemented', 'layout_engine_not_implemented')]
             if needs_ocr:
                 # Native fragments are preserved, but do not suppress a raster grid.
                 grids = [t for t in found if t.get('cells')]
-                raster = recognize_numeric_page(reader.pages[index], page, info, config, digest, grids)
+                raster = recognize_numeric_page(reader.pages[index], table_page, info, config, digest, grids)
                 found.extend(raster)
                 lines.extend(raster_context_lines(info, found))
             info['table_count'] = len(found)
-            page_lines = native_lines(page, found)
+            page_lines = native_lines(table_page, found)
             for line in page_lines:
                 if line['text'].strip() and not _fragment_text_line(line, found):
                     box = [line['x0'], line['top'], line['x1'], line['bottom']]
                     lines.append({'text': line['text'], 'page': index + 1,
                                   'bbox': box})
             tables.extend(found)
+            # Compact grids and contexts use native display coordinates.
+            info['width'], info['height'] = page.width, page.height
             pages.append(info)
             page.close()
     layout = bind_continuations({'pages': pages, 'tables': tables}, temporary=True)
+    inherit_section_conditions(layout['tables'])
     for line in lines:
         box = line['bbox']
-        _, line['relations'] = _relations({'x0': box[0], 'top': box[1], 'x1': box[2], 'bottom': box[3]},
+        _, line['relations'] = _relations({'x0': box[0], 'top': box[1], 'x1': box[2], 'bottom': box[3],
+                                          'text': line['text']},
                                          layout['tables'], page=line['page'])
     first = min(((t['page_number'], t['native_bounding_box'][1]) for t in layout['tables']), default=None)
     contexts = []
@@ -219,6 +309,7 @@ def extract_mapping_input(source, document_version_id, document_type, *, config=
         opening = first is not None and (line['page'], line['bbox'][3]) <= first
         contexts.append({'context_id': f'c{index + 1}', **line,
                          'document_position': 'opening' if opening else 'body'})
+    _append_section_contexts(layout['tables'], contexts, first)
     output_tables = [serialize_grid(table) for table in layout['tables']]
     used_ocr = any('ocr' in page for page in pages)
     for table, output in zip(layout['tables'], output_tables):
@@ -228,6 +319,12 @@ def extract_mapping_input(source, document_version_id, document_type, *, config=
             output['continuation_evidence'] = table['continuation_evidence']
     output_pages = [{'page': p['page_number'], 'width': p['width'], 'height': p['height'],
                      'rotation': p['rotation']} for p in pages]
+    for page, output in zip(pages, output_pages):
+        if page.get('watermarks'):
+            output['watermarks'] = page['watermarks']
+            if any(mark['status'] == 'needs_review' for mark in page['watermarks']):
+                page['review_reasons'].append('watermark_interference_needs_review')
+                output['review_reasons'] = sorted(set(page['review_reasons']))
     result = {'schema': 'mapping-input-v1', 'document_version_id': document_version_id,
               'document_type': document_type, 'layout_sha256': None, 'source_sha256': digest,
               'pages': output_pages, 'contexts': contexts, 'tables': output_tables}
@@ -241,6 +338,13 @@ def extract_mapping_input(source, document_version_id, document_type, *, config=
         has_grid = any(table['grid'] for table in output_tables)
         result['status'] = ('failed' if not has_grid else
                             'partial' if unread else 'completed_with_warnings')
+    elif any('watermark_interference_needs_review' in p['review_reasons'] for p in pages):
+        result['status'] = 'completed_with_warnings'
+    if repaired_xref:
+        for page in output_pages:
+            page['status'] = 'needs_review'
+            page['review_reasons'] = sorted(set(page.get('review_reasons', []) + ['pdf_xref_recovered']))
+        result['status'] = 'partial'
     if not in_memory and file_hash(source) != digest:
         raise ValueError('input_changed_during_parse')
     return result

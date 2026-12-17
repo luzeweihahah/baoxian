@@ -51,6 +51,7 @@ export interface ProductDetailData {
   correctionNote: string | null;
   confirmedBy: string | null;
   confirmedAt: string | null;
+  delivery?: import('./Delivery').Delivery;
   integrationStatus: string;
   integrationStatusReason: string | null;
   integrationStatusUpdatedAt: string | null;
@@ -59,6 +60,8 @@ export interface ProductDetailData {
   history: ProductSource[];
   associationRecords: AssociationRecord[];
 }
+
+import { DeliveryStatus } from './Delivery';
 
 const statusLabels: Record<string, string> = {
   on_sale: '在售',
@@ -116,6 +119,7 @@ export default function ProductDetailPanel({
         销售状态：{statusLabels[detail.salesStatus] ?? detail.salesStatus} ·
         获取时间（北京时间）：{formatTime(detail.statusFetchedAt)}
       </p>
+      <DeliveryStatus info={detail.delivery} detail />
       <p className="muted">销售时间（来源）：{detail.saleDateRaw || '尚未获取'}</p>
       <p className="muted">同名协会记录：{detail.sameNameCount} 条</p>
       <p className="muted">

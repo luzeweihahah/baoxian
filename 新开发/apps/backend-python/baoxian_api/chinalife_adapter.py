@@ -54,7 +54,7 @@ def _children(entry, ref, row):
     if row.get('historyflag'):
         params = {'productName': row['productname'], 'remark': row.get('remark') or '', 'id': row['id']}
         children.append(CatalogEntry('history', '历史版本', ENDPOINT, first_cursor=1,
-                                     sales_status=entry.sales_status, params=params))
+                                     sales_status=entry.sales_status, params=params, parent_history=True))
     if row.get('category') and row.get('hasmorelevel') == '1':
         children.append(CatalogEntry('category', '历史分类信息', DETAIL_ENDPOINT,
                                      sales_status=entry.sales_status,

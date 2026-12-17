@@ -1,0 +1,122 @@
+"""Compose a new local edition, never overwrite a previous release."""
+from freeze import *
+from notes import collect
+from bridge import Adapter, KINDS, supplied
+import shutil,sys
+HERE=Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE.parent))
+SOURCE_SEAL='fef05d5a5aed8f9e75a0b9a5156a1678708c53951ce34055bb98cba559f131ee'
+BASE_PIN=dict(release='release-04',sha256='f764697e73826c703985e2a9994ce7831cf647cc1d64415de482a780b6329422')
+def first_hash(table):
+    items=[]
+    for row in table['rows']:
+        for col,c in zip(table['columns'],row['cells'],strict=True):
+            v=(c.get('approximation') or {}).get('amount',c.get('amount'))
+            if v is not None and not c.get('gap'):items.append((row['year'],col['column_key'],str(v)))
+    return hashlib.sha256(json.dumps(items).encode()).hexdigest()
+def checks(case,query):
+    return dict(request=query,digest=digest(case['tables']),prior_hash=first_hash(case['tables'][0]),
+                tables=len(case['tables']),guarantee=case['guarantee_status'],display=case['publication_status'])
+def company(name):
+    return next(v for k,v in [('泰康','泰康人寿保险有限责任公司'),('新华','新华人寿保险股份有限公司'),
+        ('人保','中国人民人寿保险股份有限公司'),('太平','太平人寿保险有限公司'),('国华','国华人寿保险股份有限公司')] if name.startswith(k))
+def adapt_server(p):
+    s=p.read_text(encoding='utf8')
+    def change(k,v):
+        nonlocal s
+        assert s.count(k)==1,k
+        s=s.replace(k,v)
+    change("if len(token)<32 or set(map(int,products)) != set(live.TARGETS):", """from dividend16.bridge import Adapter
+batch = Adapter(ROOT, products)
+if (len(token)<32 or set(map(int,products)) != set(live.TARGETS) | set(batch.products)
+        or set(live.TARGETS) & set(batch.products) or len(batch.products)!=16):""")
+    change('return reply(options(pid))','return reply(batch.options(pid) if pid in batch.products else options(pid))')
+    change('return reply(InsuranceService(None).read_insurance_evidence',"""if pid in batch.products:return reply(batch.evidence(pid,formula_id))
+        return reply(InsuranceService(None).read_insurance_evidence""")
+    change("if action=='term':","""if pid in batch.products:
+                if action not in ('term','trial','full','years','premium'):raise HTTPException(404)
+                try:return reply(batch.dispatch(pid,action,args))
+                except (ValueError,TypeError,ArithmeticError) as exc:
+                    reason=str(exc) if isinstance(exc,ValueError) and any('一'<=c<='龥' for c in str(exc)) else '请检查投保年龄、期间、金额和红利方式。'
+                    return Response(json.dumps(dict(message=reason),ensure_ascii=False),status_code=422,media_type='application/json')
+            if action=='term':""")
+    change("row['name']+row['company']","row['name']+row['company']+row.get('source_id','')")
+    p.write_text(s,encoding='utf8')
+    js=p.with_name('app.js')
+    s=js.read_text(encoding='utf8')
+    change('保单年度(?:[／/（(]|$)','保单年度末?(?:[／/（(]|$)')
+    change('${p.id} ${p.name} ${p.company}',"${p.id} ${p.name} ${p.company} ${p.source_id ?? ''}")
+
+    change("page ? `说明书第 ${page} 页 ↗` : '查看对应原件 ↗'", """page ? `${({terms:'条款',cash:'现价表',rate:'费率表'})[rule?.source_ref] ?? '说明书'}第 ${page} 页 ↗` : '查看对应原件 ↗'""")
+    change('policy?.note,current?.note,','policy?.note,current?.note,current?.quote !== policy?.quote && current?.quote,')
+
+    js.write_text(s,encoding='utf8')
+    with p.with_name('style.css').open('a',encoding='utf8') as f:f.write('\n.product-id{overflow-wrap:anywhere}\n')
+def make(name):
+    assert name.startswith('release-') and name[8:].isdigit() and (CUT/('accepted-'+BASE_PIN['sha256'])).is_file()
+    dest=CUT/name
+    assert not dest.exists()
+    refs=OUT/'independent/reference.json'
+    assert sha(refs)==SOURCE_SEAL and sha(BASE/'seal.json')==BASE_PIN['sha256']
+    pins=read(SRC.with_suffix('.pin.json'))['files']
+    registry=read(BASE/'manifest.json')
+    items=registry['products']
+    catalog=read(BASE/'data/catalog.json')
+    assert len(items)==31
+    def copy(src,dst,h=None):
+        path=dest/dst
+        assert not path.exists() and path.resolve().is_relative_to(dest.resolve())
+        path.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(src,path)
+        if h:assert sha(path)==h,str(dst)
+    for f,h in read(BASE/'seal.json').items():copy(BASE/f,f,h)
+    for file in [HERE/'bridge.py',*sorted(HERE.glob('*/module.py'))]:
+        copy(file,'app/dividend16/'+file.relative_to(HERE).as_posix())
+    adapt_server(dest/'app/published_server.py')
+    refs=read(refs)
+    for i,r in refs.items():
+        pid=public(i)
+        docids={k:int(hashlib.sha256((i+'/'+k).encode()).hexdigest()[:11],16) for k in KINDS}
+        docs={str(docids[k]):r['docs'][k] for k in KINDS}
+        for k,no in docids.items():copy(SRC/f'originals/{i}/{k}.pdf',f'originals/{no}.pdf',r['docs'][k])
+        assets={}
+        for f in [f'candidates/{i}/brochure.semantics.json',f'candidates/{i}/cash.metadata.json',
+                  f'candidates/{i}/cash.rows.tsv.gz',f'rate-revision/{i}/rate.metadata.json',f'rate-revision/{i}/rate.rows.tsv.gz',
+                  f'terms-revision/{i}.json',f'candidates/{i}/terms.layout.json.gz',f'candidates/{i}/brochure.layout.json.gz']:
+            copy(SRC/f,'materials/'+f,pins[f])
+            assets[f]=pins[f]
+        segment=read(SRC/f'candidates/{i}/brochure.semantics.json')[-1]
+        footnotes=collect(SRC/f'originals/{i}/brochure.pdf',segment)
+        snapshot=dict(footnotes=footnotes,source_id=i,source=r['source'],product_id=pid,assets=assets,documents=docs,
+                      code=sha(dest/f"app/dividend16/{r['team']}/module.py"),adapter=sha(dest/'app/dividend16/bridge.py'))
+        write(dest/f'registrations/{pid}.json',snapshot)
+        items[str(pid)]=dict(module=r['team'],source_id=i,ids=docids,footnotes=footnotes,edition=digest(snapshot),schema='dividend-20261213-v1',
+             registration=1,release=1,documents=docs,snapshot_sha256=digest(snapshot),checks=[])
+    adapter=Adapter(dest,items)
+    for pid,item in adapter.products.items():
+        sid=item['source_id'];r=refs[sid]
+        docs=[dict(type=v,id=item['ids'][k],available=True,sha=r['docs'][k],name=k+'.pdf') for k,v in KINDS.items()]
+        opts=adapter.options(pid)
+        query=opts['example']
+        result=adapter.run(pid,query)['case']
+        cases=[result]
+        price='single_premium' if 'single_premium' in query else 'annual_premium'
+        twice=dict(query,**{price:str(D(query[price])*2)})
+        other=adapter.run(pid,twice)['case']
+        item['checks']=[checks(result,query),checks(other,twice)]
+        row=dict(id=pid,source_id=sid,name=r['name'],company=company(r['name']),cases=len(cases),refreshed=True,
+            current=True,partial=any(t['missing'] for c in cases for t in c['tables']),note='按说明书示例投保条件演示，红利不保证。')
+        catalog.append(row)
+        write(dest/f'data/{pid}.json',dict(row,documents=docs,scenarios=cases))
+    assert len(catalog)==47 and len(set(str(x['id']) for x in catalog))==47
+    write(dest/'data/catalog.json',catalog)
+    registry.update(base=BASE_PIN,format='canonical-review-dividend-v1',source_reference=SOURCE_SEAL)
+    registry['files']={p.relative_to(dest).as_posix():sha(p) for p in dest.rglob('*') if p.is_file() and p.name!='manifest.json'}
+    write(dest/'manifest.json',registry)
+    seal={**registry['files'],'manifest.json':sha(dest/'manifest.json')}
+    write(dest/'seal.json',seal)
+    pin=dict(release=name,sha256=sha(dest/'seal.json'))
+    write(CUT/('checks-'+name)/'pin.json',pin)
+    print(pin)
+if __name__=='__main__':make(sys.argv[1])
+

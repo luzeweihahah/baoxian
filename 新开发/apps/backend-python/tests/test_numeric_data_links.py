@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, Mock
 from baoxian_api import formula_workflow
 from baoxian_api.agent_runtime.formula_extraction import _FormulaTask
 from baoxian_api.numeric_contract import numeric_source_from_handoff
-from baoxian_api.xinshu_numeric import adapt_xinshu_cash_value
 from test_numeric_contract import publication
 
 
@@ -32,7 +31,7 @@ class NumericHandoffTests(unittest.IsolatedAsyncioTestCase):
         prepared = {'product_id': 1, 'documents': [document]}
         artifact = {'source': {**source, 'payload_sha256': 'c' * 64}, 'result': result, 'artifact_id': 42, 'layout': layout}
         numeric = SimpleNamespace(read=AsyncMock(return_value=artifact))
-        prepared['published_numeric'] = await formula_workflow._published_numeric(prepared, numeric, [42])
+        prepared['published_numeric'] = {42: artifact}
         task = _FormulaTask(prepared, None, None, 'numeric-reference')
         read = task.read_published_numeric_table(42, 's')
         self.assertEqual(read['observations'][0]['value'], '0')
@@ -57,20 +56,3 @@ class NumericHandoffTests(unittest.IsolatedAsyncioTestCase):
         candidate['definition']['numeric_artifacts'] = [{**ref, 'layout_revision_id': 'd' * 64}]
         with self.assertRaisesRegex(ValueError, 'numeric_artifact_writeback_mismatch'):
             formula_workflow._writeback_batch(prepared, extraction, True)
-        numeric.read.return_value = {**artifact, 'source': {**artifact['source'], 'source_sha256': 'e' * 64}}
-        with self.assertRaisesRegex(ValueError, 'numeric_artifact_snapshot_mismatch'):
-            await formula_workflow._published_numeric(prepared, numeric, [42])
-
-    def test_xinshu_projection_retains_confirmed_axes_and_artifact_identity(self):
-        source, _, result = publication()
-        artifact = {'artifact_id': 42, 'source': source, 'result': result}
-        projection = adapt_xinshu_cash_value(
-            artifact, external_product='matched name', confirmed={'gd': 1, 'ia': 34, 'ppp': 3, 'pt': 65},
-            annual_premium=3315, scenario={'data': [[0, 34, 0], [2, 36, '3491.00']]},
-            coverage_dimension='coverage_to_age',
-        )
-        self.assertEqual(projection['artifact_id'], 42)
-        self.assertEqual(projection['comparison_scope'], 'candidate')
-        self.assertEqual(projection['conditions'], {'sex': 'female', 'age': 34,
-                                                     'payment_years': 3, 'coverage_to_age': 65})
-        self.assertEqual(projection['observations'][1], {'policy_year': 2, 'attained_age': 36, 'value': '3491.00'})

@@ -3,6 +3,13 @@ import { authHeaders, readError, yearMetrics } from './api';
 import type { CaseRevision, ConversationSummary, SavedResult } from './api';
 import { fields, IllustrationResult } from './IllustrationPanel';
 import type { Inputs, Result } from './IllustrationPanel';
+import BenefitReceipt, {type BenefitResult} from './BenefitReceipt';
+
+const benefitPrompts = [
+  ['给付演示', '请演示这份合同的给付。'],
+  ['按真实合同核算', '请按真实合同核算给付，并说明采用的假设和待核事实。'],
+  ['严格核算 · 不用假设', '请只按已核事实核算合同给付，不使用假设。'],
+] as const;
 
 function SavedResultReceipt({saved}: {saved: SavedResult}) {
   const {result} = saved;
@@ -116,6 +123,7 @@ type Turn = {
   conditions: Inputs;
   candidates: Candidate[];
   result: Result | null;
+  benefit_result?: BenefitResult;
   missing: (keyof Inputs)[];
   error: {message: string} | null;
 };
@@ -151,6 +159,7 @@ function TurnReceipt({ turn, chooseProduct }: {turn: Turn; chooseProduct?: (id: 
       </li>)}</ul>
     </>}
     {turn.result?.display === 'full' && <IllustrationResult result={turn.result} />}
+    {turn.benefit_result && <BenefitReceipt result={turn.benefit_result} />}
     {!turn.answer && turn.result?.display !== 'full' && turn.missing.length > 0 &&
       <p>请补充 {turn.missing.map(key => fields[key] ?? key).join('、')}</p>}
   </article>;
@@ -443,6 +452,13 @@ export default function InsuranceConversationPage({token}: {token: string}) {
           : selectedProduct ? {product_id: Number(selectedProduct)} : {}),
       }, !!selectedCase);
     }}>
+      {!question && <div className="insurance-id">
+        {benefitPrompts.map(([label, prompt]) => <button type="button" className="secondary" key={label} disabled={locked}
+          onClick={() => {
+            setQuestion(prompt);
+            questionField.current?.focus();
+          }}>{label}</button>)}
+      </div>}
       <label>你的问题
         <textarea ref={questionField} rows={3} maxLength={4000} value={question}
           disabled={busy || !!pending || hasRunningTurn} onChange={event => setQuestion(event.target.value)} />

@@ -1,9 +1,11 @@
 import json
+from collections import defaultdict
 from datetime import datetime, timezone
 
 from .association_detail import normalize_filing_number
 from .companies import MySQLCompanyService
 from .company_adapter import normalize_text
+from .database_helpers import qualified_database
 
 
 FIELDS = {
@@ -98,17 +100,37 @@ def _company_conflict(company, company_name):
                for name in names if isinstance(name, str) and name.strip())
 
 
-def list_company_catalog_products(database, company_id):
+def _association_record_detail(row, evidence):
+    return {
+        'associationRecordId': row['association_record_id'], 'salesStatus': row['sales_status'],
+        'salesStatusRaw': row['sales_status_raw'], 'saleDateRaw': row['sale_date_raw'],
+        'statusFetchedAt': row['status_fetched_at'].replace(tzinfo=timezone.utc).isoformat(
+            timespec='milliseconds').replace('+00:00', 'Z'),
+        'sourceUrl': row['source_url'], 'categoryCode': row['category_code'],
+        'categoryName': row['category_name'], 'officialProductCode': row['official_product_code'],
+        'filingNumber': row['filing_number'], 'detailEvidence': evidence,
+    }
+
+
+def list_company_catalog_products(database, company_id, *, product_id=None, include_records=False):
+    condition = 'WHERE p.company_id = %s'
+    params = (company_id,)
+    if product_id is not None:
+        condition += ' AND p.id = %s'
+        params += (product_id,)
+    record_fields = (', r.sales_status, r.sales_status_raw, r.sale_date_raw, r.status_fetched_at, '
+                     'r.category_code, r.category_name, r.official_product_code') if include_records else ''
     with database._connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 'SELECT p.id, COALESCE(p.confirmed_name, p.name) AS name, '
                 'COALESCE(p.confirmed_sales_status, p.sales_status) AS salesStatus, c.name AS company_name, '
                 'r.id AS index_record_id, r.association_record_id, r.source_url, r.filing_number, r.detail_evidence '
+                + record_fields + ' '
                 'FROM product p JOIN company c ON c.id = p.company_id '
                 'LEFT JOIN product_index_record r ON r.product_id = p.id AND r.company_id = p.company_id '
-                'WHERE p.company_id = %s ORDER BY p.id, r.id',
-                (company_id,),
+                + condition + ' ORDER BY p.id, r.id',
+                params,
             )
             rows = cursor.fetchall()
     products = {}
@@ -117,6 +139,10 @@ def list_company_catalog_products(database, company_id):
         if row['index_record_id'] is None:
             continue
         detail = json.loads(row['detail_evidence']) if row['detail_evidence'] else {}
+        if include_records:
+            product.setdefault('associationRecords', []).append(
+                _association_record_detail(row, detail if row['detail_evidence'] is not None else None),
+            )
         filing = detail.get('filing') or {'status': 'missing'}
         raw = row['filing_number']
         index_code = normalize_filing_number(raw)
@@ -138,18 +164,41 @@ def list_company_catalog_products(database, company_id):
 
 
 class MySQLProductService(MySQLCompanyService):
-    def __init__(self, database_url, crawl_database_url):
+    def __init__(self, database_url, crawl_database_url, *, published_ids=None):
+        self.published_ids = published_ids
         super().__init__(database_url)
         self._crawl = MySQLCompanyService(crawl_database_url)
 
-    def list_catalog_products(self, company_id):
-        return list_company_catalog_products(self, company_id)
+    def list_catalog_products(self, company_id, *, product_id=None, include_records=False):
+        return list_company_catalog_products(self, company_id, product_id=product_id, include_records=include_records)
+
+    def list_material_checks(self, company_id, *, product_id=None):
+        product_database = qualified_database(self._crawl, self)
+        sql = f"""SELECT s.product_id, s.type, s.status, s.reason, s.task_id
+                  FROM product_document_status s JOIN {product_database}.product p ON p.id=s.product_id
+                  WHERE p.company_id=%s"""
+        args = (company_id,)
+        if product_id is not None:
+            sql += ' AND p.id=%s'
+            args += (product_id,)
+        by_product = defaultdict(dict)
+        with self._crawl._connect() as connection, connection.cursor() as cursor:
+            cursor.execute(sql, args)
+            for row in cursor.fetchall():
+                by_product[row['product_id']][row['type']] = row
+        return dict(by_product)
 
     def count_by_category(self):
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute('SELECT category_code,COUNT(*) AS n FROM product GROUP BY category_code')
                 return {row['category_code']: row['n'] for row in cursor.fetchall()}
+
+    def illustration_candidate_ids(self):
+        if self.published_ids is not None:
+            return self.published_ids()
+        # A caller with a custom reader has no pointer index. Do not exclude valid snapshots.
+        return None
 
     def list(self, company_id=None, status=None, q=None, integration_status=None, limit=None, offset=None, material_type=None, material_status=None, product_id=None):
         sql = """SELECT p.*, c.name AS company_name,
@@ -174,8 +223,16 @@ class MySQLProductService(MySQLCompanyService):
                 conditions.append('COALESCE(p.confirmed_sales_status, p.sales_status) = %s')
                 args.append(status)
         if q and q.strip():
-            conditions.append('COALESCE(p.confirmed_name, p.name) LIKE %s')
-            args.append('%' + q.strip() + '%')
+            key = q.strip().removeprefix('#').strip()
+            if key.isdecimal() and len(key) <= 20:
+                conditions.append('p.id = %s')
+                args.append(int(key))
+            elif len(key) == 36 and key.count('-') == 4:
+                conditions.append('p.association_record_id = %s')
+                args.append(key)
+            else:
+                conditions.append('COALESCE(p.confirmed_name, p.name) LIKE %s')
+                args.append('%' + q.strip() + '%')
         if material_status is not None:
             selected = (material_type,) if material_type else tuple(MATERIAL_LABELS)
             placeholders = ','.join(['%s'] * len(selected))
@@ -197,7 +254,7 @@ class MySQLProductService(MySQLCompanyService):
                     conditions.append('p.id NOT IN (' + ','.join(['%s'] * len(ids)) + ')')
                     args.extend(sorted(ids))
             else:
-                ids = {product_id for product_id, _ in links} if material_status == 'downloaded' else {row['product_id'] for row in statuses if row['status'] == material_status and (row['product_id'], row['type']) not in links}
+                ids = {product_id for product_id, _ in links} if material_status == 'downloaded' else {row['product_id'] for row in statuses if row['status'] == material_status and (material_status == 'attribution_pending' or (row['product_id'], row['type']) not in links)}
                 if ids:
                     conditions.append('p.id IN (' + ','.join(['%s'] * len(ids)) + ')')
                     args.extend(sorted(ids))
@@ -259,15 +316,10 @@ class MySQLProductService(MySQLCompanyService):
                 'linkStatus': doc['link_status'], 'mimeType': doc['mime_type'], 'size': doc['size'],
             })
         current_types = {row['type'] for row in sources if row['linkStatus'] == 'current'}
-        items[0]['associationRecords'] = [{
-            'associationRecordId': row['association_record_id'], 'salesStatus': row['sales_status'],
-            'salesStatusRaw': row['sales_status_raw'], 'saleDateRaw': row['sale_date_raw'],
-            'statusFetchedAt': row['status_fetched_at'].replace(tzinfo=timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
-            'sourceUrl': row['source_url'], 'categoryCode': row['category_code'],
-            'categoryName': row['category_name'], 'officialProductCode': row['official_product_code'],
-            'filingNumber': row['filing_number'],
-            'detailEvidence': json.loads(row['detail_evidence']) if row['detail_evidence'] is not None else None,
-        } for row in association_records]
+        items[0]['associationRecords'] = [
+            _association_record_detail(row, json.loads(row['detail_evidence']) if row['detail_evidence'] is not None else None)
+            for row in association_records
+        ]
         items[0]['materials'] = [
             _material_detail(kind, label, current_types, statuses, items[0]['associationRecords'])
             for kind, label in MATERIAL_LABELS.items()

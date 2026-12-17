@@ -1,0 +1,1955 @@
+{
+  "cases": [
+    {
+      "id": 20,
+      "source": 202,
+      "pages": [
+        5,
+        6,
+        7,
+        8
+      ],
+      "conditions": {
+        "age": 40,
+        "annual_premium": "100000",
+        "basic_amount": "437620",
+        "dividend_method": "addition",
+        "payment_mode": "annual",
+        "payment_years": 5,
+        "sex": "male"
+      },
+      "years": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65
+      ],
+      "unit": "元",
+      "measure": "当年度增额红利保额",
+      "first_last": [
+        1136.0,
+        13860.0
+      ],
+      "loo": {
+        "prev": {
+          "all": {
+            "n": 63,
+            "MAE": 198.476,
+            "WAPE_pct": 2.20802,
+            "max_abs": 1223.0
+          },
+          "paying": {
+            "n": 4,
+            "MAE": 1217.5,
+            "WAPE_pct": 29.10243,
+            "max_abs": 1223.0
+          },
+          "after": {
+            "n": 59,
+            "MAE": 129.39,
+            "WAPE_pct": 1.3891,
+            "max_abs": 207.0
+          }
+        },
+        "geo": {
+          "all": {
+            "n": 63,
+            "MAE": 21.456,
+            "WAPE_pct": 0.23869,
+            "max_abs": 604.288
+          },
+          "paying": {
+            "n": 4,
+            "MAE": 329.817,
+            "WAPE_pct": 7.88375,
+            "max_abs": 604.288
+          },
+          "after": {
+            "n": 59,
+            "MAE": 0.55,
+            "WAPE_pct": 0.0059,
+            "max_abs": 4.83
+          }
+        },
+        "progress_geo": {
+          "all": {
+            "n": 63,
+            "MAE": 1.792,
+            "WAPE_pct": 0.01994,
+            "max_abs": 33.297
+          },
+          "paying": {
+            "n": 4,
+            "MAE": 20.117,
+            "WAPE_pct": 0.48087,
+            "max_abs": 33.297
+          },
+          "after": {
+            "n": 59,
+            "MAE": 0.55,
+            "WAPE_pct": 0.0059,
+            "max_abs": 4.83
+          }
+        }
+      }
+    },
+    {
+      "id": 214,
+      "source": 839,
+      "pages": [
+        8
+      ],
+      "conditions": {
+        "age": 45,
+        "annual_premium": "200000",
+        "basic_amount": "551400",
+        "dividend_method": "addition",
+        "payment_mode": "annual",
+        "payment_years": 3,
+        "sex": "female"
+      },
+      "years": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        55,
+        60
+      ],
+      "unit": "元",
+      "measure": "当年交清增额保额",
+      "first_last": [
+        2032.0,
+        13294.0
+      ],
+      "loo": {
+        "prev": {
+          "all": {
+            "n": 18,
+            "MAE": 582.778,
+            "WAPE_pct": 6.97293,
+            "max_abs": 2368.0
+          },
+          "paying": {
+            "n": 2,
+            "MAE": 2358.5,
+            "WAPE_pct": 42.30873,
+            "max_abs": 2368.0
+          },
+          "after": {
+            "n": 16,
+            "MAE": 360.812,
+            "WAPE_pct": 4.14459,
+            "max_abs": 730.0
+          }
+        },
+        "geo": {
+          "all": {
+            "n": 18,
+            "MAE": 111.21,
+            "WAPE_pct": 1.33063,
+            "max_abs": 1267.03
+          },
+          "paying": {
+            "n": 2,
+            "MAE": 981.896,
+            "WAPE_pct": 17.61406,
+            "max_abs": 1267.03
+          },
+          "after": {
+            "n": 16,
+            "MAE": 2.374,
+            "WAPE_pct": 0.02727,
+            "max_abs": 5.481
+          }
+        },
+        "progress_geo": {
+          "all": {
+            "n": 18,
+            "MAE": 10.936,
+            "WAPE_pct": 0.13085,
+            "max_abs": 123.87
+          },
+          "paying": {
+            "n": 2,
+            "MAE": 79.427,
+            "WAPE_pct": 1.42483,
+            "max_abs": 123.87
+          },
+          "after": {
+            "n": 16,
+            "MAE": 2.374,
+            "WAPE_pct": 0.02727,
+            "max_abs": 5.481
+          }
+        }
+      },
+      "inferred_cash": {
+        "source": 835,
+        "basis": 1000,
+        "pages": [
+          308,
+          309
+        ],
+        "n": 20,
+        "first_last": [
+          2048.256,
+          37316.258
+        ]
+      }
+    },
+    {
+      "id": 214,
+      "source": 839,
+      "pages": [
+        9
+      ],
+      "conditions": {
+        "age": 50,
+        "annual_premium": "100000",
+        "basic_amount": "448200",
+        "dividend_method": "accumulate",
+        "payment_mode": "annual",
+        "payment_years": 5,
+        "sex": "male"
+      },
+      "years": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        55
+      ],
+      "unit": "元",
+      "measure": "当年现金红利",
+      "first_last": [
+        953.0,
+        13892.0
+      ],
+      "loo": {
+        "prev": {
+          "all": {
+            "n": 17,
+            "MAE": 693.294,
+            "WAPE_pct": 9.51535,
+            "max_abs": 1270.0
+          },
+          "paying": {
+            "n": 4,
+            "MAE": 1240.0,
+            "WAPE_pct": 30.78451,
+            "max_abs": 1270.0
+          },
+          "after": {
+            "n": 13,
+            "MAE": 525.077,
+            "WAPE_pct": 6.33498,
+            "max_abs": 1057.0
+          }
+        },
+        "geo": {
+          "all": {
+            "n": 17,
+            "MAE": 82.823,
+            "WAPE_pct": 1.13673,
+            "max_abs": 631.415
+          },
+          "paying": {
+            "n": 4,
+            "MAE": 346.005,
+            "WAPE_pct": 8.59,
+            "max_abs": 631.415
+          },
+          "after": {
+            "n": 13,
+            "MAE": 1.843,
+            "WAPE_pct": 0.02224,
+            "max_abs": 14.923
+          }
+        },
+        "progress_geo": {
+          "all": {
+            "n": 17,
+            "MAE": 9.839,
+            "WAPE_pct": 0.13504,
+            "max_abs": 86.616
+          },
+          "paying": {
+            "n": 4,
+            "MAE": 35.825,
+            "WAPE_pct": 0.88941,
+            "max_abs": 86.616
+          },
+          "after": {
+            "n": 13,
+            "MAE": 1.843,
+            "WAPE_pct": 0.02224,
+            "max_abs": 14.923
+          }
+        }
+      },
+      "implied_balance_rate_pct_range": [
+        1.6789,
+        1.7516
+      ]
+    },
+    {
+      "id": 264,
+      "source": 1406,
+      "pages": [
+        7
+      ],
+      "conditions": {
+        "age": 40,
+        "basic_amount": "93800",
+        "dividend_method": "addition",
+        "payment_mode": "single",
+        "payment_years": 0,
+        "sex": "female",
+        "single_premium": "100000",
+        "basic_amount_native": 93800.0
+      },
+      "years": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        20,
+        30,
+        40,
+        50,
+        60,
+        65
+      ],
+      "unit": "元",
+      "measure": "当年交清增额保额",
+      "first_last": [
+        1139.0,
+        2431.0
+      ],
+      "loo": {
+        "prev": {
+          "all": {
+            "n": 14,
+            "MAE": 82.214,
+            "WAPE_pct": 5.7527,
+            "max_abs": 258.0
+          },
+          "paying": null,
+          "after": {
+            "n": 14,
+            "MAE": 82.214,
+            "WAPE_pct": 5.7527,
+            "max_abs": 258.0
+          }
+        },
+        "geo": {
+          "all": {
+            "n": 14,
+            "MAE": 0.389,
+            "WAPE_pct": 0.02721,
+            "max_abs": 2.667
+          },
+          "paying": null,
+          "after": {
+            "n": 14,
+            "MAE": 0.389,
+            "WAPE_pct": 0.02721,
+            "max_abs": 2.667
+          }
+        },
+        "progress_geo": {
+          "all": {
+            "n": 14,
+            "MAE": 0.389,
+            "WAPE_pct": 0.02721,
+            "max_abs": 2.667
+          },
+          "paying": null,
+          "after": {
+            "n": 14,
+            "MAE": 0.389,
+            "WAPE_pct": 0.02721,
+            "max_abs": 2.667
+          }
+        }
+      },
+      "inferred_cash": {
+        "source": 1405,
+        "basis": 1000,
+        "n": 16,
+        "first_last": [
+          1149.251,
+          7443.722
+        ]
+      },
+      "cv_reproduction": {
+        "n": 16,
+        "MAE": 0.227,
+        "WAPE_pct": 0.00033,
+        "max_abs": 0.5
+      }
+    },
+    {
+      "id": 264,
+      "source": 1406,
+      "pages": [
+        9
+      ],
+      "conditions": {
+        "age": 40,
+        "annual_premium": "100000",
+        "dividend_method": "addition",
+        "payment_mode": "annual",
+        "payment_years": 5,
+        "sex": "female",
+        "basic_amount_native": 441300.0
+      },
+      "years": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        20,
+        30,
+        40,
+        50,
+        60,
+        65
+      ],
+      "unit": "元",
+      "measure": "当年交清增额保额",
+      "first_last": [
+        749.0,
+        11153.0
+      ],
+      "loo": {
+        "prev": {
+          "all": {
+            "n": 14,
+            "MAE": 696.857,
+            "WAPE_pct": 11.44735,
+            "max_abs": 1194.0
+          },
+          "paying": {
+            "n": 4,
+            "MAE": 1185.25,
+            "WAPE_pct": 31.87441,
+            "max_abs": 1194.0
+          },
+          "after": {
+            "n": 10,
+            "MAE": 501.5,
+            "WAPE_pct": 7.12854,
+            "max_abs": 1185.0
+          }
+        },
+        "geo": {
+          "all": {
+            "n": 14,
+            "MAE": 103.118,
+            "WAPE_pct": 1.69393,
+            "max_abs": 596.685
+          },
+          "paying": {
+            "n": 4,
+            "MAE": 352.655,
+            "WAPE_pct": 9.4838,
+            "max_abs": 596.685
+          },
+          "after": {
+            "n": 10,
+            "MAE": 3.303,
+            "WAPE_pct": 0.04695,
+            "max_abs": 15.25
+          }
+        },
+        "progress_geo": {
+          "all": {
+            "n": 14,
+            "MAE": 22.695,
+            "WAPE_pct": 0.37282,
+            "max_abs": 175.282
+          },
+          "paying": {
+            "n": 4,
+            "MAE": 71.176,
+            "WAPE_pct": 1.91411,
+            "max_abs": 175.282
+          },
+          "after": {
+            "n": 10,
+            "MAE": 3.303,
+            "WAPE_pct": 0.04695,
+            "max_abs": 15.25
+          }
+        }
+      },
+      "inferred_cash": {
+        "source": 1405,
+        "basis": 1000,
+        "n": 16,
+        "first_last": [
+          755.741,
+          34150.486
+        ]
+      },
+      "cv_reproduction": {
+        "n": 16,
+        "MAE": 0.231,
+        "WAPE_pct": 8e-05,
+        "max_abs": 0.463
+      }
+    },
+    {
+      "id": 411,
+      "source": 1357,
+      "pages": [
+        4
+      ],
+      "conditions": {
+        "age": 40,
+        "basic_amount": "215980",
+        "coverage_years": 6,
+        "dividend_method": "addition",
+        "payment_mode": "single",
+        "payment_years": 0,
+        "sex": "male",
+        "single_premium": "200000"
+      },
+      "years": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "unit": "元",
+      "measure": "当年交清增额保额",
+      "first_last": [
+        2604.0,
+        2763.0
+      ],
+      "loo": {
+        "prev": {
+          "all": {
+            "n": 4,
+            "MAE": 31.5,
+            "WAPE_pct": 1.17417,
+            "max_abs": 32.0
+          },
+          "paying": null,
+          "after": {
+            "n": 4,
+            "MAE": 31.5,
+            "WAPE_pct": 1.17417,
+            "max_abs": 32.0
+          }
+        },
+        "geo": {
+          "all": {
+            "n": 4,
+            "MAE": 0.373,
+            "WAPE_pct": 0.0139,
+            "max_abs": 0.688
+          },
+          "paying": null,
+          "after": {
+            "n": 4,
+            "MAE": 0.373,
+            "WAPE_pct": 0.0139,
+            "max_abs": 0.688
+          }
+        },
+        "progress_geo": {
+          "all": {
+            "n": 4,
+            "MAE": 0.373,
+            "WAPE_pct": 0.0139,
+            "max_abs": 0.688
+          },
+          "paying": null,
+          "after": {
+            "n": 4,
+            "MAE": 0.373,
+            "WAPE_pct": 0.0139,
+            "max_abs": 0.688
+          }
+        }
+      },
+      "inferred_cash": {
+        "source": 1353,
+        "basis": 10000,
+        "pages": [
+          8
+        ],
+        "n": 6,
+        "first_last": [
+          2387.6076,
+          2763.0
+        ]
+      }
+    }
+  ],
+  "cross": [
+    {
+      "train": 5,
+      "test": 1,
+      "groups": {
+        "both_paying": [
+          1
+        ],
+        "mixed": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "both_paid": [
+          6,
+          7,
+          8,
+          9,
+          10,
+          20,
+          30,
+          40,
+          50,
+          60,
+          65
+        ]
+      },
+      "models": {
+        "paid": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 146.106,
+              "WAPE_pct": 9.91475,
+              "max_abs": 390.0
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 2832.331,
+              "WAPE_pct": 9.54002,
+              "max_abs": 9490.9
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 6187.314,
+              "WAPE_pct": 9.09488,
+              "max_abs": 29061.176
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 390.0,
+              "WAPE_pct": 34.24056,
+              "max_abs": 390.0
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 124.625,
+              "WAPE_pct": 10.63126,
+              "max_abs": 180.5
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 131.745,
+              "WAPE_pct": 8.16451,
+              "max_abs": 200.4
+            }
+          },
+          "freeze_ratio": 0.2
+        },
+        "base": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 183.33,
+              "WAPE_pct": 12.44077,
+              "max_abs": 979.797
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 2938.282,
+              "WAPE_pct": 9.89689,
+              "max_abs": 5074.449
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 5084.393,
+              "WAPE_pct": 7.47367,
+              "max_abs": 15538.002
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 979.797,
+              "WAPE_pct": 86.02258,
+              "max_abs": 979.797
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 381.869,
+              "WAPE_pct": 32.5757,
+              "max_abs": 739.008
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 38.729,
+              "WAPE_pct": 2.40008,
+              "max_abs": 60.387
+            }
+          },
+          "freeze_ratio": 0.2125538
+        },
+        "progress": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 62.779,
+              "WAPE_pct": 4.26018,
+              "max_abs": 342.986
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 1146.566,
+              "WAPE_pct": 3.86193,
+              "max_abs": 3145.629
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 2305.457,
+              "WAPE_pct": 3.38885,
+              "max_abs": 9631.956
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 342.986,
+              "WAPE_pct": 30.1129,
+              "max_abs": 342.986
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 58.867,
+              "WAPE_pct": 5.02167,
+              "max_abs": 119.52
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 38.729,
+              "WAPE_pct": 2.40008,
+              "max_abs": 60.387
+            }
+          },
+          "freeze_ratio": 0.2125538
+        },
+        "opening": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 1147.663,
+              "WAPE_pct": 77.88028,
+              "max_abs": 4077.667
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 20499.335,
+              "WAPE_pct": 69.04705,
+              "max_abs": 65764.812
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 44050.784,
+              "WAPE_pct": 64.75128,
+              "max_abs": 201371.813
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 390.0,
+              "WAPE_pct": 34.24056,
+              "max_abs": 390.0
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 2031.33,
+              "WAPE_pct": 173.28475,
+              "max_abs": 4077.667
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 895.208,
+              "WAPE_pct": 55.4777,
+              "max_abs": 1345.411
+            }
+          },
+          "freeze_ratio": 0.3386005
+        },
+        "end": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 263.881,
+              "WAPE_pct": 17.90692,
+              "max_abs": 886.76
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 4573.555,
+              "WAPE_pct": 15.40491,
+              "max_abs": 11360.537
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 8893.23,
+              "WAPE_pct": 13.07237,
+              "max_abs": 34785.924
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 876.965,
+              "WAPE_pct": 76.99431,
+              "max_abs": 876.965
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 469.187,
+              "WAPE_pct": 40.02448,
+              "max_abs": 886.76
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 133.489,
+              "WAPE_pct": 8.27256,
+              "max_abs": 198.841
+            }
+          },
+          "freeze_ratio": 0.2357968
+        },
+        "average": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 575.348,
+              "WAPE_pct": 39.04305,
+              "max_abs": 1659.498
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 10561.609,
+              "WAPE_pct": 35.57423,
+              "max_abs": 31955.678
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 22146.42,
+              "WAPE_pct": 32.55354,
+              "max_abs": 97848.246
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 876.965,
+              "WAPE_pct": 76.99431,
+              "max_abs": 876.965
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 918.293,
+              "WAPE_pct": 78.33589,
+              "max_abs": 1659.498
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 423.221,
+              "WAPE_pct": 26.22781,
+              "max_abs": 634.958
+            }
+          },
+          "freeze_ratio": 0.2748998
+        },
+        "premium_open": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 216.632,
+              "WAPE_pct": 14.70065,
+              "max_abs": 390.0
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 3202.269,
+              "WAPE_pct": 10.78607,
+              "max_abs": 13359.029
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 7695.845,
+              "WAPE_pct": 11.3123,
+              "max_abs": 40905.306
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 390.0,
+              "WAPE_pct": 34.24056,
+              "max_abs": 390.0
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 193.298,
+              "WAPE_pct": 16.48951,
+              "max_abs": 276.76
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 209.357,
+              "WAPE_pct": 12.97423,
+              "max_abs": 313.04
+            }
+          },
+          "freeze_ratio": 0.2460361
+        },
+        "progress_stock": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 37.198,
+              "WAPE_pct": 2.52423,
+              "max_abs": 342.986
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 611.506,
+              "WAPE_pct": 2.05971,
+              "max_abs": 1002.608
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 1037.295,
+              "WAPE_pct": 1.52474,
+              "max_abs": 3070.027
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 342.986,
+              "WAPE_pct": 30.1129,
+              "max_abs": 342.986
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 45.024,
+              "WAPE_pct": 3.84081,
+              "max_abs": 115.157
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 6.553,
+              "WAPE_pct": 0.4061,
+              "max_abs": 11.955
+            }
+          },
+          "freeze_ratio": 0.2168963
+        },
+        "paid_target_y5": {
+          "after_only": {
+            "annual": {
+              "n": 11,
+              "MAE": 3.531,
+              "WAPE_pct": 0.21881,
+              "max_abs": 7.406
+            },
+            "cumulative": {
+              "n": 11,
+              "MAE": 879.303,
+              "WAPE_pct": 2.11337,
+              "max_abs": 1076.946
+            },
+            "add_cv": {
+              "n": 11,
+              "MAE": 1588.283,
+              "WAPE_pct": 1.63258,
+              "max_abs": 3297.647
+            }
+          },
+          "freeze_ratio": 0.2173042
+        },
+        "progress_target_y5": {
+          "after_only": {
+            "annual": {
+              "n": 11,
+              "MAE": 3.531,
+              "WAPE_pct": 0.21881,
+              "max_abs": 7.406
+            },
+            "cumulative": {
+              "n": 11,
+              "MAE": 638.176,
+              "WAPE_pct": 1.53383,
+              "max_abs": 835.818
+            },
+            "add_cv": {
+              "n": 11,
+              "MAE": 1172.119,
+              "WAPE_pct": 1.20481,
+              "max_abs": 2559.315
+            }
+          },
+          "freeze_ratio": 0.2173042
+        },
+        "stock_target_y1": {
+          "after_only": {
+            "annual": {
+              "n": 15,
+              "MAE": 12.696,
+              "WAPE_pct": 0.84873,
+              "max_abs": 111.398
+            },
+            "cumulative": {
+              "n": 15,
+              "MAE": 177.043,
+              "WAPE_pct": 0.5604,
+              "max_abs": 265.203
+            },
+            "add_cv": {
+              "n": 15,
+              "MAE": 298.445,
+              "WAPE_pct": 0.41171,
+              "max_abs": 812.092
+            }
+          },
+          "segments": {
+            "mixed": {
+              "n": 4,
+              "MAE": 41.976,
+              "WAPE_pct": 3.5808,
+              "max_abs": 111.398
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 2.049,
+              "WAPE_pct": 0.127,
+              "max_abs": 3.243
+            }
+          }
+        },
+        "linear_target_y1_y5": {
+          "after_only": {
+            "annual": {
+              "n": 11,
+              "MAE": 3.531,
+              "WAPE_pct": 0.21881,
+              "max_abs": 7.406
+            },
+            "cumulative": {
+              "n": 11,
+              "MAE": 84.186,
+              "WAPE_pct": 0.20234,
+              "max_abs": 281.446
+            },
+            "add_cv": {
+              "n": 11,
+              "MAE": 215.633,
+              "WAPE_pct": 0.22165,
+              "max_abs": 861.826
+            }
+          },
+          "interior": {
+            "annual": {
+              "n": 3,
+              "MAE": 0.667,
+              "WAPE_pct": 0.05721,
+              "max_abs": 1.0
+            },
+            "cumulative": {
+              "n": 3,
+              "MAE": 1.333,
+              "WAPE_pct": 0.03853,
+              "max_abs": 2.0
+            },
+            "add_cv": {
+              "n": 3,
+              "MAE": 1.196,
+              "WAPE_pct": 0.03295,
+              "max_abs": 2.131
+            }
+          }
+        }
+      }
+    },
+    {
+      "train": 1,
+      "test": 5,
+      "groups": {
+        "both_paying": [
+          1
+        ],
+        "mixed": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "both_paid": [
+          6,
+          7,
+          8,
+          9,
+          10,
+          20,
+          30,
+          40,
+          50,
+          60,
+          65
+        ]
+      },
+      "models": {
+        "paid": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 577.625,
+              "WAPE_pct": 9.51538,
+              "max_abs": 1002.0
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 11798.438,
+              "WAPE_pct": 9.37473,
+              "max_abs": 45008.0
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 27319.062,
+              "WAPE_pct": 9.22495,
+              "max_abs": 137814.498
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 390.0,
+              "WAPE_pct": 52.06943,
+              "max_abs": 390.0
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 401.5,
+              "WAPE_pct": 10.79736,
+              "max_abs": 475.0
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 658.727,
+              "WAPE_pct": 8.89036,
+              "max_abs": 1002.0
+            }
+          },
+          "freeze_ratio": 5.0
+        },
+        "base": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 862.513,
+              "WAPE_pct": 14.20841,
+              "max_abs": 4609.643
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 13823.71,
+              "WAPE_pct": 10.98396,
+              "max_abs": 23873.712
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 23920.222,
+              "WAPE_pct": 8.07725,
+              "max_abs": 73101.309
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 4609.643,
+              "WAPE_pct": 615.43963,
+              "max_abs": 4609.643
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 1796.574,
+              "WAPE_pct": 48.31448,
+              "max_abs": 3476.804
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 182.206,
+              "WAPE_pct": 2.4591,
+              "max_abs": 284.103
+            }
+          },
+          "freeze_ratio": 4.7046908
+        },
+        "progress": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 184.978,
+              "WAPE_pct": 3.0472,
+              "max_abs": 322.729
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 3668.458,
+              "WAPE_pct": 2.91486,
+              "max_abs": 13033.164
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 8214.792,
+              "WAPE_pct": 2.77393,
+              "max_abs": 39907.549
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 322.729,
+              "WAPE_pct": 43.08793,
+              "max_abs": 322.729
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 158.165,
+              "WAPE_pct": 4.25347,
+              "max_abs": 224.922
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 182.206,
+              "WAPE_pct": 2.4591,
+              "max_abs": 284.103
+            }
+          },
+          "freeze_ratio": 4.7046908
+        },
+        "opening": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 2325.208,
+              "WAPE_pct": 38.3038,
+              "max_abs": 3973.447
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 46411.213,
+              "WAPE_pct": 36.87715,
+              "max_abs": 178721.424
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 108033.428,
+              "WAPE_pct": 36.48014,
+              "max_abs": 547244.998
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 390.0,
+              "WAPE_pct": 52.06943,
+              "max_abs": 390.0
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 1932.749,
+              "WAPE_pct": 51.97658,
+              "max_abs": 2230.612
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 2643.848,
+              "WAPE_pct": 35.68209,
+              "max_abs": 3973.447
+            }
+          },
+          "freeze_ratio": 2.9533333
+        },
+        "end": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 608.197,
+              "WAPE_pct": 10.01899,
+              "max_abs": 1072.327
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 11659.715,
+              "WAPE_pct": 9.26451,
+              "max_abs": 40004.863
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 25791.761,
+              "WAPE_pct": 8.70922,
+              "max_abs": 122494.889
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 325.823,
+              "WAPE_pct": 43.50101,
+              "max_abs": 325.823
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 794.504,
+              "WAPE_pct": 21.36624,
+              "max_abs": 1072.327
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 566.119,
+              "WAPE_pct": 7.6405,
+              "max_abs": 843.274
+            }
+          },
+          "freeze_ratio": 4.2409403
+        },
+        "average": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 1409.021,
+              "WAPE_pct": 23.21119,
+              "max_abs": 2309.779
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 28228.966,
+              "WAPE_pct": 22.43001,
+              "max_abs": 105302.141
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 64768.217,
+              "WAPE_pct": 21.87058,
+              "max_abs": 322435.154
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 325.823,
+              "WAPE_pct": 43.50101,
+              "max_abs": 325.823
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 1320.871,
+              "WAPE_pct": 35.52162,
+              "max_abs": 1506.09
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 1539.548,
+              "WAPE_pct": 20.77815,
+              "max_abs": 2309.779
+            }
+          },
+          "freeze_ratio": 3.6376887
+        },
+        "premium_open": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 748.642,
+              "WAPE_pct": 12.33258,
+              "max_abs": 1272.336
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 13540.511,
+              "WAPE_pct": 10.75894,
+              "max_abs": 55598.677
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 32439.804,
+              "WAPE_pct": 10.9541,
+              "max_abs": 170243.148
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 390.0,
+              "WAPE_pct": 52.06943,
+              "max_abs": 390.0
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 557.039,
+              "WAPE_pct": 14.98021,
+              "max_abs": 719.073
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 850.919,
+              "WAPE_pct": 11.48424,
+              "max_abs": 1272.336
+            }
+          },
+          "freeze_ratio": 4.0644444
+        },
+        "progress_stock": {
+          "full": {
+            "annual": {
+              "n": 16,
+              "MAE": 50.734,
+              "WAPE_pct": 0.83575,
+              "max_abs": 322.729
+            },
+            "cumulative": {
+              "n": 16,
+              "MAE": 716.031,
+              "WAPE_pct": 0.56894,
+              "max_abs": 1092.573
+            },
+            "add_cv": {
+              "n": 16,
+              "MAE": 1185.722,
+              "WAPE_pct": 0.40039,
+              "max_abs": 3345.461
+            }
+          },
+          "segments": {
+            "both_paying": {
+              "n": 1,
+              "MAE": 322.729,
+              "WAPE_pct": 43.08793,
+              "max_abs": 322.729
+            },
+            "mixed": {
+              "n": 4,
+              "MAE": 97.194,
+              "WAPE_pct": 2.61379,
+              "max_abs": 211.917
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 9.112,
+              "WAPE_pct": 0.12298,
+              "max_abs": 13.488
+            }
+          },
+          "freeze_ratio": 4.5932262
+        },
+        "paid_target_y5": {
+          "after_only": {
+            "annual": {
+              "n": 11,
+              "MAE": 16.248,
+              "WAPE_pct": 0.21929,
+              "max_abs": 34.083
+            },
+            "cumulative": {
+              "n": 11,
+              "MAE": 1915.852,
+              "WAPE_pct": 1.06509,
+              "max_abs": 2825.372
+            },
+            "add_cv": {
+              "n": 11,
+              "MAE": 3631.59,
+              "WAPE_pct": 0.84976,
+              "max_abs": 8651.292
+            }
+          },
+          "freeze_ratio": 4.6018441
+        },
+        "progress_target_y5": {
+          "after_only": {
+            "annual": {
+              "n": 11,
+              "MAE": 16.248,
+              "WAPE_pct": 0.21929,
+              "max_abs": 34.083
+            },
+            "cumulative": {
+              "n": 11,
+              "MAE": 1227.545,
+              "WAPE_pct": 0.68244,
+              "max_abs": 2137.066
+            },
+            "add_cv": {
+              "n": 11,
+              "MAE": 2443.635,
+              "WAPE_pct": 0.57179,
+              "max_abs": 6543.697
+            }
+          },
+          "freeze_ratio": 4.6018441
+        },
+        "stock_target_y1": {
+          "after_only": {
+            "annual": {
+              "n": 15,
+              "MAE": 31.127,
+              "WAPE_pct": 0.48445,
+              "max_abs": 208.001
+            },
+            "cumulative": {
+              "n": 15,
+              "MAE": 316.002,
+              "WAPE_pct": 0.23548,
+              "max_abs": 397.819
+            },
+            "add_cv": {
+              "n": 15,
+              "MAE": 503.477,
+              "WAPE_pct": 0.15941,
+              "max_abs": 1218.124
+            }
+          },
+          "segments": {
+            "mixed": {
+              "n": 4,
+              "MAE": 95.237,
+              "WAPE_pct": 2.56115,
+              "max_abs": 208.001
+            },
+            "both_paid": {
+              "n": 11,
+              "MAE": 7.814,
+              "WAPE_pct": 0.10546,
+              "max_abs": 13.079
+            }
+          }
+        },
+        "linear_target_y1_y5": {
+          "after_only": {
+            "annual": {
+              "n": 11,
+              "MAE": 16.248,
+              "WAPE_pct": 0.21929,
+              "max_abs": 34.083
+            },
+            "cumulative": {
+              "n": 11,
+              "MAE": 384.078,
+              "WAPE_pct": 0.21352,
+              "max_abs": 1278.872
+            },
+            "add_cv": {
+              "n": 11,
+              "MAE": 979.163,
+              "WAPE_pct": 0.22912,
+              "max_abs": 3915.909
+            }
+          },
+          "interior": {
+            "annual": {
+              "n": 3,
+              "MAE": 8.5,
+              "WAPE_pct": 0.27174,
+              "max_abs": 9.5
+            },
+            "cumulative": {
+              "n": 3,
+              "MAE": 17.5,
+              "WAPE_pct": 0.28156,
+              "max_abs": 25.5
+            },
+            "add_cv": {
+              "n": 3,
+              "MAE": 18.385,
+              "WAPE_pct": 0.28114,
+              "max_abs": 26.728
+            }
+          }
+        }
+      }
+    }
+  ],
+  "simulation": {
+    "3": {
+      "years": [
+        1,
+        3,
+        5,
+        6,
+        10,
+        11,
+        65
+      ],
+      "base": 269600.0,
+      "guaranteed_cv": [
+        26600.0,
+        195000.0,
+        264300.0,
+        299000.0,
+        319800.0,
+        325200.0,
+        825300.0
+      ],
+      "annual": {
+        "paid": [
+          749.0,
+          3129.0,
+          3294.0,
+          3331.8,
+          3487.8,
+          3527.28,
+          6691.8
+        ],
+        "base": [
+          457.58,
+          1911.58,
+          3353.96,
+          3392.45,
+          3551.29,
+          3591.49,
+          6813.62
+        ],
+        "progress": [
+          762.63,
+          3185.96,
+          3353.96,
+          3392.45,
+          3551.29,
+          3591.49,
+          6813.62
+        ],
+        "opening": [
+          749.0,
+          4298.02,
+          4742.3,
+          4796.72,
+          5021.31,
+          5078.16,
+          9634.04
+        ],
+        "end": [
+          991.21,
+          4431.05,
+          3351.06,
+          3389.51,
+          3548.21,
+          3588.38,
+          6807.71
+        ],
+        "average": [
+          991.21,
+          4389.33,
+          3880.24,
+          3924.77,
+          4108.53,
+          4155.04,
+          7882.75
+        ],
+        "premium_open": [
+          749.0,
+          3580.39,
+          3445.88,
+          3485.43,
+          3648.62,
+          3689.92,
+          7000.35
+        ],
+        "progress_stock": [
+          762.63,
+          3185.96,
+          3391.02,
+          3429.93,
+          3590.53,
+          3631.18,
+          6888.9
+        ]
+      }
+    },
+    "10": {
+      "years": [
+        1,
+        3,
+        5,
+        6,
+        10,
+        11,
+        65
+      ],
+      "base": 848100.0,
+      "guaranteed_cv": [
+        11000.0,
+        69400.0,
+        291900.0,
+        445700.0,
+        1008500.0,
+        1025400.0,
+        2596700.0
+      ],
+      "annual": {
+        "paid": [
+          749.0,
+          3129.0,
+          5490.0,
+          6663.6,
+          11626.0,
+          11757.61,
+          22306.0
+        ],
+        "base": [
+          1439.44,
+          6013.38,
+          10550.8,
+          10671.88,
+          11171.55,
+          11298.02,
+          21434.08
+        ],
+        "progress": [
+          719.72,
+          3006.69,
+          5275.4,
+          6403.13,
+          11171.55,
+          11298.02,
+          21434.08
+        ],
+        "opening": [
+          749.0,
+          1527.19,
+          3447.26,
+          3743.47,
+          9666.14,
+          9775.57,
+          18545.76
+        ],
+        "end": [
+          409.9,
+          1577.0,
+          3701.0,
+          5051.99,
+          11189.94,
+          11316.62,
+          21469.37
+        ],
+        "average": [
+          409.9,
+          1561.38,
+          3604.48,
+          4438.07,
+          10434.42,
+          10552.54,
+          20019.8
+        ],
+        "premium_open": [
+          749.0,
+          2510.5,
+          4005.69,
+          5025.91,
+          10794.44,
+          10916.64,
+          20710.55
+        ],
+        "progress_stock": [
+          719.72,
+          3006.69,
+          5275.4,
+          6366.64,
+          10852.67,
+          10975.53,
+          20822.26
+        ]
+      }
+    }
+  },
+  "base": {
+    "1": 93800.0,
+    "3": 269600.0,
+    "5": 441300.0,
+    "10": 848100.0
+  },
+  "same_net_rate": true,
+  "same_addition_cv": true,
+  "metrics": "n为披露点数，MAE及max_abs为元，WAPE_pct为绝对误差和除绝对原值和乘100，缺样本为null。",
+  "same_case_split": "各案逐次遮住一个非首尾披露年度。prev用前值，geo为左右年度等比，progress_geo先按已交次数归一。全程不读累计、合计。",
+  "cross_split": "以train整案为来源，test整案为留出。1表示趸交。target_y1、target_y5分支仅额外使用标示年份的目标年度额，校准点不计分。",
+  "methods": "paid累计已交；base基本保额；progress基本保额乘已交比例；opening年初现价，首年用保费；end年末现价；average期初末均值；premium_open年初现价加当期保费；progress_stock在progress上加各自以前年度增额，双方缴清后固定形成保额比。详见README。",
+  "limitations": {
+    "20": "仅5年交整张年表。无同版异期真实年度增额，无独立净费率证据。限表内验证。",
+    "214": "两案方式、年龄和性别不同。分别补年，现金余额隐含增长需核实。需同群体同领取方式异期案例。",
+    "264": "仅趸交与5年交可双向留案。优先另取首年与缴清年年度额。3、10年交需同版独立年度增额。",
+    "411": "仅6年期趸交。可检验内点，满期终止。需同保障期限其他缴费案例。"
+  },
+  "cash214": {
+    "train_balance": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "train_annual": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      7,
+      9,
+      15,
+      25,
+      35,
+      45,
+      55
+    ],
+    "test": [
+      6,
+      8,
+      10,
+      20,
+      30,
+      40,
+      50
+    ],
+    "annual": {
+      "n": 7,
+      "MAE": 1.006,
+      "WAPE_pct": 0.01201,
+      "max_abs": 3.336
+    },
+    "estimated_rate_pct": 1.74531,
+    "simple_sum": {
+      "n": 7,
+      "MAE": 53092.871,
+      "WAPE_pct": 24.43962,
+      "max_abs": 192838.388
+    },
+    "roll": {
+      "n": 7,
+      "MAE": 133.227,
+      "WAPE_pct": 0.06133,
+      "max_abs": 565.137
+    }
+  }
+}

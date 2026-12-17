@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+import {setTimeout as wait} from 'node:timers/promises';
+import {openForm} from './form.mjs';
+
+const {base,w,calls,q,text,all,field,change,until}=await openForm(266,8766);
+assert.match(text('#workspace'),/中邮附加小魁星/);
+assert.equal(all('#products [data-product]').length || all('#products button').length,32);
+assert.equal(all('#table-target tbody tr').length,25);
+assert.equal(all('.source-note').length,4);
+change(q('#scenario'),1);
+assert.equal(all('#table-target tbody tr').length,30);
+assert.equal(all('.source-note').length,5);
+const links=all('#originals a').map(a=>a.pathname);
+assert.equal(links.length,4);
+for(const link of links){
+  const r=await fetch(base+link,{method:'HEAD'});
+  assert.ok(r.ok && r.headers.get('content-type').includes('pdf'));
+}
+q('[data-reset-draft]').click();
+await until(()=>field('payment_period'));
+assert.equal(field('payment_period').value,'5');
+assert.equal(field('axis:coverage_to_age').value,'30');
+change(field('sex'),'female');
+change(field('age'),8);
+change(field('payment_period'),10);
+change(field('amountField'),'basic_amount');
+change(field('amount'),300000);
+await wait(700);
+assert.ok(q('#trial-form').checkValidity());
+q('#trial-form').requestSubmit();
+await until(()=>calls.length>0 && all('#table-target tbody tr').length===22);
+assert.deepEqual(calls[0].input.scenario_axes,{coverage_to_age:30});
+assert.equal(calls[0].input.payment_years,10);
+assert.equal(calls[0].input.age,8);
+assert.equal(calls[0].display,'complete');
+const rows=all('#table-target tbody tr');
+assert.match(rows[9].textContent,/600,000/);
+assert.match(rows[10].textContent,/300,000/);
+const amountButton=rows[10].querySelector('[data-column="5"]');
+amountButton.click();
+assert.match(text('#detail-body'),/基本保险金额/);
+assert.ok(q('#detail-body a').href.endsWith('/1370.pdf#page=2'));
+change(field('age'),9);
+assert.ok(![...field('payment_period').options].some(o=>o.value==='10'));
+const evidence = {entry:base,product:266,archiveRows:[25,30],notes:[4,5],originals:links,
+  calls,age9ExcludesTenYear:true,age18Switch:true,formula:q('#detail-body a').href};
+writeFileSync(new URL('../../.runtime/intake-266/independent/form.json',import.meta.url), JSON.stringify(evidence,null,2));
+console.log(JSON.stringify(evidence));
+w.close();

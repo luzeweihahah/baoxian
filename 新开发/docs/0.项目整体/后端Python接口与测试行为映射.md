@@ -45,6 +45,19 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 
 | 方法与路径 | 请求字段及校验 | 成功响应 | 错误响应 | 数据库 / 队列 / 对象存储副作用 | 行为测试 |
 | --- | --- | --- | --- | --- | --- |
+| `GET /api/insurance/companies` | 按名称或标识查找公司 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials` | 查询资料覆盖、档案或原件清单 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/dividends/series` | 历史红利序列 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/dividends/summary` | 历史红利统计 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/products/{product_id}/dividends/history` | 产品历史红利 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/products/distribution` | 产品分布 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/originals/{document_id}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/dividend-originals/{snapshot_id}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/profile-originals/{fact_id}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/solvency-originals/{digest}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/securities-originals/{digest}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `GET /api/insurance/companies/{company_id}/materials/upstream-originals/{version_id}` | 按公司归属读取来源原件 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
+| `POST /api/insurance/scripts/search` | 按查询文本检索已发布话术 | 200，按业务状态区分缺项 | 401/403，参数错误或未命中按接口契约返回 | 只读 | test_api.py、test_insurance_mcp.py |
 | `GET /health` | 无；唯一免认证路由 | `200`：`status, service, version, timestamp` | 无业务错误；不受令牌约束 | 无；仅进程内生成 UTC 时间 | `test_api.py::test_health_is_public`; `test_api_process.py` |
 | `GET /api/insurance/identity` | Bearer 凭证 | `200`：`kind, tenant_id, principal_id, client_id, scopes` | `401 unauthorized`；`403 forbidden` | 只读凭证库；不返回凭证及摘要 | `test_tenant_identity.py` |
 | `GET /api/insurance/products` | 关键字 `query`，可选 `limit`、`offset`、`company_id`、`status` | `200` 返回候选产品 ID、名称、公司、备案号及销售状态 | `400 validation_error`，`401 unauthorized`，`403 forbidden` | 只读产品索引 | `test_insurance_mcp.py` |
@@ -62,7 +75,8 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | `POST /api/products/:id/illustration/premium` | 投保年龄、性别、交费年数、保额或保费、有发布费率依据时的最长护理给付期 `care_max_years` | `200` 返回保费、计划总保费、基本保额、适用费率及状态 | `400 validation_error`、`404 not_found` | 读产品及归一费率，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
 | `POST /api/products/:id/illustration/years` | 试算条件（含适用的 care_max_years）、必填年度数组、可选指标数组 | `200` 返回指定年度的指标、适用退出给付和相关换算 | `400 validation_error`、`404 not_found` | 读产品及试算资料，按指定年度计算，无写入 | `test_insurance_mcp.py`、`test_insurance_conversation.py` |
 | `POST /api/products/:id/illustration/full` | 试算条件与可选退出时点 | `200` 返回逐年演示、演示假设与适用退出给付 | `400 validation_error`、`404 not_found` | 读产品及试算资料，生成完整年度表，无写入 | `test_insurance_mcp.py` |
-| `POST /api/products/:id/illustration/benefits` | 责任组及已核实的保单事实 | `200` 返回正式公式、命中分支、给付金额或缺项及其证据 | 请求校验错误 400，产品不存在 404 | 读产品及同版试算资料，无写入 | `test_benefits.py` |
+| `GET /api/products/:id/illustration/benefits/schema` | 产品 ID，可重复传入 `group_keys` | `200` 返回责任、分支事实、正常情景假设、估值与来源状态 | `400 validation_error`、`401 unauthorized`、`403 forbidden`、`404 not_found` | 读产品及当前公式证据，无写入 | `test_benefits.py`、`test_insurance_mcp.py` |
+| `POST /api/products/:id/illustration/benefits` | 责任组、可选 `mode`、合同事实及估值输入 | `200` 返回计算情景、所用假设、正式公式、命中分支、给付金额或缺项及其证据 | 请求校验错误 400，产品不存在 404 | 读产品及同版试算资料，无写入 | `test_benefits.py` |
 | `POST /api/products/:id/illustration/chat` | 问题及当前条件 | `200` 返回 Hermes 答复及此次试算 | 未配置提供方 503 | 读取同一资料快照，调用配置的模型服务 | `test_illustration_hermes.py` |
 | `GET /api/dividends/disclosures` | 内部令牌 | `200 {items}` 返回本批官网公告键、来源、公司和报告期类型 | `401 unauthorized`，`403 forbidden` | 读取随应用发布的来源目录 | `test_api.py`、`test_dividends.py` |
 | `GET /api/dividends/disclosures/{key}` | 来源键，可选 `source_mode=auto/live/snapshot` 和精确的 `product_name` | `200` 返回公告行、批次、周年日区间、分类实现率和来源哈希 | `404 disclosure_source_unknown`，`503` 附原站或快照不可读原因 | 只读登记官网或本机已留存的 HTML | `test_api.py`、`test_dividends.py` |
@@ -94,7 +108,7 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | `GET /api/documents/:id/parsed-content` | 路径 `id>0`，资料类型为产品条款或说明书，已存原件为 PDF | `200`：`document-content-v1`，含页面状态、章节、正文、带源位置的分块和二维表格。按文档及页面状态区分未读完和待复核 | `400 validation_error`；`404 not_found`；`415 unsupported_text_document`；`422 text_layout_failed`（附 `reason`） | 读产品库元数据与 MinIO 原件，按需解析并分块；无数据库、对象存储或队列写入 | `test_text_pdf_layout.py` |
 | `GET /api/products/:id/parsed-layouts` | 产品 ID | 已保存 layout 的当前四类 PDF 文档 ID 与类型 | `404 not_found`；`503 layout_storage_unavailable` | 读产品库及 MinIO 对象状态 | `test_saved_layouts.py` |
 | `POST /api/products/:id/parsed-layouts` | 产品 ID | 逐份返回 `saved`、`reused` 或 `failed`，附解析状态或失败原因 | `404 not_found`；单份失败保留在结果中 | 依次解析当前版本四类 PDF，并保存 JSON 对象，无数据库写入 | `test_saved_layouts.py` |
-| `GET /api/documents/:id/saved-layout` | 文档 ID | 直接返回 MinIO 中的已存 layout JSON | `404 not_found` 或 `layout_not_found`；`503 layout_storage_unavailable` | 读元数据和 MinIO 的结果，无解析或写入 | `test_saved_layouts.py` |
+| `GET /api/documents/:id/saved-layout` | 文档 ID | 校验已存 layout 的来源哈希、文档版本和 JSON 后返回原字节 | `404 not_found` 或 `layout_not_found`；存储故障、结果损坏或版本不符为 `503 layout_storage_unavailable` | 读取文档元数据及 MinIO 对象 | `test_saved_layouts.py`、`test_layout_readback.py` |
 | `POST /api/documents/:id/saved-layout` | 文档 ID，可选 `force=true` | 返回写入或复用的 layout JSON | `404 not_found`；`415 unsupported_document`；`422 layout_failed`；`503 layout_storage_unavailable` | 按文档 ID、资料类型、原件 SHA-256 与版本写 MinIO JSON | `test_saved_layouts.py` |
 | `GET /api/document-sources/:id/snapshot` | 路径 `id>0` | `200 text/html`：从 MinIO 读取快照 HTML | `400 validation_error`; `404 not_found` | 读运行库来源快照，再读 MinIO 对象 | `test_document_ingestion.py::test_document_file_and_snapshot_http_endpoints` |
 | `GET /api/review-items` | Query：`status∈{pending,resolved,dismissed}`；`type∈{product_identity,document_attribution,sales_status_diff,correction_diff,source_value_diff,company_site}` | `200 {items}`；payload 解码为对象 | `400 validation_error` | 只读运行库待确认表 | `test_review_reporter.py::test_review_list_filters_and_returns_payload` |
@@ -104,6 +118,29 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | `GET /api/schedules` | 无 | `200 {items:[计划行字段]}` | 数据库异常 500 | 只读运行库 `crawl_schedule` | `test_schedules.py::ScheduleApiTests` |
 | `POST /api/schedules` | JSON：`category` 必填并 trim，须为五类之一；`everyMinutes` 严格整数 1..1440；`enabled` 严格 bool，默认 true | `201`：新计划行 | `400 validation_error` / `unknown_category`; `409 duplicate_schedule`; `503 queue_unavailable` | 先插入运行库计划；启用时再 upsert BullMQ scheduler。若队列同步失败，数据库计划行仍保留，API 返回 503；API 启动时重同步 | `test_schedules.py::ScheduleApiTests::test_create_list_update_and_validation`, `ScheduleServiceTests::test_create_update_sync_and_duplicate`, `test_queue.py` |
 | `PATCH /api/schedules/:id` | 路径 `id>0`；JSON 至少一项：`everyMinutes` 严格整数 1..1440、`enabled` 严格 bool；显式 null 不接受 | `200`：更新后的计划行 | `400 validation_error`; `404 not_found`; `503 queue_unavailable` | 先更新运行库计划，再按 enabled 状态 upsert/remove BullMQ scheduler。队列失败时 DB 更新已提交；下次 API 启动会重同步 | `test_schedules.py::ScheduleApiTests::test_create_list_update_and_validation`, `ScheduleServiceTests::test_create_update_sync_and_duplicate`, `test_queue.py` |
+
+## 合同给付责任及事实发现
+
+业务 MCP `get_insurance_benefit_requirements` 调用 `GET /api/products/{product_id}/illustration/benefits/schema`，沿用给付试算的业务鉴权、产品访问和公式快照。MCP 接受正整数 `product_id` 与可选 `group_keys` 数组。HTTP 用重复查询参数指定组，如 `?group_keys=death&group_keys=surrender`，省略时返回全部已登记组。指定时按首次出现顺序去重，至多 30 项。
+
+- `available_group_keys` 列出该产品组件全部通过同版核验的责任组，独立于所选组。产品 `status` 为 `verified`、`partial`、`unverified` 或 `not_bound`，分别表示全部组、部分组、没有组通过同版核验或没有登记任何绑定。组件、依赖及估值各自返回状态。不存在的产品沿用 HTTP 404，存在但无绑定的产品返回 200。
+- 每组列出 `components` 和 `settlement`。单组件结算以 `kind=component` 引用其 `result_key`。显式结算按顺序返回分支。未绑定、组件版本未通过或没有净额结算计划时，结算返回 `kind=unavailable` 和原因。单独请求未绑定组时，该组返回 `not_bound`。
+- 通过公式定义及证据双摘要、审核和原页校验后，组件返回官方公式来源与分支。核验失败保留该组件的绑定标识、摘要和原因，分支为空。分支的条件与金额分别列出 `*_facts`、`*_results` 和 `*_valuations`。事实使用表达式原有的 `key` 与 `type`。十进制事实可传整数或十进制字符串，日期使用 `YYYY-MM-DD`。
+- `required=true` 表示该引用在进入此组件或结算节点时无需先满足其他分支条件即可被检查。后续分支、带条件分支的金额、表达式内的短路位置及 `if` 的结果臂以 `required=false` 表示可能需要。实际所需事实随求值路径确定。同一分支中的重复引用按键和类型合并。引用所选组之外的结果时，`dependencies` 按结果键列出传递依赖的组件，依赖内的 `required` 相对该依赖自身求值。组通过核验表示其自身的组件绑定已通过，跨组依赖和估值的状态仍需按分支读回。
+- `default_mode` 和 `assumption_version` 表示执行器采用的默认模式和假设版本。每个分支的 `normal_assumptions` 只列出适用于该分支的值、含义和来源。事实的 `required` 仍描述表达式读取路径，严格模式须按路径提供事实。
+- 年末估值按 `target` 填入给付试算的 `valuations`。发现响应提供 `valuation_input_schema`，以及同版模型来源、可用表键、坐标和缩放所需的 `basis_input`。估值要求实际时点与年末等价已核实，使用 `verified_year_end_equivalence=true` 表达。缺少同版模型、摘要变化或结算直接引用估值时保留原因和空表列表。
+
+发现只读取已登记的要求及证据，既不执行分支、求值或估算，也不保存事实或启动采集。
+
+## 合同给付情景与计算回执
+
+`POST /api/products/{product_id}/illustration/benefits` 与业务 MCP `calculate_insurance_benefits` 接受相同的给付请求。省略 `mode` 或传入 `normal` 时计算正常情景。传入 `strict` 时只使用调用方提供的事实和同版核验通过的来源。
+
+- 正常情景 v1 假设合同有效、事件未触发已审免责分支、无可扣欠款。规则按已核公式中的事实键及类型适用。结算直接使用的默认值须得到该组经核验组件的支持。具体值、来源和适用分支可用发现接口读回。 [假设清单](../../apps/backend-python/baoxian_api/benefit_scenarios.py)
+- 显式输入优先，`false` 和 `0` 是已提供值。`null` 表示未知，求值需要该事实时返回 `missing_input`。是否发生给付事件、事件时点、实际保费、现金价值、分配红利和年末等价核验仍由提供的事实及可核证据确定。
+- 响应回读 `mode` 与 `assumption_version`。组件、结算和已调用的跨组依赖各自带有 `input_facts`（实际读取的显式输入，含未知值）、`used_facts`（求值读取到的非空值）和 `used_assumptions`（在实际分支判断或计算路径上读取的默认值、来源与版本）。严格模式的 `assumption_version` 为 `null`。金额、分支、公式证据、估值和缺项沿现行回执返回。正常情景的金额用于演示。
+
+两个计算入口均只读。
 
 ## HTTP 到 Worker、恢复和运行时验收
 
@@ -115,6 +152,18 @@ python -m baoxian_api.client_credentials --db PATH revoke tenant-a web
 | 在途 BullMQ 作业接管 | `test_worker_process.py::test_bullmq_reclaims_job_after_worker_process_is_hard_killed` 启动真实 Python BullMQ 子进程，确认任务已写为 running 后硬杀进程；第二个 Worker 接管 stalled 作业并完成任务、unit 和 BullMQ job | 证明锁过期后的 stalled reclaim；未改变队列版本或格式 |
 | Redis 入队已写入但确认丢失 | 先以随机 Redis 队列复现，`enqueue` 抛错后检查确定性 job ID/taskId；存在则不重复创建。若检查本身无法连接，API 返回 `503 queue_unavailable`，但数据库任务保留 queued；恢复器随后检查同一 job ID，无活作业时幂等补入队 | Redis 写与读同时不可用时 API 不能同步确认结果；客户端应按 503 处理，任务由周期恢复器收敛 |
 | 硬中断后的孤儿运行状态 | Worker 启动时执行 reconciliation，之后 BullMQ 每分钟调度 `task_state_recovery_check`。运行库 queued 且队列缺作业则补入队；running 且作业仍 active/waiting/delayed 则保留给 BullMQ 接管；running 且 BullMQ 已无可恢复作业（缺失/终态）则把任务及 pending/running units 标 failed。公司产品只在仍是 `running` 且 `integrationLastTaskId` 属于该任务时置 failed | `test_worker_recovery.py` 4 项覆盖 queued 补入队、running 清理/产品归属保护、active 作业保留、周期 job 调用；无新表或数据迁移 |
+
+## 按保司补采官网附件
+
+`baoxian_api.company_material_acquisition.CompanyMaterialAcquisition` 是后端业务入口。构造时传入公司、产品、任务和文档服务。调用 `submit(company_id, product_ids=..., categories=..., request_id=...)` 时显式选择同一法人名下的产品版本和资料类别。来源为 `official_documents`，支持 `clause`、`prospectus`、`cash_value_table` 和 `rate_table`。官网目录和条款身份核对仍沿用既有适配器。
+
+提交在运行库建立原 `company_documents` 任务，并以该任务 ID 入现有 BullMQ 队列。同一请求号及同一范围返回同一回执。请求号已用于其他范围时返回冲突。调用方只需在有意发起新一次采集时更换请求号。
+
+`read(task_id)` 读回任务状态、请求范围、产品单元、目录发现量、声明分母、来源索引和下载失败。来源索引关联原任务、来源快照、原件、候选及实际产品归属、获取时间和 SHA-256。目录分母未由来源声明时为空。目录页、附件字段和归属失败详见任务范围，下载失败另有失败记录。索引的 `linkStatus` 显示读回时的当前或历史状态。通过 `read_original(task_id, source_id)` 从 MinIO 读指定回执中的原件并校验 SHA-256，历史来源仍可读取。来源快照及归属证据可用现有 `DocumentService.get_snapshot(source_id)` 读回。
+
+`retry_failed(task_id)` 为失败产品生成带 `parentTaskId` 的子任务。并发或重复续跑同一回执返回同一个子任务。子任务仍有失败时，以该子任务 ID 续跑。续跑单位沿用产品，同一失败产品涉及的多个已选类别可重新查询。本轮限定官网附件，红利、偿付能力及面向租户的公开入口由后续票处理。
+
+隔离环境配置见[新开发运行说明](../../README.md#隔离后端验证)。在后端目录运行 `python -X utf8 -m unittest discover -s tests -p "test_company_material_acquisition.py" -v`，验证同请求重放、部分失败、失败产品续跑、修订后读取新旧原件及原件摘要校验。案例使用受控官网响应，实际运行 Redis、Python Worker、MySQL 和 MinIO。
 
 ## 尚未覆盖的验收边界
 

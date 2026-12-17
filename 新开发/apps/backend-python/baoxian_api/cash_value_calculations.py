@@ -1,6 +1,7 @@
 """Calculation families for source-bounded annual cash-value parameters."""
 
 from bisect import bisect_left, bisect_right
+from decimal import Decimal
 from math import exp, fsum
 
 
@@ -229,7 +230,23 @@ def tier_exposure(parameters, age, year):
     return amount
 
 
+def piecewise_linear_age(parameters, age, year):
+    """Interpolate within a validated age curve for a single policy year."""
+    curve = parameters['years'].get(str(year))
+    if curve is None:
+        return None
+    knots, values = curve['ages'], curve['values']
+    index = bisect_left(knots, age)
+    if index < len(knots) and knots[index] == age:
+        return Decimal(values[index])
+    if index == 0 or index == len(knots):
+        return None
+    left, right = Decimal(values[index - 1]), Decimal(values[index])
+    return left + (right - left) * (age - knots[index - 1]) / (knots[index] - knots[index - 1])
+
+
 CALCULATIONS = {
+    'piecewise_linear_age': piecewise_linear_age,
     'growing_spline': growing_spline,
     'segmented_chebyshev': segmented_chebyshev,
     'pension_addition': _pension_addition,

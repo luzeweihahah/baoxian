@@ -51,7 +51,7 @@ flowchart TD
 
 ### 3.2 工作流一：本地数值表任务（`runtime.py`）
 
-用于让 Hermes 核对费率表或现金价值表 PDF 原页，修复复杂跨页或表头识别偏差，并输出 `numeric-table-v1` 归一结果。
+用于让 Hermes 核对费率表或现金价值表 PDF 原页，修复复杂跨页或表头识别偏差，并输出 `numeric-table-v2` 归一结果。
 
 - **Python 入口**：`run_numeric_table_task(task_id, goal, provider_config, pdf, layout, task_dir)` 与 `read_numeric_table_task(...)`
 - **注入的任务工具（6 项）**：
@@ -59,7 +59,7 @@ flowchart TD
   2. `read_numeric_table`：按行列区间读取物理表二维网格切片；
   3. `read_numeric_pdf_region`：按页码与 PDF 坐标框 `[x0, top, x1, bottom]` 直接回查原件文字层或局部区域，核实可疑单元格；
   4. `revise_numeric_layout`：附带原页证据提交局部网格修订，生成不可变子版本 `revisions/<version_id>.json`；
-  5. `convert_numeric_tables`：基于指定布局版本与显式 `segments` / `unresolved` 试运行转换为 `numeric-table-v1`，返回观测统计；
+  5. `convert_numeric_tables`：基于指定布局版本与显式 `segments` / `unresolved` 试运行转换为 `numeric-table-v2`，返回观测统计；
   6. `submit_numeric_table_result`：持久化最终选定的转换结果至 `result.json`。
 - **终态分类**：按实际提交覆盖情况返回 `completed`、`partial` 或 `incomplete`，并标记 `submitted_this_run`。
 

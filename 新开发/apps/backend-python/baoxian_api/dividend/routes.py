@@ -8,7 +8,8 @@ from minio.error import MinioException
 from urllib3.exceptions import HTTPError
 
 from ..conversation_materials import document_reference
-from ..documents import DocumentNotFoundError, LayoutStorageError, TextLayoutError, UnsupportedTextDocumentError
+from ..documents import DocumentNotFoundError, LayoutStorageError, SavedLayoutNotFoundError
+from ..published_materials import read_text
 from ..insurance_service import product_identity
 from .brochure import filing_key, read_brochure
 from .notices import NOTICES, NoticeReader
@@ -27,15 +28,12 @@ async def get_illustration(documents, product, request):
     source = candidates[0]
     document_id = source['documentId']
     try:
-        parsed = await documents.get_parsed_content(document_id, prefer_saved=True)
-        original = await documents.get_file(document_id)
-    except (DocumentNotFoundError, UnsupportedTextDocumentError):
+        parsed, compiled = await read_text(documents, product['id'], document_id, with_dividends=True)
+    except (DocumentNotFoundError, SavedLayoutNotFoundError):
         return {'status': 'brochure_unavailable', 'source': document_reference(source)}
-    except TextLayoutError as error:
-        return {'status': 'brochure_parse_failed', 'reason': str(error), 'source': document_reference(source)}
-    except (LayoutStorageError, MinioException, HTTPError, OSError):
+    except (KeyError, TypeError, ValueError, LayoutStorageError, MinioException, HTTPError, OSError):
         return {'status': 'brochure_storage_unavailable', 'source': document_reference(source)}
-    return await asyncio.to_thread(read_brochure, original['body'], parsed, source, product['filingNumber'],
+    return await asyncio.to_thread(read_brochure, compiled, parsed, source, product['filingNumber'],
                                    request.case_id, request.method, request.conditions, request.policy_year)
 
 

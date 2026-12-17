@@ -81,6 +81,46 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.product_cursor.close()
         self.product_connection.close()
 
+    def make_scoped_processor(self, result):
+        scope = dict(self.scope, acquisition={'source': 'official_documents', 'categories': ['clause']})
+        self.crawl_cursor.execute('UPDATE crawl_task SET scope=%s WHERE id=%s', (json.dumps(scope), self.task_id))
+        processor = CompanyDocumentProcessor(test_crawl_url(), Mock(), self.ingestion, self.review)
+        processor._discover_documents = AsyncMock(return_value=result)
+        return processor
+
+    async def test_scoped_abort_keeps_the_completed_unit(self):
+        first, second = self.on_sale_id, self.stopped_id
+        processor = self.make_scoped_processor({
+            'candidates': [{'type': 'clause', 'productIds': [first]}, {'type': 'clause', 'productIds': [second]}],
+            'searchedPages': [], 'searchedProductIds': [first, second],
+        })
+        processor.acquire_candidate = AsyncMock(side_effect=[
+            {'status': 'stored', 'attributionStatus': 'confirmed', 'linkedProductIds': [first]},
+            RuntimeError('second source exited unexpectedly'),
+        ])
+        with self.assertRaisesRegex(RuntimeError, 'second source'):
+            await processor.process(self.task_id)
+        task = self.tasks.get(self.task_id)
+        self.assertEqual(task['status'], 'partial_failed')
+        self.assertEqual({unit['unitKey']: unit['state'] for unit in task['units']}, {
+            f'company:{self.company_id}:product:{first}': 'completed',
+            f'company:{self.company_id}:product:{second}': 'failed',
+        })
+
+    async def test_scoped_attribution_pending_is_reported_as_incomplete(self):
+        first, second = self.on_sale_id, self.stopped_id
+        processor = self.make_scoped_processor({
+            'candidates': [], 'searchedPages': [], 'searchedProductIds': [first, second],
+            'unconfirmedOfficialIdentities': [
+                {'productId': first, 'matchEvidence': {'reason': 'multiple_filing_matches'}},
+                {'productId': second, 'matchEvidence': {'reason': 'multiple_filing_matches'}},
+            ],
+        })
+        await processor.process(self.task_id)
+        task = self.tasks.get(self.task_id)
+        self.assertEqual(task['status'], 'partial_failed')
+        self.assertTrue(all(unit['state'] == 'failed' and '归属待核' in unit['lastError'] for unit in task['units']))
+
     async def test_unsearched_sales_status_is_not_marked_failed_or_not_found(self):
         class Adapter:
             async def discover_documents(self, company, products):
@@ -201,7 +241,7 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evidence['productId'], self.on_sale_id)
         self.assertEqual(evidence['matchEvidence']['reason'], 'filing_conflict')
 
-    async def test_empty_rates_require_confirmed_official_identity_in_hermes(self):
+    async def test_empty_rates_require_confirmed_official_identity_in_external_session(self):
         from baoxian_api.agent_runtime.upstream import ProductScope, ProductServices, run_upstream
 
         adapter = self._catalog_with_empty_rates()
@@ -225,12 +265,12 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
             return {'status': 'completed'}
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+            'baoxian_api.agent_runtime.upstream.run_external', side_effect=model,
         ):
             await run_upstream(
                 '获取友邦产品资料', scope=ProductScope(company, (self.on_sale_id, self.stopped_id),
                                                   crawl_task_id=self.task_id),
-                task_id='empty-rates', provider_config={}, output_dir=Path(directory) / 'task',
+                task_id='empty-rates', session_config={}, output_dir=Path(directory) / 'task',
                 company_service=Mock(list=Mock(return_value=[company])),
                 product_services=ProductServices(products, Mock(), adapter, processor, Mock()),
             )
@@ -304,13 +344,13 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         products = MySQLProductService(test_database_url(), test_crawl_url())
         company = {**self.scope['company'], 'name': '友邦人寿保险有限公司'}
         with tempfile.TemporaryDirectory() as directory, patch(
-            'baoxian_api.agent_runtime.upstream.run_hermes', side_effect=model,
+            'baoxian_api.agent_runtime.upstream.run_external', side_effect=model,
         ):
             output = Path(directory) / 'task'
             result = await run_upstream(
                 '获取友邦产品资料', scope=ProductScope(company, (self.on_sale_id, self.stopped_id),
                                                   crawl_task_id=self.task_id if bind else None),
-                task_id='changed-catalog', provider_config={}, output_dir=output,
+                task_id='changed-catalog', session_config={}, output_dir=output,
                 company_service=Mock(list=Mock(return_value=[company])),
                 product_services=ProductServices(products, Mock(), adapter, processor, Mock()),
             )
@@ -318,7 +358,7 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
                 encoding='utf-8'))['delivery'])
             return result['delivery']
 
-    async def test_hermes_retracts_published_gaps_without_acquiring_another_attachment(self):
+    async def test_external_retracts_published_gaps_without_acquiring_another_attachment(self):
         adapter, processor = self._changed_catalog(malformed=True)
 
         def model(goal, system, config, task_id, tools):
@@ -391,7 +431,7 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         other = self._official_states(products.get(self.on_sale_id))
         self.assertEqual((other['clause']['status'], other['rate_table']['status']), ('downloaded', 'not_provided'))
 
-    async def test_hermes_retracts_its_own_gap_and_preserves_an_independent_absence(self):
+    async def test_external_retracts_its_own_gap_and_preserves_an_independent_absence(self):
         adapter, processor = self._changed_catalog()
         downloading, release = asyncio.Event(), asyncio.Event()
         download = self.ingestion.download
@@ -428,7 +468,7 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(states['cash_value_table'], {'status': 'search_failed', 'reason': '独立任务失败',
                                                       'taskId': self.task_id})
 
-    async def test_hermes_catalog_and_hash_recheck_preserve_an_existing_newer_result(self):
+    async def test_external_catalog_and_hash_recheck_preserve_an_existing_newer_result(self):
         adapter, processor = self._changed_catalog()
         self.crawl_cursor.execute(
             "INSERT INTO crawl_task (type,status,scope,config) VALUES ('company_documents','running',%s,'{}')",
@@ -491,7 +531,7 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt['status'], 'partial_failed')
         self.assertTrue(any(self.stopped_id in item['productIds'] for item in receipt['scope']['attachmentFailures']))
 
-    async def test_old_bound_hermes_keeps_attachment_receipt_without_replacing_newer_type(self):
+    async def test_old_bound_external_keeps_attachment_receipt_without_replacing_newer_type(self):
         adapter, processor = self._changed_catalog(malformed=True)
         newer = self._newer_task()
         await self.ingestion.mark_search_failed(self.stopped_id, 'cash_value_table', newer, '新任务结果')
@@ -579,7 +619,7 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(states['clause']['taskId'], self.task_id)
         self.assertTrue(all(result['taskId'] is None for kind, result in states.items() if kind != 'clause'))
 
-    async def test_bound_hermes_cancellation_after_catalog_validation_skips_attachment_result(self):
+    async def test_bound_external_cancellation_after_catalog_validation_skips_attachment_result(self):
         adapter, processor = self._changed_catalog(malformed=True)
         tasks = MySQLTaskService(test_crawl_url(), product_database_url=test_database_url())
         mark_search_failed = self.ingestion.mark_search_failed
@@ -605,7 +645,7 @@ class CompanyWorkerCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tasks.get(self.task_id)['status'], 'cancelled')
         self.assertIsNone(self._official_states(detail)['cash_value_table']['taskId'])
 
-    async def test_bound_hermes_cancellation_before_hash_invalidation_keeps_published_gap(self):
+    async def test_bound_external_cancellation_before_hash_invalidation_keeps_published_gap(self):
         adapter, processor = self._changed_catalog()
         tasks = MySQLTaskService(test_crawl_url(), product_database_url=test_database_url())
         record_changed_row = processor._record_changed_row

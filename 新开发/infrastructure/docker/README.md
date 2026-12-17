@@ -52,7 +52,7 @@ http://baoxian:baoxian_minio_dev@127.0.0.1:9000
 
 - 数据保存在命名卷 `mysql-data`、`redis-data`、`minio-data`。
 - `docker compose down` 停止并保留数据；`docker compose down -v` 删除数据卷（含两个库、队列数据与对象存储），仅在明确要重建环境时使用。
-- 初始化 SQL 只在 `mysql-data` 为空时执行；`mysql/init/schema/` 保存当前结构基线，已有库的升级按单独的迁移步骤执行。
+- 初始化 SQL 只在 `mysql-data` 为空时执行。`mysql/init/schema/` 保存当前结构基线，产品库已包含 `004`、`005`、`006` 的最终结构。已有库按迁移记录依次执行缺少的 [004](../../apps/backend-python/sql/004_dividend_history.sql)、[005](../../apps/backend-python/sql/005_dividend_association_versions.sql)、[006](../../apps/backend-python/sql/006_company_profile.sql)。
 
 ## 本机现用开发栈
 

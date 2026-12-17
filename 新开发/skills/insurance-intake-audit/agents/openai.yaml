@@ -1,0 +1,4 @@
+interface:
+  display_name: "保险资料结构验收"
+  short_description: "核对保险表格、表注、续页与正文结构，定位缺漏和错位"
+  default_prompt: "使用 $insurance-intake-audit 只按原件核对表格和文本结构，简报覆盖范围、结构结论与异常位置。不要自动追加金额对账、公式或业务校验。"

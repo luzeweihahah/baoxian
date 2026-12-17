@@ -1,0 +1,112 @@
+"""Switch only this workspace's two local services after the full sealed rehearsal."""
+from package16 import *
+from verify_http import verify
+import httpx, subprocess, psutil, time, os
+from concurrent.futures import ThreadPoolExecutor
+PRIVATE=CUT/'private'
+MCP=DEV/'.runtime/insurance-mcp-venv/Scripts/python.exe'
+HERMES=Path(os.environ['LOCALAPPDATA'])/'hermes/hermes-agent/venv/Scripts/python.exe'
+def child(cmd,**kwargs):
+    return subprocess.run(cmd,cwd=DEV,check=True,creationflags=subprocess.CREATE_NO_WINDOW,**kwargs)
+def start():
+    child([sys.executable,'-B','-X','utf8',str(DEV/'scripts/start-reviewed-production.py')])
+def health(port):
+    return httpx.get(f'http://127.0.0.1:{port}/health',trust_env=False,timeout=8).raise_for_status().json()
+def managed(pin,partial=False):
+    listening={c.laddr.port:c.pid for c in psutil.net_connections('tcp') if c.status=='LISTEN' and c.laddr.port in (5173,3001,8642)}
+    owners=[]
+    for name,ports in [('gateway',[8642]),('web',[3001,5173])]:
+        parent_id=int((PRIVATE/f'{name}.pid').read_text())
+        if partial and not psutil.pid_exists(parent_id) and not any(p in listening for p in ports):continue
+        parent=psutil.Process(parent_id)
+        children=[p for p in parent.children() if 'python' in p.name().lower()]
+        assert len(children)==1,(name,'unexpected process tree')
+        server=children[0]
+        for p in [parent,server]:
+            cmd=p.cmdline()
+            if name=='web':
+                assert cmd[-4:]==[str(CUT/pin['release']/'app/published_server.py'),pin['sha256'],'3001','5173']
+            else:
+                assert cmd[-5:]==['-m','hermes_cli.main','gateway','run','--no-supervise']
+                assert Path(p.environ()['HERMES_HOME']).resolve()==(PRIVATE/'hermes').resolve()
+            if p==server:assert Path(p.cwd()).resolve()==PRIVATE.resolve()
+        assert all(listening.get(port)==server.pid for port in ports)
+        if name=='web':assert health(5173)['edition']==pin['sha256']
+        owners.append((parent,server))
+    return owners
+def stop(owners):
+    for parent,server in owners:
+        server.terminate()
+        server.wait(15)
+        parent.wait(15)
+def activate(pin):
+    tmp=CUT/'dividend16-active.tmp'
+    write(tmp,pin)
+    os.replace(tmp,CUT/'active.json')
+def gateway(checks):
+    env={k:v for k,v in os.environ.items() if k.upper() in {
+        'PATH','SYSTEMROOT','WINDIR','COMSPEC','PATHEXT','USERPROFILE','HOMEPATH','HOMEDRIVE','TMP','TEMP',
+        'USERNAME','APPDATA','LOCALAPPDATA','PROGRAMDATA','PROGRAMFILES','PROGRAMFILES(X86)','SYSTEMDRIVE','PROCESSOR_ARCHITECTURE'}}
+    env.update(HERMES_HOME=str(PRIVATE/'hermes'),PYTHONDONTWRITEBYTECODE='1',HERMES_DISABLE_LAZY_INSTALLS='1',
+        PYTHONPATH=os.pathsep.join([str(DEV/'.runtime/hermes-04be1bc'),str(DEV/'.runtime/web-agent-py311-deps')]))
+    with (PRIVATE/'dividend-gateway-check.log').open('ab') as log:
+        child([str(HERMES),'-B','-X','utf8',str(CUT/'hermes_tools.py')],env=env,stdout=log,stderr=log,timeout=125)
+    assert read(CUT/'gateway-tools.json')['selected']==['baoxian']
+    print('gateway tools OK',flush=True)
+    child([str(MCP),'-B','-X','utf8',str(CUT/'verify_mcp.py')],timeout=360)
+    with (checks/'mcp16.log').open('w',encoding='utf8') as log:
+        child([str(MCP),'-B','-X','utf8',str(HERE/'mcp16.py')],stderr=log,timeout=600)
+    assert read(checks/'mcp16.json')==read(checks/'stage-mcp16.json')
+    for f in ('gateway-tools.json','mcp-verification.json'):shutil.copyfile(CUT/f,checks/f)
+def validate(pin):
+    root=CUT/pin['release']
+    assert root.parent==CUT and sha(root/'seal.json')==pin['sha256']
+    for f,h in read(root/'seal.json').items():assert sha(root/f)==h,f
+def publish(name):
+    checks=CUT/('checks-'+name)
+    pin=read(checks/'pin.json')
+    assert name==pin['release'] and read(CUT/'active.json')==BASE_PIN
+    assert len(read(checks/'stage-mcp16.json'))==16
+    validate(BASE_PIN);validate(pin)
+    assert (CUT/('accepted-'+BASE_PIN['sha256'])).is_file()
+    stage=read(checks/'http-18716.json')
+    assert not stage['errors'] and len(stage['products'])==47 and stage['edition']==pin['sha256']
+    audit=read(OUT/'independent'/f'audit-{name}.json')
+    forms=read(OUT/'independent'/f'form-{name}-18717.json')
+    assert len(audit)==len(forms)==16 and all(not r.get('error') and not r['archive_gaps'] for r in audit.values())
+    owners=managed(BASE_PIN)
+    backup=checks/'prior'
+    backup.mkdir(parents=True,exist_ok=True)
+    for file in ('active.json','http-verification.json','mcp-verification.json','gateway-tools.json'):
+        if not (backup/file).exists():shutil.copyfile(CUT/file,backup/file)
+    assert read(backup/'active.json')==BASE_PIN
+    assert read(CUT/'active.json')==BASE_PIN and not (CUT/('accepted-'+pin['sha256'])).exists()
+    print('Switching from validated base',flush=True)
+    stop(owners)
+    activate(pin)
+    try:
+        start()
+        assert health(3001)['edition']==health(5173)['edition']==pin['sha256']
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            g=pool.submit(gateway,checks)
+            h=pool.submit(verify,name,3001,read(PRIVATE/'keys.json')['reader'])
+            g.result();h.result()
+        assert read(checks/'http-3001.json')==stage
+        shutil.copyfile(CUT/'http-verification.json',checks/'http-verification.json')
+        child([sys.executable,'-B','-X','utf8',str(DEV/'apps/illustration-review/accept_reviewed.py')])
+        marker=CUT/('accepted-'+pin['sha256'])
+        shutil.copyfile(marker,checks/'accepted.json')
+        print('Accepted',pin,flush=True)
+    except BaseException:
+        print('Restoring previous verified edition',flush=True)
+        stop(managed(pin,partial=True))
+        activate(BASE_PIN)
+        for file in ('http-verification.json','mcp-verification.json','gateway-tools.json'):shutil.copyfile(backup/file,CUT/file)
+        start()
+        assert health(5173)['edition']==BASE_PIN['sha256']
+        raise
+if __name__=='__main__':
+    if sys.argv[1]=='preflight':
+        print('managed',[(p.pid,c.pid) for p,c in managed(BASE_PIN)])
+        print('gateway health',health(8642)['status'])
+    else:publish(sys.argv[1])

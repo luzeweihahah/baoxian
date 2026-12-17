@@ -2,13 +2,31 @@
 
 > 状态：现行。供独立网页与本机 WorkBuddy 适配使用。
 
-默认 MCP 连接器提供保险业务工具。租户身份、试算方案和结果由业务 API 持久化，可选助手连接器按租户使用专用 Hermes Gateway。实施方向见 [MCP 能力与租户解耦方案](MCP能力与租户解耦方案.md)，双入口联验见[项目状态](../../../PROJECT_STATE.md#保险-agent-双入口方向)。
+默认 MCP 连接器提供保险业务工具。租户身份、试算方案和结果由业务 API 持久化，会话由网页经业务 API 连接独立 Hermes Gateway。实施方向见 [MCP 能力与租户解耦方案](MCP能力与租户解耦方案.md)，双入口联验见[项目状态](../../../PROJECT_STATE.md#保险-agent-双入口方向)。
+
+## 本机正式页的纯 MCP 入口
+
+release-16 的 [产品问答](http://127.0.0.1:5173/insurance?product=16&mode=archive) 由本机封包提供，和下面的开发租户配置分开。首页向浏览器签发隔离凭证，正式网页的 POST 使用 X-Product-Edition 绑定封包。请求带产品号、edition、trial_conditions 和 intent，单年要求实际的查年工具。API 按同一主体、版次和原生运行核对完成结果，旧插件无须写入候选回执。SSE 可先返回 accepted（含会话及回合标识）和 progress，随后为 delta、result。取消与游标恢复复用会话接口。开发端针对同类纯 MCP 配置可显式设置 INSURANCE_PUBLISHED_EDITION。详见 [联验记录](P1联验-20261213/README.md)。
+
+### 正式版试算、证据与给付
+
+正式页只使用已开放产品。以下路径相对同版页面，均只读。候选同样可试算与看原始依据，独立合同核算仅限正式有登记的产品。
+
+| 需求 | 请求与边界 |
+|---|---|
+| 选项与期限 | GET /api/trial/{pid}/options，POST /api/trial/{pid}/term。用户输入不适用返回 422 |
+| 出表 | POST /api/trial/{pid}。同版、同产品、同条件的结果供分页复用；修改条件重新计算 |
+| 证据 | GET /api/trial/{pid}/sources。缺省返回公式或表列目录，使用 formula_id 取引用，可按物理页 page 查找。offset 从 0 开始，limit 为 1–20，next_offset 为空表示结束 |
+| 责任 | GET /api/trial/{pid}/requirements，POST /api/trial/{pid}/benefits。参数 group_keys、facts、valuations 和 mode，缺省 strict。没有同版给付登记时返回 not_bound，单项缺事实时返回 missing_inputs |
+| 工具 | 正式 stdio 使用本机已选发布版的 published_mcp.py，提供 search_products、get_product、read_insurance_evidence、calculate_insurance_premium、query_insurance_years、full_illustration、get_insurance_benefit_requirements、calculate_insurance_benefits。只读 API 鉴权与浏览器会话隔离 |
+
+以下租户凭证与方案接口以开发应用为范围。管理侧资料采集单独授权，业务 MCP 不提供采集或对话代理工具。
 
 ## 启用与身份
 
 本机双入口使用[租户 Gateway 配置](#本机租户-gateway)和签发的客户端凭证。旧单用户对话可设置可写的 `INSURANCE_CONVERSATION_DIR` 并使用 `Authorization: Bearer <INTERNAL_API_TOKEN>`。各配置在重启后指向原目录。进程内对话和产品详情对话由 `ILLUSTRATION_PROVIDER_CONFIG` 启用，其 Python 环境需能导入[固定 Hermes 源码及依赖](Hermes-Agent接入规格.md)。服务默认监听 `127.0.0.1:3001`。客户端保存会话与请求 ID。
 
-Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保存产品、条件、结构化结果、证据、请求指纹和回合状态。目录包含应用 `conversations.sqlite3`、应用会话锁及隔离的 `hermes-home/state.db`。首次启动写入专用 Hermes 配置，使业务工具直接可见，并关闭额外的自动标题模型调用。回合可读取业务数据，也可按用户要求提交指定产品的采集任务。重启后按最后一次完成回合的原生消息边界续接，保持助手调用及工具结果配对。模型失败或进程中止的原生后缀会在下一次调用前归档退出活动历史。首轮固定活动历史并关闭压缩，超出模型可用上下文时可开启独立新会话。这些活动历史边界适用于进程内对话。
+Hermes 的原生会话 ID 与原生历史供网页和 MCP 共用。项目库保存产品、条件、结构化结果、证据、请求指纹和回合状态。目录包含应用 `conversations.sqlite3`、应用会话锁及隔离的 `hermes-home/state.db`。首次启动写入专用 Hermes 配置，使业务工具直接可见，并关闭额外的自动标题模型调用。用户侧只读业务工具不提供采集提交入口。重启后按最后一次完成回合的原生消息边界续接，保持助手调用及工具结果配对。模型失败或进程中止的原生后缀会在下一次调用前归档退出活动历史。首轮固定活动历史并关闭压缩，超出模型可用上下文时可开启独立新会话。这些活动历史边界适用于进程内对话。
 
 ### Gateway 执行
 
@@ -46,16 +64,20 @@ compression:
 
 Gateway 对同会话的不同请求按原生队列顺序执行。后端暂时失联或回合超出等待时间时返回 HTTP 202。读回会话可检查状态。未取得原生 run ID 时，在首次提交后 24 小时内按原输入及同一个请求键重试。收到明确的已排队回执时等待原生回合重新绑定。取消由当前网页连接触发并交给原生 stop，强杀后由原生 admission ID 和执行代数处理 `unknown`。失败和中断回执仍以原有 HTTP 状态返回。Gateway 回执另带最终的 `gateway_status`，只有原生 run 完成时可发布已绑定的业务结果。
 
-### 采集任务工具
+### 资料接入边界
 
-为 API 和需要采集的租户 Gateway 设置 `INSURANCE_CRAWL_ENABLED=1`，并指向同一 `INSURANCE_IDENTITY_DB`、运行库及 Redis 队列。`INSURANCE_CRAWL_WRITERS` 使用租户到可写客户端 ID 列表的 JSON，例如 `{"local":["web"]}`。仅名单内的有效客户端可提交。同租户、同主体的其他有效客户端可以读取任务回执。租户 Gateway 在执行工具时会再次核对发起回合的客户端状态。
+对话和租户接口已移除采集工具及任务路由。历史回执保留，旧开关无效。资料缺口交由[外部 Codex 接入](外部Codex资料接入.md)。
+
+### 合同给付工具
+
+用户可以直接提出给付演示、真实合同核算或明确要求严格核算。Hermes 按当前选定的产品发现责任并调用同一业务服务。
 
 | 工具 | 输入与回执 |
 | --- | --- |
-| `submit_company_document_task` | 可选 `product_ids`，默认使用当前产品。显式列表须为同一保司的一个或多个正整数 ID。公司由主库产品记录确定。返回 `task_id`、状态及实际提交范围 |
-| `get_crawl_task` | 必填 `task_id`，返回任务状态、已处理数、各状态单元计数和最多十条单元失败摘要 |
+| `get_insurance_benefit_requirements` | 可选 `group_keys`。返回现行责任、分支事实、适用假设、依赖和估值证据要求 |
+| `calculate_insurance_benefits` | 必填 `group_keys`，可选 `mode`、`facts`、`valuations`。字段和结果沿用 [HTTP 与业务 MCP 给付契约](后端Python接口与测试行为映射.md#合同给付情景与计算回执) |
 
-Worker 处理原任务队列中的作业。回合产生提交回执时填充 `crawl_tasks`。租户采集工具返回 `submission_unconfirmed` 后，可在同一回合再次提交同一产品范围。工具复用稳定请求键，用原任务 ID 确认已有作业或补入队，并以成功回执替换该范围的未确认回执。回合失败或中断后，已记录的提交回执仍可读。旧单用户会话启用同一开关后，继续通过本机 API 的管理端 `/api/crawl-tasks` 提交和查询，需要设置相同的 `INTERNAL_API_TOKEN`。旧入口遇到 `submission_unconfirmed` 时，同一回合内重复调用只返回已记录的未确认回执，可先在中台核对任务。
+省略模式时使用正常情景，并明确说明实际采用的假设和待核事项。用户明确要求按已核事实或不用假设时使用 `strict`。显式输入优先，显式 `null` 保留未知。工具读取选定产品及同版资料，已完成回合在 `benefit_result` 中返回最后一次给付试算的结构化回执，历史读回使用同一字段。普通利益演示仍在 `result` 中返回。
 
 ### 产品资料核查工具
 
@@ -66,7 +88,7 @@ Worker 处理原任务队列中的作业。回合产生提交回执时填充 `cr
 | `diagnose_product_materials` | 读取当前产品。返回协会记录、备案证据、最近详情查询尝试、各资料类型的协会披露和官网查证状态，以及现行、历史原件清单。各来源状态独立返回 |
 | `read_product_document` | 必填当前产品的 `document_id`，可选物理页 `page`、章节名/编号/ID `section` 和 `offset`。只给文档 ID 时列章节。页码与章节同时提供时取交集。通过 `next_offset` 续读 |
 
-原文回执包含文档版本、原件 SHA-256、布局哈希、解析状态、快照引用和原文分块。原页链接为带 `#page=N` 的正式 PDF 读取地址，继续使用现有 API 鉴权。有效的同版布局可直接读回，缺失或版本不符时尝试按同一 PDF 解析。输出以条款与说明书正文为主，说明书内表格保留表引用。跨产品文档、越界页码及解析缺口返回对应状态。读取正文后，文档与页码引用随会话的 `evidence` 一起保存。
+原文回执包含文档版本、原件 SHA-256、布局哈希、解析状态、快照引用和原文分块。原页链接为带 `#page=N` 的正式 PDF 读取地址，继续使用现有 API 鉴权。只读取同版发布布局。未发布或版本不符返回 HTTP 409 和 `document_not_ready`，对象损坏返回 503。输出以条款与说明书正文为主，说明书内表格保留表引用。跨产品文档、越界页码及解析缺口返回对应状态。读取正文后，文档与页码引用随会话的 `evidence` 一起保存。
 
 压缩和历史归档由 Hermes 负责。原生 `GET /api/sessions/{id}/messages?include_compacted=true` 随 lineage 读回旧消息和工具结果。网页和 MCP 从同一份 Hermes 原生历史读回完成回合的问答。项目库按原生消息时间和回复摘要关联业务回执，完成后清除待提交输入。新提交的确认丢失时，系统短期保留请求输入以按原键接回同一 run。插件按原生 run、回合及工具调用保存引用，模型重复使用工具调用 ID 时仍可区分。
 
@@ -77,6 +99,46 @@ $env:BAOXIAN_TEST_HERMES_SOURCE = $hermesSource
 $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 & $hermesPython -B -X utf8 -m unittest discover -s tests -p 'test_insurance_gateway*.py' -v
 ```
+
+### 保司资料查询
+
+`GET /api/insurance/companies/{company_id}/materials` 使用既有 `insurance:calculate` 授权。业务 MCP 和 Hermes 会话使用 `get_insurance_company_materials`，入参为 `company_id` 和可选的 `query` 对象。HTTP 将 `query` 字段作为查询参数，数组通过重复参数名传递。
+
+| 参数 | 查询范围 |
+| --- | --- |
+| `categories` | 可重复指定 `product_catalog`、`clause`、`prospectus`、`rate_table`、`cash_value_table`、`dividend`、`solvency`、`securities_quarterly_report`、`legal_entity`、`shareholding`、`institution`、`institution_event`。省略时读取全部适用资料 |
+| `product_id` | 法人名下的产品 ID，返回该产品版本。与 `series_name` 二选一。产品目录包含版本及留存的各类附件 |
+| `series_name`、`report_year`、`dividend_snapshot_id` | 精确官网红利系列、报告年度或指定快照。省略快照时读取当前版本。有上述任一条件时覆盖范围限定为红利 |
+| `report_period` | `YYYY-Qn` 格式的偿付或证券财务报告期，返回该期留存修订版本及现行标记。可与补采任务 ID 一起提供 |
+| `receipt_id` | 读取同一法人下的任务回执，返回状态、范围、来源、执行单元和失败记录。租户读取自己经 HTTP 或 MCP 提交的补采回执，指定产品须在原任务范围内。管理入口可读取统一上游任务回执 |
+
+响应包含 `company`、`coverage`、`product_archive`、`receipt` 和 `citations`。覆盖按来源保留计数单位、发现数、可证分母和条目状态。未获取、待核归属、有证据的未披露以及覆盖未知保持各自状态。红利保留快照、报告年度和原始单元定位，偿付报告保留报告期、版本、指标口径及原页证据。Agent 的引用随回合保存，可在会话详情读回。
+
+Hermes 会话查询单季偿付时，在 `query` 中传 `categories=["solvency"]` 和 `report_period`。定向偿付查询及含偿付报告的大档案优先返回 `current_solvency`，其中包括现行报告版次、比率和原页定位、认证原件链接。首屏摘要及续读页的字符预算为 8,000。沿用原 `company_id` 和 `query`，在工具顶层传 `detail=solvency_history` 查看其他版次及原件，或传 `detail=coverage` 查看覆盖状态、分母和覆盖缺口。根据 `page.next_offset` 继续传同一个 `detail` 和 `offset`，直到 `next_offset` 为 `null`。`full_result_url` 按原查询和凭证取回完整档案。HTTP 和业务 MCP 均提供完整档案。
+
+跟随 `original_url` 可经同一凭证读取已留存的文档、红利快照 JSON 或偿付报告 PDF。读取按法人及具体文档 ID、快照 ID 或 SHA-256 定位，并校验原件完整性。条款及说明书的章节与页码正文继续用 `read_product_document` 查阅。资料查询和原件回读只访问本地留存数据。
+
+如需纳入离线官网目录或偿付报告，将 API 与 Hermes Gateway 的 `BAOXIAN_CATALOG_RECEIPT_DIRS` 或 `BAOXIAN_SOLVENCY_RECEIPT_DIRS` 指向留存目录。目录清单读取已校验的 `manifest.json`，偿付读取采集回执目录下的 `a/` 与原件 `s/`。多个目录用系统路径分隔符分开，Windows 使用分号，Linux 和 macOS 使用冒号。服务按法人全名匹配目录清单，按本地法人 ID 匹配偿付回执。缺少留存证据时返回覆盖未知。
+
+官网产品资料 Worker 记录的目录覆盖可在同一入口读回。定向目录的分母未知，来源证据包含任务 ID、页面计数及已知失败。统一任务保存的事实在 `upstream_versions` 中返回法人、来源范围、披露期、原始获取时间、单位、归属、事实和来源 URL。按同一业务记录串联 `previous_id`，`current` 标明当前版本。来源失败出现在 `coverage.scopes` 与任务回执，上一次有效事实继续可查。原件通过 `upstream-originals/{version_id}` 按法人取回并核验 SHA-256。 [入队、数据库迁移与留存导入](../1.信息接入与资料获取/统一保司资料任务.md)
+
+租户可通过 `GET /api/insurance/companies` 发现法人 ID，或按 `name` 查询名称、别名和曾用名，按字符串 `code` 确认外部编码候选。业务 MCP 和 Hermes 会话使用 `find_insurance_companies`，MCP 将筛选字段包装在 `query` 内。请求使用 `insurance:calculate` 授权。 [保司查找及证据时点](../1.信息接入与资料获取/保司主档与机构沿革.md#租户只读查询)
+
+#### 保司全景
+
+同一 HTTP 路由传 `view=dossier`。业务 MCP 和 Hermes 在同一工具的 `query` 中传入该参数。可组合以下条件。
+
+| 参数 | 全景范围 |
+| --- | --- |
+| `as_of` | 主档、股东及机构沿革时点，使用 `YYYY-MM-DD`。省略时返回留存事实。已生效区间、已终止区间、未来生效事实、历史观测、较早事件、日期未决与更正前事实各自保留 |
+| `institution_key` | 仅按法人内机构键限定主档的机构及沿革。同一响应的季报、红利和产品资料沿用已有筛选条件 |
+| `start_period`、`end_period` | 季度闭区间，格式为 `YYYY-Qn`。两端同时给出。省略时按该法人最早和最晚有留存发现或报告的季度取区间 |
+| `start_year`、`end_year` | 红利年度闭区间。两端同时给出。省略时按当前快照中最早和最晚有年度观测的年份取区间 |
+| `product_id` | 精确本地产品版本，同时限定产品覆盖和档案。股东、机构、季报和红利统计仍属于同一法人 |
+
+全景增加 `profile`、`quarters`、`dividend_statistics` 和 `dossier_coverage`。季度保留偿付报告修订、发现回执、证券季报及对应缺字段。红利统计保留分组口径、分母、样本和快照。覆盖未知表示现有证据不足。产品档案保留备案证据、在售或停售、待核归属和来源快照。`citations` 同时包含原件引用，下载仍由同一法人范围和原件摘要约束。
+
+API 与 Hermes Gateway 从产品库读取主档及 MinIO 原件，已有库使用 `006_company_profile.sql`。偿付发现回执从上述偿付目录的 `d/` 读取。证券季报使用可选 `BAOXIAN_SECURITIES_FILINGS_MANIFEST`，指向本地 JSON 数组，单项形如 `{"company_id":71,"period":"2026-Q3","original":{"path":"reports/Q3.pdf","sha256":"<原件 SHA-256>","url":"<公开原件 URL>"}}`。PDF 路径相对于清单，读取时复核哈希，解析时核对封面法人全名与报告期。`profile-originals/{fact_id}` 和 `securities-originals/{sha256}` 均位于同一 `/materials` 路由下并使用相同凭证。全景使用现有留存资料，可与 `receipt_id` 一起查询既有回执。
 
 ## 提交回合
 
@@ -106,6 +168,7 @@ $env:BAOXIAN_TEST_HERMES_DEPS = $hermesSitePackages
 | `product_id`, `conditions` | 当前选择的产品 ID（可为 `null`）和确定性试算接口接受的条件对象 |
 | `candidates` | 本轮目录搜索候选。每项有 `product_id`、`name`、`company`、`filing_number`、`sales_status` |
 | `result` | 本轮试算结果。保费换算和年度查询标为 `display: focused`，年度查询的 `rows` 只含目标年度。显式完整演示标为 `display: full`。未试算为 `null` |
+| `benefit_result` | 可选。完成回合的合同给付回执，包括情景和假设版本、责任组结算、组成及依赖、命中分支、金额或缺项和来源。网页从此字段展示给付 |
 | `evidence` | 回合读回的证据和试算来源。可包含公式与原件引用、现价表及计价基数、费率产物与格坐标、给付事件摘要。先前回合的证据可随历史读取 |
 | `missing`, `gaps` | 缺失输入字段及业务缺项说明，均为字符串数组 |
 | `started_at`, `finished_at`, `error` | UTC ISO 时间，未结束时 `finished_at` 为 `null`。失败或中断时 `error` 含 `code` 和 `message`。原生完成历史暂不可读时，接口返回 503 `history_unavailable` |
@@ -164,7 +227,7 @@ API 与 Gateway 启动进程读取同一份本机 JSON，由 `INSURANCE_HERMES_P
 
 各 home 安装本契约中的专用 Gateway `config.yaml`，各自进程和 API 配置对应的 Gateway 密钥。在 `新开发/` 运行 `python scripts/hermes-insurance-gateway.py --source HERMES_SOURCE --tenant tenant-a`，同样方式启动另一租户。进程绑定的端口、状态目录和密钥由运行表确定。首轮按本机可信进程部署。已有管理端单用户会话支持用独立的 `INSURANCE_CONVERSATION_DIR` 配置。
 
-网页对话请求和可选助手 MCP 使用已签发的租户客户端凭证。会话绑定租户、主体、运行标识与原生 ID。同租户同主体的不同客户端可继续会话。同租户的其他主体也无法读取、继续、订阅或取消该会话。配置租户助手时，给 `--assistant` 设置 `INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN` 和 `INSURANCE_ASSISTANT_MCP_BASE_URL`。
+开发网页对话请求使用已签发的租户客户端凭证。会话绑定租户、主体、运行标识与原生 ID。同租户同主体的不同客户端可继续会话。同租户的其他主体也无法读取、继续、订阅或取消该会话。
 
 在 `POST /api/insurance/chat` 提供 `case_id` 可选择本人创建的方案。省略 `revision` 时获取受理时实际最新版本，也可明确指定已保存的修订。选择方案时省略 `product_id`。回合完成后返回实际 `case_id` 和 `revision`，下一回合从本会话已保存的业务状态续接。聊天中的条件调整只写会话业务状态。显式切换产品会清除旧方案及条件关联。
 
@@ -220,20 +283,19 @@ python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --
 
 `INSURANCE_MCP_BASE_URL` 默认是 `http://127.0.0.1:3001`。两个连接器都使用回环 IP、固定 HTTP API 路径和 MCP 标准输出，禁用代理和重定向。
 
-业务连接器需要采集工具时，在其进程环境中额外设置 `INSURANCE_CRAWL_ENABLED=1`，同时启用 API 的[采集配置](#采集任务工具)。两个工具直接经租户 HTTP 入口调用任务服务，无需创建 Hermes 会话。
-
-| 可选 MCP 工具 | 输入与结构化输出 | HTTP 入口 |
-| --- | --- | --- |
-| `submit_company_document_task` | 必填 `product_ids`、`request_id`。接纳后返回 `task_id`、状态及范围。同一客户端用原请求号重试可读回原任务，更换产品范围返回 `409 request_conflict`。队列状态不能确认时返回 `503 submission_unconfirmed` |
-| `get_crawl_task` | 必填 `task_id`。同租户、同主体可读回状态、计数和失败摘要。其他主体与不存在的任务统一返回 `404 task_not_found` |
-
-采集提交对应 `POST /api/insurance/crawl-tasks`，回执查询对应 `GET /api/insurance/crawl-tasks/{task_id}`。缺少采集写权限的租户客户端提交时返回 `403 crawl_write_forbidden`。
+业务连接器只使用已发布的产品资料，无法经旧环境变量恢复采集工具。
 
 | MCP 工具 | 输入与结构化输出 | HTTP 入口 |
 | --- | --- | --- |
 | `get_insurance_identity` | 空参数，读回 tenant、principal、client 与 scopes | `GET /api/insurance/identity` |
 | `search_insurance_products` | `query` 和可选 `limit`、`offset`、`company_id`、`status`，返回产品候选及备案和销售状态 | `GET /api/insurance/products` |
 | `get_insurance_product` | `product_id`，返回名称、备案、分类、公司及销售与资料接入状态 | `GET /api/insurance/products/{product_id}` |
+| `get_insurance_product_distribution` | 必填 `company_id`，可选 `sales_status`，返回本地险种与销售状态分布和每格产品明细 | `GET /api/insurance/products/distribution` |
+| `get_insurance_product_dividend_history` | 必填 `product_id`，可选 `report_year`、`snapshot_id`，返回已核归属的公开历史红利 | `GET /api/insurance/products/{product_id}/dividends/history` |
+| `get_insurance_series_dividend_history` | 必填 `company_id` 和精确的 `series_name`，可选 `report_year`、`snapshot_id`，返回官网系列披露 | `GET /api/insurance/companies/{company_id}/dividends/series` |
+| `find_insurance_companies` | 可选 `query`，按法人名称、别名或外部编码读取候选及证据时点 | `GET /api/insurance/companies` |
+| `get_insurance_company_materials` | `company_id` 和可选 `query`，返回同版档案、披露、覆盖、回执和证据链接。全景视图支持 `institution_key` | `GET /api/insurance/companies/{company_id}/materials` |
+| `get_insurance_company_dividend_summary` | 必填 `company_id`、`report_year`，返回按口径拆分的有效样本数、均值和出处 | `GET /api/insurance/companies/{company_id}/dividends/summary` |
 | `diagnose_product_materials` | `product_id`，返回披露和资料状态、当前及历史原件引用 | `GET /api/insurance/products/{product_id}/materials` |
 | `read_product_document` | `product_id` 和 `request`，内含 `document_id` 及可选 `page`、`section`、`offset`。返回版本、哈希、解析状态、原页引文和正文或目录，用 `next_offset` 翻页 | `POST /api/insurance/products/{product_id}/materials/read` |
 | `calculate_insurance_premium` | `product_id`、`conditions`，返回保费、总保费、基本保额及费率换算 | `POST /api/products/{product_id}/illustration/premium` |
@@ -246,7 +308,17 @@ python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --
 | `save_insurance_result` | `case_id`、`revision`、`calculation`、`request_id`，返回已保存的 `result_id` 及计算回执 | `POST /api/insurance/results` |
 | `read_insurance_result` | `result_id`，读回存档的输入、方案版本、演示数据版本及输出 | `GET /api/insurance/results/{result_id}` |
 
-除身份自查使用 `identity:read`，其余业务工具沿用本机凭证的 `insurance:calculate` 权限。正文读取优先复用已保存且核验通过的解析布局。缓存未命中时按需解析并随响应返回，不写入解析缓存。查阅资料、试算和保存方案均独立于 Hermes 对话。金额为十进制字符串或 `null`，现价显示一位小数。完整演示从第 1 保单年度起，源表有实值的第 0 年可单独查询。试算中的缺项通过 `status` 和 `missing` 返回。
+除身份自查使用 `identity:read`，其余业务工具沿用本机凭证的 `insurance:calculate` 权限。正文和试算只使用同一现行产品发布清单下的快照。查阅资料、试算和保存方案均独立于 Hermes 对话。金额为十进制字符串或 `null`，现价显示一位小数。完整演示从第 1 保单年度起，源表有实值的第 0 年可单独查询。试算中的缺项通过 `status` 和 `missing` 返回。
+
+保费与年度试算沿用 `missing` 返回待补输入。已发布费率格可以证明当前条件还需要填写保险期间或最长护理给付期时，返回对应字段。年度试算按现价模型绑定的费率版本判定缺项。原表明确标为不适用的组合返回 `issue: rate_not_applicable`，其他无唯一可用格的情况返回 `issue: rate_unavailable`。需要同版费率的现价，在费率未命中时保留 `calculation.cash_value.values_per_unit`，对应年度金额留空。
+
+#### 本地产品险种与销售状态分布
+
+分布查询使用正整数法人 `company_id`，沿用产品查询的 `insurance:calculate` 权限。`observed_at` 是本次读取的 UTC 时点。每格返回 `category_code`、`category_name`、归并后的 `sales_status`、`count` 和 `products`。明细包含 `product_id`、名称、备案号、主库的有效销售状态、来源状态采集时间 `status_fetched_at` 和人工更正时间 `confirmed_at`。可用同一产品 ID 读取详情。
+
+同一法人的主库产品以稳定的 `product.id` 为计数单位。关联的协会记录、条款修订和历史原件不增加计数。主库中同名不同 ID 各计一次，备案号为空仍沿用产品 ID。人工更正的销售状态优先。在售归 `on_sale`，停售、停用和合并状态 `stopped` 归 `off_sale`，其余归 `unknown`。分类沿用 `/api/categories` 的协会代码和名称，缺失或未识别代码归未归类（`category_code: null`）。可单选 `on_sale`、`off_sale` 或 `unknown`，省略时包含全部状态。只返回有明细的统计格，格子计数之和等于所选范围的 `total_products`。该范围无产品时返回空明细和零计数。
+
+`source` 为 `product_master`，`catalog_coverage` 为 `not_assessed`。分母覆盖当前库内该法人的产品，官网目录及其他范围的互联网样本均在此分母之外。`pending_identity_review_count` 是采集库中显式绑定该法人的待处理产品身份复核回执数，同一候选的多次回执可各计一次。该计数独立读取、适用于整个法人、无需随销售状态筛选，且不增加产品分母。复核服务未配置时该字段为 `null`。
 
 #### 方案版本和结果
 
@@ -259,40 +331,3 @@ python -m baoxian_api.insurance_conversation_migrate --profiles profiles.json --
 新保存的年度现价和退保金额以原精度十进制字符串归档在 SQLite，公开响应按一位小数展示。此前仅保存展示值的记录继续按原回执读回。
 
 配置 `INSURANCE_IDENTITY_DB` 后，API 会初始化业务 SQLite。默认将凭证库文件的扩展名换成 `.quotes.sqlite3` 并放在同一目录，可用 `INSURANCE_BUSINESS_DB` 指定路径。重启时使用同一文件。同租户同主体的客户端共享方案和结果，其他主体与租户读取时返回 HTTP 404。以上方案与结果接口均要求租户客户端凭证。
-
-### 可选助手连接器
-
-需要延续本机网页对话时，添加下列 stdio 配置并注入对应主体的客户端凭证。已有明确配置的旧对话入口仍可使用原 `INTERNAL_API_TOKEN` 配置。
-
-```json
-{
-  "mcpServers": {
-    "insurance-assistant": {
-      "type": "stdio",
-      "command": "C:/path/to/新开发/.venv-python/Scripts/python.exe",
-      "args": ["-m", "baoxian_api.insurance_mcp", "--assistant"],
-      "env": {
-        "INSURANCE_ASSISTANT_MCP_BASE_URL": "http://127.0.0.1:3001",
-        "INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN": "${INSURANCE_ASSISTANT_MCP_CLIENT_TOKEN}"
-      },
-      "timeout": 300000
-    }
-  }
-}
-```
-
-| MCP 工具 | 输入与用途 |
-| --- | --- |
-| `insurance_chat` | `request_id`、`message`，可选 `conversation_id`、`product_id` 或 `case_id` 与 `revision`。提交新回合或按原输入重试 |
-| `list_insurance_conversations` | 可选 `limit`、`offset`。列出最近会话及当前产品和条件 |
-| `read_insurance_conversation` | `conversation_id`。读回会话回合与证据 |
-
-两种入口的工具均在 `structuredContent` 返回 HTTP JSON 对象，并同时提供 JSON 文本。助手对话的 `answer` 为本轮答复，数值和年度行在 `result` 中读取。HTTP 202 以正常工具结果携带 `running` 回执。HTTP 错误标记为 MCP `isError` 并保留错误对象或失败回合回执。连接失败或超时使用 `service_unreachable` 或 `service_timeout`。
-
-从网页复制会话 ID，在 `insurance_chat` 输入该 ID、新请求 ID 和追问。原请求响应丢失时，用同一请求 ID 和原输入重试。断开 MCP 连接或重新启动子进程后，仍可使用同一会话 ID 续接，并在网页读回追加回合。
-
-从 `新开发/apps/backend-python/` 运行官方 SDK 客户端测试。测试使用独立 HTTP 服务、临时客户端凭证、隔离会话目录及受控产品和原件。配置 `BAOXIAN_TEST_HERMES_SOURCE` 和 `BAOXIAN_TEST_HERMES_DEPS` 可同时运行启动并停止固定版 Gateway 的用例。Gateway 使用另一套 Python 时设置 `BAOXIAN_TEST_HERMES_PYTHON`。
-
-```powershell
-& ..\..\.venv-python\Scripts\python.exe -m unittest discover -s tests -p test_insurance_mcp.py -v
-```

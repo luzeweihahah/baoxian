@@ -1,0 +1,106 @@
+"""Development-only preview. Mount sealed assets and calculators without changing the active pin."""
+import json,os,sys,subprocess,socket,time
+from pathlib import Path
+from functools import lru_cache
+from threading import Lock
+from freeze import CUT,DEV,read,sha,write
+import httpx
+
+PORT=8734
+STATE=DEV/'.runtime/accumulation-20261213'
+def serve(name):
+    import uvicorn
+    from fastapi import FastAPI,HTTPException,Request
+    from fastapi.responses import Response,FileResponse
+    pin=read(CUT/('checks-'+name)/'pin.json')
+    root=CUT/name
+    assert root.parent==CUT and sha(root/'seal.json')==pin['sha256']
+    sealed=read(root/'seal.json')
+    for f,h in sealed.items():
+        if sha(root/f)!=h:raise ValueError(f)
+    sys.path.insert(0,str(root/'app'))
+    import build
+    build.OUTPUT=root
+    build.COHORT=root/'citations'
+    import live,published_hooks
+    from dividend16.bridge import Adapter
+    items=read(root/'manifest.json')['products']
+    batch=Adapter(root,items)
+    @lru_cache(maxsize=2)
+    def snapshot(pid):
+        if pid not in live.TARGETS:raise ValueError('未知产品')
+        item=build.read(root/f'published/{pid}.json.gz')
+        s=item['snapshot']
+        if s['product_id']!=pid or s['edition']!=items[str(pid)]['edition']:raise ValueError('产品版本不一致')
+        for k in ('coefficient_artifacts','coefficient_artifact_issues'):
+            if k in s:s[k]={int(n):v for n,v in s[k].items()}
+        return item
+    live.published_data=snapshot
+    live.snapshot=live.snapshot.__wrapped__
+    published_hooks.install()
+    lock=Lock()
+    app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
+    @app.middleware('http')
+    async def local(request,call_next):
+        host=request.headers.get('host')
+        if host not in (f'127.0.0.1:{PORT}',f'localhost:{PORT}') or request.headers.get('origin','http://'+host)!='http://'+host:
+            return Response(status_code=403)
+        if request.method=='POST':
+            length=request.headers.get('content-length','')
+            if not length.isdigit() or int(length)>16384 or request.headers.get('content-type','').split(';')[0]!='application/json':
+                return Response(status_code=400)
+        r=await call_next(request)
+        r.headers['Cache-Control']='no-store'
+        r.headers['X-Preview-Edition']=pin['sha256']
+        return r
+    def invoke(pid,operation,args=None):
+        if str(pid) not in items:raise HTTPException(404)
+        with lock:
+            try:
+                if pid in batch.products:
+                    v=batch.options(pid) if operation=='options' else batch.dispatch(pid,operation,args)
+                elif operation=='options':v=live.options(pid)
+                elif operation=='term':v=live.trial_term(pid,args)
+                else:v=live.run_trial(pid,args)
+                return Response(json.dumps(v,ensure_ascii=False,allow_nan=False,default=str),media_type='application/json')
+            except (ArithmeticError,TypeError,ValueError):
+                return Response(json.dumps({'message':'请核对年龄、金额及期间。'}),status_code=422,media_type='application/json')
+    @app.get('/health')
+    def health():return dict(candidate=pin['sha256'],products=len(items),status='ok',published=False)
+    @app.get('/api/trial/{pid}/options')
+    def options(pid:int):return invoke(pid,'options')
+    @app.post('/api/trial/{pid}/term')
+    def term(pid:int,args:dict):return invoke(pid,'term',args)
+    @app.post('/api/trial/{pid}')
+    def trial(pid:int,args:dict):return invoke(pid,'trial',args)
+    @app.get('/{path:path}')
+    def asset(path:str):
+        if path in ('','index.html'):
+            page=(root/'app/index.html').read_text(encoding='utf8')
+            return Response(page.replace('条件试算 · 演示存档 · 原件可查','开发预览 · 曲线试算'),media_type='text/html')
+        if path in ('app.js','style.css'):return FileResponse(root/'app'/path)
+        if path in sealed and path.startswith(('data/','originals/')):return FileResponse(root/path)
+        raise HTTPException(404)
+    uvicorn.run(app,host='127.0.0.1',port=PORT,access_log=False,proxy_headers=False)
+def start(name):
+    pin=read(CUT/('checks-'+name)/'pin.json')
+    STATE.mkdir(parents=True,exist_ok=True)
+    with socket.socket() as sock:sock.bind(('127.0.0.1',PORT))
+    env={k:v for k,v in os.environ.items() if k.upper() in
+         {'PATH','SYSTEMROOT','WINDIR','COMSPEC','PATHEXT','USERPROFILE','TEMP','TMP','APPDATA','LOCALAPPDATA','SYSTEMDRIVE'}}
+    with (STATE/'preview.log').open('ab') as log:
+        p=subprocess.Popen([sys.executable,'-B','-X','utf8',str(Path(__file__).resolve()),name,'serve'],
+             cwd=DEV,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=log,creationflags=subprocess.CREATE_NO_WINDOW)
+    write(STATE/'preview.json',dict(port=PORT,pid=p.pid,pin=pin))
+    for _ in range(60):
+        if p.poll() is not None:raise RuntimeError('preview exited')
+        try:
+            resp=httpx.get(f'http://127.0.0.1:{PORT}/health',timeout=1,trust_env=False).raise_for_status().json()
+            assert resp['candidate']==pin['sha256']
+            print(resp)
+            return
+        except httpx.HTTPError:time.sleep(.25)
+    raise TimeoutError('preview not ready')
+if __name__=='__main__':
+    (serve if 'serve' in sys.argv else start)(sys.argv[1])
+

@@ -66,6 +66,57 @@ class ProductApiTests(unittest.TestCase):
         self.assertEqual((row['code'], row['productCount']), ('PubNewProdTypeCode_00', expected))
         self.assertIn(row['status'], ('running', 'queued', 'completed', 'incomplete', 'not_started'))
 
+    def test_distribution_counts_product_ids_across_source_and_clause_versions(self):
+        from baoxian_api.review_reporter import MySQLReviewReporter
+
+        reporter = MySQLReviewReporter(test_crawl_url())
+        task_id = int(uuid4().int % 1000000000000) + 1000000000000
+        headers = {'Authorization': 'Bearer token'}
+        try:
+            self.cursor.execute("""INSERT INTO product
+                (company_id, name, normalized_name, sales_status, status_fetched_at, source_url,
+                 category_code, category_name)
+                SELECT company_id, name, normalized_name, 'off_sale', status_fetched_at, source_url,
+                       category_code, category_name FROM product WHERE id = %s""", (self.product_id,))
+            second_id = self.cursor.lastrowid
+            for status in ('on_sale', 'off_sale'):
+                self.cursor.execute("""INSERT INTO product_index_record
+                    (company_id, product_id, source_key, name, normalized_name, sales_status,
+                     status_fetched_at, source_url, category_code, category_name)
+                    SELECT company_id, id, %s, name, normalized_name, %s,
+                           status_fetched_at, source_url, category_code, category_name
+                    FROM product WHERE id = %s""", (f'{self.name}:{status}', status, self.product_id))
+            self.cursor.executemany("""INSERT INTO document
+                (product_id, type, link_status, sha256, mime_type, size, storage_key)
+                VALUES (%s, 'clause', %s, %s, 'application/pdf', 8, %s)""", [
+                    (self.product_id, 'current', 'b' * 64, self.name),
+                    (self.product_id, 'historical', 'c' * 64, self.name),
+                ])
+            incoming = {'companyId': self.company_id, 'name': self.name}
+            reporter.record_product_identity(task_id, incoming, [{'id': self.product_id}, {'id': second_id}])
+            reporter.record_product_identity(task_id, {**incoming, 'companyId': None}, [{'id': self.product_id}])
+            reporter.record_product_identity(task_id, {**incoming, 'companyId': self.company_id + 1}, [])
+            resolved = reporter.record_product_identity(task_id, incoming, [])
+            self.crawl_cursor.execute("UPDATE review_item SET status='resolved' WHERE id=%s", (resolved['id'],))
+
+            with TestClient(create_app(internal_api_token='token', product_service=self.service,
+                                       review_service=reporter), headers=headers) as client:
+                report = client.get('/api/insurance/products/distribution', params={
+                    'company_id': self.company_id,
+                }).raise_for_status().json()
+                detail = client.get(f'/api/products/{self.product_id}').raise_for_status().json()
+            self.assertEqual(report['total_products'], 2)
+            self.assertEqual(report['pending_identity_review_count'], 1)
+            self.assertEqual({cell['sales_status']: [item['product_id'] for item in cell['products']]
+                              for cell in report['cells']}, {'on_sale': [self.product_id], 'off_sale': [second_id]})
+            self.assertTrue(all(item['filing_number'] is None for cell in report['cells'] for item in cell['products']))
+            self.assertEqual({row['salesStatus'] for row in detail['associationRecords']}, {'on_sale', 'off_sale'})
+            self.assertEqual((len(detail['sources']), len(detail['history'])), (1, 1))
+        finally:
+            self.crawl_cursor.execute('DELETE FROM review_item WHERE task_id=%s', (task_id,))
+            self.cursor.execute('DELETE FROM product WHERE company_id=%s AND id<>%s',
+                                (self.company_id, self.product_id))
+
     def test_review_diff_adopt_and_keep(self):
         from baoxian_api.review_reporter import MySQLReviewReporter
         reporter = MySQLReviewReporter(test_crawl_url(), test_database_url())

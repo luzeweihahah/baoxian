@@ -15,41 +15,75 @@ from baoxian_api.numeric_pdf.text_document import parse_text_document
 
 
 class LocalOcrTests(unittest.TestCase):
-    def tearDown(self):
+    def setUp(self):
         ocr.get_engine.cache_clear()
+        self.addCleanup(ocr.get_engine.cache_clear)
 
     def test_scanned_brochure_marks_standalone_titles_and_preserves_source(self):
         image = Image.new("RGB", (500, 500), "white")
         body = image_pdf([image, image], 180)
 
-        def recognize(_raw, page, info, config, parse_key):
-            lines_by_page = [
-                [(40, 30, 220, "（本目录仅供查阅之用）"), (40, 80, 105, "合同概要：")],
-                [(40, 35, 105, "合同概要："), (40, 55, 280, "这里是说明书的正文。"),
-                 (40, 85, 105, "保障范围："), (40, 105, 90, "保险期间："),
-                 (95, 105, 280, "本合同的期限见保单。"),
-                 (40, 125, 190, "条款内容以合同为准。")],
-            ]
-            rows = [([[x, y], [right, y], [right, y + 10], [x, y + 10]], line, .95)
-                    for x, y, right, line in lines_by_page[page.page_number - 1]]
-            engine = Mock(return_value=(rows, [.1]))
-            engine.evidence = {}
-            with patch.object(ocr, "get_engine", return_value=engine), patch.object(
-                ocr, "render_page", return_value=image
-            ):
-                return ocr.recognize_page(None, page, info, config, parse_key)
-
-        with patch("baoxian_api.numeric_pdf.native.recognize_page", side_effect=recognize):
+        lines_by_page = [
+            [(40, 30, 220, "（本目录仅供查阅之用）"), (40, 80, 105, "合同概要：")],
+            [(40, 35, 105, "合同概要："), (40, 55, 280, "这里是说明书的正文。"),
+             (40, 85, 105, "保障范围："), (40, 105, 90, "保险期间："),
+             (95, 105, 280, "本合同的期限见保单。"),
+             (40, 125, 190, "条款内容以合同为准。")],
+        ]
+        predictions = [
+            ([([[x, y], [right, y], [right, y + 10], [x, y + 10]], line, .95)
+              for x, y, right, line in lines], [.1])
+            for lines in lines_by_page
+        ]
+        engine = Mock(spec=["evidence"], side_effect=predictions)
+        engine.evidence = {}
+        # Prose-only fixture. Raster-grid detection has its own OpenCV tests.
+        with (
+            patch.object(ocr, "get_engine", return_value=engine),
+            patch.object(ocr, "render_page", return_value=image),
+            patch("baoxian_api.numeric_pdf.native.extract_raster_tables", return_value=[]),
+        ):
             layout = parse_text_document(body, 1, "brochure", hashlib.sha256(body).hexdigest())
 
         self.assertEqual([(s["heading"], s["page_start"]) for s in layout["sections"]],
                          [("合同概要：", 2), ("保障范围：", 2)])
-        headings = [b for b in layout["blocks"] if b["block_type"] == "heading"]
-        self.assertEqual([b["raw_text"] for b in headings], ["合同概要：", "保障范围："])
-        self.assertEqual(headings[0]["original_reference"]["render_pixel_bbox"], [40, 35, 105, 45])
-        self.assertEqual(headings[0]["extraction_confidence"], .95)
-        self.assertTrue(any(chunk["section_id"] == layout["sections"][0]["section_id"]
-                            for chunk in layout["chunks"]))
+        first, second = layout["sections"]
+        first_id, second_id = first["section_id"], second["section_id"]
+        ocr_blocks = [b for b in layout["blocks"] if b["extraction_method"] == "rapidocr_onnx_cpu"]
+        self.assertEqual([b["raw_text"] for b in ocr_blocks if b["block_type"] == "heading"],
+                         ["合同概要：", "保障范围："])
+        for block in ocr_blocks:
+            if block["page_number"] == 1:
+                self.assertEqual(block["semantic_role"], "table_of_contents")
+                self.assertIsNone(block["parent_section_id"])
+
+        by_text = {b["raw_text"]: b for b in ocr_blocks if b["page_number"] == 2}
+        self.assertEqual(by_text["保险期间："]["block_type"], "paragraph")
+        chunks_by_block = {
+            span["block_id"]: (chunk, span)
+            for chunk in layout["chunks"]
+            for span in chunk["source_spans"]
+        }
+        for text, section_id in [
+            ("合同概要：", first_id), ("这里是说明书的正文。", first_id),
+            ("保障范围：", second_id), ("保险期间：", second_id),
+            ("本合同的期限见保单。", second_id), ("条款内容以合同为准。", second_id),
+        ]:
+            block = by_text[text]
+            chunk, span = chunks_by_block[block["block_id"]]
+            self.assertEqual(block["parent_section_id"], section_id)
+            self.assertEqual(chunk["section_id"], section_id)
+            self.assertEqual(chunk["page_number"], 2)
+            self.assertEqual(span["original_reference"], block["original_reference"])
+
+        for text, y in [("合同概要：", 35), ("保障范围：", 85)]:
+            heading = by_text[text]
+            reference = heading["original_reference"]
+            self.assertEqual(reference["render_pixel_bbox"], [40, y, 105, y + 10])
+            self.assertEqual(reference["render_polygon"],
+                             [[40, y], [105, y], [105, y + 10], [40, y + 10]])
+            self.assertEqual(reference["page_number"], 2)
+            self.assertEqual(heading["extraction_confidence"], .95)
 
     def test_missing_or_modified_weights_fail_before_inference(self):
         with tempfile.TemporaryDirectory() as model_dir, patch.dict(

@@ -3,9 +3,11 @@
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from .agent_runtime.numeric_tables import _decimal as _parse_cell_decimal
+from .agent_runtime.numeric_tables import _decimal as _parse_cell_decimal, _value
+from .agent_runtime.numeric_table_model import SCHEMA, unpack_cell, region_rows, matching_scopes, require_numeric_v2
 
 
 _SHA = re.compile(r'[0-9a-f]{64}')
@@ -22,6 +24,22 @@ def canonical_json(value):
 
 def digest(body):
     return hashlib.sha256(body).hexdigest()
+
+
+@dataclass(frozen=True, init=False)
+class LayoutSnapshot:
+    body: bytes
+    sha256: str
+    layout: dict
+
+    def __init__(self, body):
+        object.__setattr__(self, 'body', body)
+        object.__setattr__(self, 'sha256', digest(body))
+        object.__setattr__(self, 'layout', json.loads(body))
+
+
+def layout_snapshot(body):
+    return LayoutSnapshot(body)
 
 
 def _positive_id(value):
@@ -56,33 +74,44 @@ def _conditions(conditions):
             raise ValueError(f'invalid_canonical_{name}')
 
 
-def validate_numeric_publication(source, layout_body, result):
+def validate_numeric_publication(source, layout_body, result, *, snapshot=None):
     """Validate the immutable input snapshot and declared output contract.
 
     The caller supplies source identity from the trusted handoff. Business evidence
     interpretation remains with the producer and its acceptance checks.
     """
+    require_numeric_v2(result)
     if not all(_positive_id(source.get(key)) for key in ('product_id', 'document_id')):
         raise ValueError('invalid_numeric_source_identity')
     for key in ('source_sha256', 'layout_sha256', 'layout_revision_id'):
         if not isinstance(source.get(key), str) or not _SHA.fullmatch(source[key]):
             raise ValueError(f'invalid_{key}')
-    layout = json.loads(layout_body)
+    if snapshot is None:
+        snapshot = layout_snapshot(layout_body)
+    elif not isinstance(snapshot, LayoutSnapshot) or snapshot.body is not layout_body:
+        raise ValueError('numeric_snapshot_mismatch')
+    layout = snapshot.layout
     if (source.get('layout_version') != 'mapping-input-v1' or layout['schema'] != source['layout_version']
-            or digest(layout_body) != source['layout_sha256']
+            or snapshot.sha256 != source['layout_sha256']
             or source['source_sha256'] != layout['source_sha256']
             or result['source_sha256'] != layout['source_sha256']
             or result['version_id'] != source['layout_revision_id']
             or result['document_version_id'] != layout['document_version_id']
             or result['document_type'] != layout['document_type']
             or result['document_type'] not in ('cash_value', 'premium_rate')
-            or result['schema'] != 'numeric-table-v1'):
+            or result['schema'] != SCHEMA):
         raise ValueError('numeric_snapshot_mismatch')
 
     segments = {segment['id']: segment for segment in result['segments']}
     if len(segments) != len(result['segments']):
         raise ValueError('duplicate_numeric_segment')
     tables = {table['table_id']: table for table in layout['tables']}
+    fields = ('page', 'row_count', 'column_count', 'x_edges', 'y_edges')
+    physical = {table['table_id']: table for table in result['physical_tables']}
+    if (len(physical) != len(result['physical_tables']) or physical.keys() != tables.keys()
+            or any(table.get(field) != physical[key].get(field)
+                   for key, table in tables.items() for field in fields)):
+        raise ValueError('numeric_physical_table_mismatch')
     expected_count = 0
     for segment in segments.values():
         _measure(segment['measure'], result['document_type'])
@@ -98,53 +127,98 @@ def validate_numeric_publication(source, layout_body, result):
             excluded = set(region['exclude_rows'])
             if any(type(row) is not int or not r0 <= row < r1 for row in excluded):
                 raise ValueError('invalid_numeric_excluded_row')
-            expected_count += (r1 - r0 - len(excluded)) * (c1 - c0)
+            height, width = r1 - r0 - len(excluded), c1 - c0
+            if len(region['cells']) != height or any(len(row) != width for row in region['cells']):
+                raise ValueError('numeric_matrix_shape_mismatch')
+            for axis, size in (('row', height), ('column', width)):
+                vectors = region['axis_values'][f'{axis}s']
+                if (set(region[f'{axis}_axes']) != vectors.keys()
+                        or any(len(vector) != size for vector in vectors.values())):
+                    raise ValueError('numeric_axis_shape_mismatch')
+            if any(len(vector) != width for vector in region['column_conditions'].values()):
+                raise ValueError('numeric_axis_shape_mismatch')
+            expected_count += height * width
     pending = result['unresolved']
     if result['status'] != ('partial' if pending else 'complete'):
         raise ValueError('invalid_numeric_status')
+    _validate_matrix(result, tables, pending, expected_count)
+
+
+def _validate_matrix(result, tables, pending, expected_count):
+    """Check compact records directly; never reconstruct observation objects."""
     seen = set()
-    for row in result['observations']:
-        segment = segments[row['segment']]
-        region_index = row['region_index']
-        if type(region_index) is not int or not 0 <= region_index < len(segment['regions']):
-            raise ValueError('invalid_numeric_region_reference')
-        region = segment['regions'][region_index]
-        anchor = row['source']
-        table_id, page, y, x = (anchor[k] for k in ('table_id', 'page', 'row', 'column'))
-        if (table_id != region['table_id'] or tables[table_id]['page'] != page
-                or type(y) is not int or type(x) is not int
-                or not region['rows'][0] <= y < region['rows'][1]
-                or not region['columns'][0] <= x < region['columns'][1]
-                or y in region['exclude_rows']):
-            raise ValueError('invalid_numeric_cell_reference')
-        slot = tables[table_id]['grid'][y][x]
-        raw = slot[0] if isinstance(slot, list) else None
-        inference = tables[table_id].get('empty_cell_inference') or {}
-        if slot == ['', 1, 1] and (
-            inference.get('method') == 'inherited_continuation_axis' and inference.get('count', 0) > 0
-        ):
-            raw = None
-        if row['raw'] != raw:
-            raise ValueError('numeric_raw_source_mismatch')
-        location = (row['segment'], table_id, y, x)
-        if location in seen:
-            raise ValueError('duplicate_numeric_observation')
-        seen.add(location)
-        measure = segment['measure']
-        if row['measure'] != measure or row['direction'] != {'from': measure['denominator'], 'to': measure['quantity']}:
-            raise ValueError('numeric_measure_mismatch')
-        _conditions(row['conditions'])
-        status, value = row['status'], row['value']
-        if status not in STATUSES or (status == 'unresolved' and not pending):
-            raise ValueError('invalid_numeric_observation_status')
-        if status == 'value':
-            if not isinstance(value, str) or not _DECIMAL.fullmatch(value):
-                raise ValueError('invalid_numeric_observation_value')
-            source_value = _parse_cell_decimal(raw.strip()) if isinstance(raw, str) else None
-            if source_value != Decimal(value):
-                raise ValueError('numeric_observation_value_mismatch')
-        elif value is not None:
-            raise ValueError('invalid_numeric_observation_value')
+    scopes, cell_pending = {}, set()
+    for item in pending:
+        if not isinstance(item.get('reason'), str) or not item['reason'].strip():
+            raise ValueError('invalid_numeric_unresolved')
+        if 'rows' in item:
+            scopes.setdefault(item['table_id'], []).append(item)
+        elif 'source' in item:
+            source = item['source']
+            cell_pending.add((item.get('segment'), source['table_id'], source['page'],
+                              source['row'], source['column']))
+    for segment in result['segments']:
+        markers = segment.get('not_applicable', [])
+        if not isinstance(markers, list) or any(not isinstance(marker, str) for marker in markers):
+            raise ValueError('invalid_numeric_not_applicable')
+        for region in segment['regions']:
+            table = tables[region['table_id']]
+            for vectors in region['axis_values'].values():
+                for name, vector in vectors.items():
+                    for value, source in vector:
+                        _conditions({name: value})
+                        origin = tables[source['table_id']]
+                        if source['page'] != origin['page'] or not (0 <= source['row'] < origin['row_count'] and 0 <= source['column'] < origin['column_count']):
+                            raise ValueError('invalid_numeric_axis_reference')
+                        slot = origin['grid'][source['row']][source['column']]
+                        if source.get('raw') != (slot[0] if isinstance(slot, list) else None):
+                            raise ValueError('numeric_axis_raw_mismatch')
+            for name, vector in region['column_conditions'].items():
+                for value in vector:
+                    _conditions({name: value})
+            for yi, (y, row) in enumerate(zip(region_rows(region), region['cells'], strict=True)):
+                for xi, (x, cell) in enumerate(zip(range(*region['columns']), row, strict=True)):
+                    location = (segment['id'], table['table_id'], y, x)
+                    if location in seen:
+                        raise ValueError('duplicate_numeric_observation')
+                    seen.add(location)
+                    if not (cell is None or isinstance(cell, str) or isinstance(cell, list) and len(cell) in (3, 4)):
+                        raise ValueError('invalid_numeric_cell')
+                    status, raw, value = unpack_cell(cell)
+                    slot = table['grid'][y][x]
+                    if region.get('spans', {}).get(f'{y},{x}', [1, 1]) != (slot[1:] if isinstance(slot, list) else [1, 1]):
+                        raise ValueError('numeric_cell_span_mismatch')
+                    expected_raw = slot[0] if isinstance(slot, list) else None
+                    inference = table.get('empty_cell_inference') or {}
+                    inferred = (slot == ['', 1, 1] and inference.get('method') == 'inherited_continuation_axis'
+                                and type(inference.get('count')) is int and inference['count'] > 0)
+                    if inferred:
+                        expected_raw = None
+                    if raw != expected_raw:
+                        raise ValueError('numeric_raw_source_mismatch')
+                    has_inference = isinstance(cell, list) and len(cell) == 4
+                    if has_inference != inferred or has_inference and cell[3] is not True:
+                        raise ValueError('invalid_numeric_cell_inference')
+                    expected_status, _, _ = _value(None if inferred else slot, markers)
+                    missing_axis = any(vector[yi][0] is None for vector in region['axis_values']['rows'].values()) or any(
+                        vector[xi][0] is None for vector in region['axis_values']['columns'].values())
+                    declared = bool(matching_scopes(scopes.get(table['table_id'], ()), y, x))
+                    # An explicit cell-level ambiguity can override a readable
+                    # value, but an unrelated pending item cannot justify it.
+                    ambiguity = (segment['id'], table['table_id'], table['page'], y, x) in cell_pending
+                    if missing_axis or declared or ambiguity:
+                        expected_status = 'unresolved'
+                    if status != expected_status:
+                        raise ValueError('numeric_cell_status_mismatch')
+                    if status not in STATUSES or status == 'unresolved' and not pending:
+                        raise ValueError('invalid_numeric_observation_status')
+                    if status == 'value':
+                        if not isinstance(value, str) or not _DECIMAL.fullmatch(value):
+                            raise ValueError('invalid_numeric_observation_value')
+                        if not isinstance(raw, str) or _parse_cell_decimal(raw.strip()) != Decimal(value):
+                            raise ValueError('numeric_observation_value_mismatch')
+                    elif value is not None:
+                        raise ValueError('invalid_numeric_observation_value')
     if len(seen) != expected_count:
         raise ValueError('incomplete_numeric_region')
     if not seen and not pending:
@@ -152,13 +226,18 @@ def validate_numeric_publication(source, layout_body, result):
 
 
 
-def numeric_source_from_handoff(handoff, product_id, layout_body, revision_id):
+def numeric_source_from_handoff(handoff, product_id, layout_body, revision_id, *, snapshot=None):
     """Map a verified upstream acquisition to a publication snapshot."""
-    layout = json.loads(layout_body)
+    if snapshot is None:
+        snapshot = layout_snapshot(layout_body)
+    elif not isinstance(snapshot, LayoutSnapshot) or snapshot.body is not layout_body:
+        raise ValueError('invalid_numeric_handoff')
+    layout = snapshot.layout
     if (handoff.get('status') != 'ready' or handoff.get('versionStatus') != 'current'
             or product_id not in handoff.get('productIds', ())
             or handoff.get('documentVersionId') != layout.get('document_version_id')
-            or handoff.get('layoutSha256') != digest(layout_body)):
+            or handoff.get('sha256') != layout.get('source_sha256')
+            or handoff.get('layoutSha256') != snapshot.sha256):
         raise ValueError('invalid_numeric_handoff')
     return {
         'product_id': product_id, 'document_id': handoff.get('documentId'),

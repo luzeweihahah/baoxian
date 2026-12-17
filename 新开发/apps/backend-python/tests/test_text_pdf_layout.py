@@ -6,12 +6,15 @@ from fastapi.testclient import TestClient
 
 from baoxian_api.app import create_app
 from baoxian_api.documents import DocumentService
-from test_numeric_pdf_layout import pdf_with_content
+from test_numeric_pdf_layout import FixedOcr, pdf_with_content, scanned_tables, table_predictions
 
 
 class TextPdfLayoutTests(unittest.TestCase):
     def parse(self, kind, body):
         class Storage:
+            async def exists(self, key):
+                return False
+
             async def get(self, key):
                 return {'body': body}
 
@@ -75,3 +78,15 @@ class TextPdfLayoutTests(unittest.TestCase):
         prose = '\n'.join(c['raw_text'] for c in content['chunks'] if c['kind'] == 'text')
         self.assertIn('Benefit illustration', prose)
         self.assertNotIn('28.45', prose)
+
+    def test_prospectus_ocr_grid_keeps_cell_evidence_out_of_prose_chunks(self):
+        engine=FixedOcr(table_predictions(('Year','1','2')))
+        with patch('baoxian_api.numeric_pdf.ocr.get_engine',return_value=engine):
+            response=self.parse('prospectus',scanned_tables())
+        self.assertEqual(response.status_code,200,response.text)
+        layout=response.json()
+        table,=layout['tables']
+        evidence={b['block_id'] for b in layout['blocks'] if b.get('semantic_role')=='table_cell_evidence'}
+        self.assertTrue(evidence)
+        self.assertEqual({bid for c in table['ocr_cell_evidence'] for bid in c['source_block_ids']},evidence)
+        self.assertFalse(any(c['block_id'] in evidence for c in layout['chunks']))
