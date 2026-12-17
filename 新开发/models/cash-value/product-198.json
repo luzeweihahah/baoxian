@@ -34690,6 +34690,11 @@
                 ]
               ]
             },
+            "source": {
+              "document_id": 8,
+              "source_sha256": "7a210dc80de97e70f9c8e82336367513a60a0707684054b63a616770dfe27ac8",
+              "layout_sha256": "13f59ee9938d49c340cf02db913a2a17a582205e5f810036bd1f89c8d8ff1c02"
+            },
             "timing": "year_end",
             "table_id": "e902295c9d5b313a542623a1ea2e01a134cb3352ca0ea4a8399297f0541a087b",
             "parameters": {
@@ -37368,14 +37373,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 8,
-              "source_sha256": "7a210dc80de97e70f9c8e82336367513a60a0707684054b63a616770dfe27ac8",
-              "layout_sha256": "13f59ee9938d49c340cf02db913a2a17a582205e5f810036bd1f89c8d8ff1c02"
-            },
-            "source": {
-              "document_id": 8,
-              "source_sha256": "7a210dc80de97e70f9c8e82336367513a60a0707684054b63a616770dfe27ac8",
-              "layout_sha256": "13f59ee9938d49c340cf02db913a2a17a582205e5f810036bd1f89c8d8ff1c02"
+              "row": 1,
+              "bbox": [
+                801.8299999999999,
+                92.73680000000004,
+                822.4899999999998,
+                98.97680000000004
+              ],
+              "page": 1,
+              "column": 36,
+              "table_id": "e902295c9d5b313a542623a1ea2e01a134cb3352ca0ea4a8399297f0541a087b"
             }
           }
         },
@@ -37386,7 +37393,7 @@
         },
         "layout_sha256": "13f59ee9938d49c340cf02db913a2a17a582205e5f810036bd1f89c8d8ff1c02",
         "source_sha256": "7a210dc80de97e70f9c8e82336367513a60a0707684054b63a616770dfe27ac8",
-        "parameter_sha256": "5ff76a536809bda17e79eeb6e0a68645a3e910fc6fbac7da8fdec79e5a22ddd0"
+        "parameter_sha256": "446dd9ffb12df78cdbac15f5aeb779d18322df7d2833ea074601ebb1888fad68"
       },
       "evidence": [
         {
@@ -37437,7 +37444,7 @@
       },
       "review_status": "supported",
       "created_at": "2026-12-10T11:21:00Z",
-      "updated_at": "2026-12-10T11:21:00Z",
+      "updated_at": "2026-12-17T10:55:21Z",
       "evidence_pages": [
         {
           "document_id": 8,

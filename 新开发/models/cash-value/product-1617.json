@@ -2686,6 +2686,11 @@
                 ]
               ]
             },
+            "source": {
+              "document_id": 101,
+              "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
+              "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
+            },
             "timing": "year_end",
             "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544",
             "parameters": {
@@ -2972,14 +2977,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 101,
-              "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
-              "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
-            },
-            "source": {
-              "document_id": 101,
-              "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
-              "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be"
+              "row": 3,
+              "bbox": [
+                309.22474000000005,
+                109.57859666666666,
+                564.42474,
+                123.87193000000002
+              ],
+              "page": 1,
+              "column": 1,
+              "table_id": "ee9bcd1293adfcf87a50145a6d70e16bb51bae6aec110143877d2fcd3dea8544"
             }
           }
         },
@@ -2990,7 +2997,7 @@
         },
         "layout_sha256": "77358915443fdf00870841b266eb8b8df5ac2f7a1825b5e695676156c8b7e4be",
         "source_sha256": "1f0d318d7b01f20fc01b88bee7e37b4d09fb3cc850a3af4e8f97b1efc987b407",
-        "parameter_sha256": "aaece5b6080c6ca222aa297ebf55d99450468296e41d49992a78c7824fb967d0"
+        "parameter_sha256": "720c551a0fc9d1cf58aa01c5a2aebd4f57a783c33b87ef3d374fe974a58808b6"
       },
       "evidence": [
         {
@@ -3047,7 +3054,7 @@
       },
       "review_status": "supported",
       "created_at": "2026-12-10T00:58:59Z",
-      "updated_at": "2026-12-10T03:18:04Z",
+      "updated_at": "2026-12-17T10:55:20Z",
       "evidence_pages": [
         {
           "document_id": 101,

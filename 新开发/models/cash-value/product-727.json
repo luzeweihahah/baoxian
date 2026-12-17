@@ -31811,6 +31811,11 @@
                 ]
               ]
             },
+            "source": {
+              "document_id": 46,
+              "source_sha256": "4696ad87e37ce1b9f5ef74fc6878e4d0658f1a5aff9bae307a1bfa4fc65bc215",
+              "layout_sha256": "f79c08a0a7a92c60115d7480d4581da00181ba4e7eae05ae4979f2302fe0bae6"
+            },
             "timing": "year_end",
             "table_id": "57cb09027f63af66e010a56b219ec5bb73a66ab6d5e9beb256efd1940224ff7b",
             "parameters": {
@@ -33659,14 +33664,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 46,
-              "source_sha256": "4696ad87e37ce1b9f5ef74fc6878e4d0658f1a5aff9bae307a1bfa4fc65bc215",
-              "layout_sha256": "f79c08a0a7a92c60115d7480d4581da00181ba4e7eae05ae4979f2302fe0bae6"
-            },
-            "source": {
-              "document_id": 46,
-              "source_sha256": "4696ad87e37ce1b9f5ef74fc6878e4d0658f1a5aff9bae307a1bfa4fc65bc215",
-              "layout_sha256": "f79c08a0a7a92c60115d7480d4581da00181ba4e7eae05ae4979f2302fe0bae6"
+              "row": 1,
+              "bbox": [
+                402.07999666666666,
+                602.8733366666669,
+                464.4999966666667,
+                616.5000033333336
+              ],
+              "page": 1,
+              "column": 1,
+              "table_id": "57cb09027f63af66e010a56b219ec5bb73a66ab6d5e9beb256efd1940224ff7b"
             }
           },
           "现金价值|男|趸交|5年": {
@@ -34027,6 +34034,11 @@
                   5
                 ]
               ]
+            },
+            "source": {
+              "document_id": 46,
+              "source_sha256": "4696ad87e37ce1b9f5ef74fc6878e4d0658f1a5aff9bae307a1bfa4fc65bc215",
+              "layout_sha256": "f79c08a0a7a92c60115d7480d4581da00181ba4e7eae05ae4979f2302fe0bae6"
             },
             "timing": "year_end",
             "table_id": "f88a5c803ef98a13037bb02473f4da154bc686952cd2ba16d427319819a73cb0",
@@ -35876,14 +35888,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 46,
-              "source_sha256": "4696ad87e37ce1b9f5ef74fc6878e4d0658f1a5aff9bae307a1bfa4fc65bc215",
-              "layout_sha256": "f79c08a0a7a92c60115d7480d4581da00181ba4e7eae05ae4979f2302fe0bae6"
-            },
-            "source": {
-              "document_id": 46,
-              "source_sha256": "4696ad87e37ce1b9f5ef74fc6878e4d0658f1a5aff9bae307a1bfa4fc65bc215",
-              "layout_sha256": "f79c08a0a7a92c60115d7480d4581da00181ba4e7eae05ae4979f2302fe0bae6"
+              "row": 1,
+              "bbox": [
+                402.07999666666666,
+                480.4800033333334,
+                464.4999966666667,
+                494.07333666666665
+              ],
+              "page": 1,
+              "column": 1,
+              "table_id": "f88a5c803ef98a13037bb02473f4da154bc686952cd2ba16d427319819a73cb0"
             }
           }
         },
@@ -35894,7 +35908,7 @@
         },
         "layout_sha256": "f79c08a0a7a92c60115d7480d4581da00181ba4e7eae05ae4979f2302fe0bae6",
         "source_sha256": "4696ad87e37ce1b9f5ef74fc6878e4d0658f1a5aff9bae307a1bfa4fc65bc215",
-        "parameter_sha256": "ae35f7633e69757aa5e519673a3fed04de8c119f658bc53388af52dac9fd9889"
+        "parameter_sha256": "7db13a333f5e0e819e7a6e523a35b05c0315342bcfc3a13d9607c66bf32c147e"
       },
       "evidence": [
         {
@@ -35969,7 +35983,7 @@
       },
       "review_status": "supported",
       "created_at": "2026-12-10T00:46:13Z",
-      "updated_at": "2026-12-10T04:43:40Z",
+      "updated_at": "2026-12-17T10:55:20Z",
       "evidence_pages": [
         {
           "document_id": 46,

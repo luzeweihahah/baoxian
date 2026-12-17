@@ -255,6 +255,11 @@
                 ]
               ]
             },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+            },
             "timing": "year_end",
             "table_id": "1e55b4307a7c5fb40539493aac14ba996385ba12c4281f7d1f1fff39b1bf87d6",
             "parameters": {
@@ -2617,14 +2622,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                70.70136000000005,
+                381.981252,
+                83.040864,
+                385.507236
+              ],
+              "page": 2,
+              "column": 1,
+              "table_id": "1e55b4307a7c5fb40539493aac14ba996385ba12c4281f7d1f1fff39b1bf87d6"
             }
           },
           "现金价值|男|趸交|至70周岁": {
@@ -2847,6 +2854,11 @@
                   12
                 ]
               ]
+            },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
             },
             "timing": "year_end",
             "table_id": "5adcb2690baff02bf5bcd3fb15dac1bffff68320e4a33e98c12a65ea6cc480d0",
@@ -5566,14 +5578,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                70.32163200000002,
+                103.581252,
+                82.28126400000002,
+                107.107236
+              ],
+              "page": 1,
+              "column": 1,
+              "table_id": "5adcb2690baff02bf5bcd3fb15dac1bffff68320e4a33e98c12a65ea6cc480d0"
             }
           },
           "现金价值|女|3年交|至70周岁": {
@@ -5796,6 +5810,11 @@
                   11
                 ]
               ]
+            },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
             },
             "timing": "year_end",
             "table_id": "a47678feb0a4b6dcb4dc88d9493b087781fff705136be310af6b051e280eee56",
@@ -8059,14 +8078,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                70.701504,
+                576.8612520000001,
+                82.661136,
+                580.387236
+              ],
+              "page": 2,
+              "column": 1,
+              "table_id": "a47678feb0a4b6dcb4dc88d9493b087781fff705136be310af6b051e280eee56"
             }
           },
           "现金价值|女|5年交|至70周岁": {
@@ -8289,6 +8310,11 @@
                   11
                 ]
               ]
+            },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
             },
             "timing": "year_end",
             "table_id": "ae47c07acf9d632d6d205b432e21649dde05d3645bfc23bf1471c88745d033e6",
@@ -10552,14 +10578,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                70.701504,
+                75.74125199999997,
+                82.661136,
+                79.26723599999997
+              ],
+              "page": 3,
+              "column": 1,
+              "table_id": "ae47c07acf9d632d6d205b432e21649dde05d3645bfc23bf1471c88745d033e6"
             }
           },
           "现金价值|男|3年交|至70周岁": {
@@ -10782,6 +10810,11 @@
                   12
                 ]
               ]
+            },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
             },
             "timing": "year_end",
             "table_id": "c7d839193e5437c2745a8eaa23d1736dab73c19d39ad69f3a921bef8165e3275",
@@ -13261,14 +13294,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                70.32163200000005,
+                298.461252,
+                82.28126400000002,
+                301.987236
+              ],
+              "page": 1,
+              "column": 1,
+              "table_id": "c7d839193e5437c2745a8eaa23d1736dab73c19d39ad69f3a921bef8165e3275"
             }
           },
           "现金价值|男|5年交|至70周岁": {
@@ -13491,6 +13526,11 @@
                   11
                 ]
               ]
+            },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
             },
             "timing": "year_end",
             "table_id": "3bcf870fd41660e8f7cb89acaede56b122030a40ad35f515806ca766ed10f2e2",
@@ -15852,14 +15892,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                70.32163200000005,
+                493.341152,
+                82.28126400000002,
+                496.867136
+              ],
+              "page": 1,
+              "column": 1,
+              "table_id": "3bcf870fd41660e8f7cb89acaede56b122030a40ad35f515806ca766ed10f2e2"
             }
           },
           "现金价值|女|10年交|至70周岁": {
@@ -16082,6 +16124,11 @@
                   14
                 ]
               ]
+            },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
             },
             "timing": "year_end",
             "table_id": "0e6f9592e9905f7769ad6912af0c6ac346b0e3a005f6a81934f58ae195a612cb",
@@ -18365,14 +18412,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                70.70150399999997,
+                270.621152,
+                82.661136,
+                274.147136
+              ],
+              "page": 3,
+              "column": 1,
+              "table_id": "0e6f9592e9905f7769ad6912af0c6ac346b0e3a005f6a81934f58ae195a612cb"
             }
           },
           "现金价值|女|20年交|至70周岁": {
@@ -18571,6 +18620,11 @@
                   13
                 ]
               ]
+            },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
             },
             "timing": "year_end",
             "table_id": "d8edbb5902886078f79d3aa301eca516bb6c742dd7a9e3e07ac05b10b7506916",
@@ -20738,14 +20792,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                70.70107200000001,
+                465.501252,
+                83.040288,
+                469.027236
+              ],
+              "page": 3,
+              "column": 1,
+              "table_id": "d8edbb5902886078f79d3aa301eca516bb6c742dd7a9e3e07ac05b10b7506916"
             }
           },
           "现金价值|男|10年交|至70周岁": {
@@ -20968,6 +21024,11 @@
                   15
                 ]
               ]
+            },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
             },
             "timing": "year_end",
             "table_id": "3cd19c6495ecd6d0fb81fd762de5a7b2e01d8717b65405c8c685f04e488a4c1a",
@@ -22785,14 +22846,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                285.77515199999965,
+                688.2211520000001,
+                298.49351999999965,
+                691.747136
+              ],
+              "page": 1,
+              "column": 18,
+              "table_id": "3cd19c6495ecd6d0fb81fd762de5a7b2e01d8717b65405c8c685f04e488a4c1a"
             }
           },
           "现金价值|男|20年交|至70周岁": {
@@ -22991,6 +23054,11 @@
                   13
                 ]
               ]
+            },
+            "source": {
+              "document_id": 77,
+              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
+              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
             },
             "timing": "year_end",
             "table_id": "50b65806d04a1915490795dc73719bf65d18f1cb0bf1f85a5d6678245716bfb9",
@@ -25262,14 +25330,16 @@
             "requires_rate": false,
             "printed_zero": [],
             "source_cell": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
-            },
-            "source": {
-              "document_id": 77,
-              "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-              "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625"
+              "row": 1,
+              "bbox": [
+                70.32134400000002,
+                187.101252,
+                82.28068800000003,
+                190.627236
+              ],
+              "page": 2,
+              "column": 1,
+              "table_id": "50b65806d04a1915490795dc73719bf65d18f1cb0bf1f85a5d6678245716bfb9"
             }
           }
         },
@@ -25280,7 +25350,7 @@
         },
         "layout_sha256": "02dbbe1b6c3d16a86e6e23b776949f0bf39c848ad609cd04d6c054265ed27625",
         "source_sha256": "5a9b79dbe24bb065415076d75d9c803825bc69c4a5c82644ae2ccd91c9f79aa6",
-        "parameter_sha256": "28897c88e79415d443f46c3d4e77f13677c083d4d1b50552f066381fcdb79baf"
+        "parameter_sha256": "5fe87fd04c2fb2fcabad7fa9a9fa4e97311c47d43c669e0054668d27595e6466"
       },
       "evidence": [
         {
@@ -25438,7 +25508,7 @@
       },
       "review_status": "supported",
       "created_at": "2026-12-10T00:52:22Z",
-      "updated_at": "2026-12-10T11:06:39Z",
+      "updated_at": "2026-12-17T10:55:21Z",
       "evidence_pages": [
         {
           "document_id": 77,
