@@ -4,6 +4,7 @@ from math import exp, isfinite, log
 
 
 from .cash_value_calculations import CALCULATIONS, polynomial as _polynomial
+from .cash_value_projection import project_piecewise_linear_age
 
 
 KIND = 'cash_value_model'
@@ -117,19 +118,38 @@ def evaluate(definition, *, table_key, age, year, use_original=True):
     if _contains(table.get('blanks', {}).get(str(age), ()), year):
         return dict(result, status='blank')
     if not _contains(table['domain'].get(str(age), ()), year):
-        return result
+        # The observed domain still bounds ordinary lookup.  Projection is the
+        # only path allowed to step outside it, and only when this table opted
+        # in through a calibrated policy.  Every such result is estimated.
+        if table['calculation'] != 'piecewise_linear_age':
+            return result
+        projected = project_piecewise_linear_age(table['parameters'], age, year)
+        if projected is None or not projected.estimated:
+            return result
+        extra = dict(derivation=projected.derivation, estimated=True)
+        if projected.boundary_age_method is not None:
+            extra['boundary_age_method'] = projected.boundary_age_method
+        return dict(result, value=projected.value, status='value', quality='external_fit', **extra)
     if _contains(table.get('zero_cells', {}).get(str(age), ()), year) or any(_contains(rule['intervals'], coordinate)
            for axis, coordinate in (('attained_age', age + year), ('policy_year', year))
            for rule in table.get('printed_zero', ()) if rule['axis'] == axis):
-        return dict(result, value=0, status='value', quality='printed_zero')
+        return dict(result, value=0, status='value', quality='printed_zero', derivation='printed_zero', estimated=False)
     original = table.get('original_cells', {}).get(f'{age},{year}') if use_original else None
     if original is not None:
         return dict(result, value=original['value'], status='value', quality='original_cell',
-                    original_cell=original)
+                    original_cell=original, derivation='original_cell', estimated=False)
+    if table['calculation'] == 'piecewise_linear_age':
+        projected = project_piecewise_linear_age(table['parameters'], age, year)
+        if projected is None:
+            return dict(result, status='prediction_unavailable')
+        extra = dict(derivation=projected.derivation, estimated=projected.estimated)
+        if projected.boundary_age_method is not None:
+            extra['boundary_age_method'] = projected.boundary_age_method
+        return dict(result, value=projected.value, status='value', quality='external_fit', **extra)
     calculate = _CALCULATIONS.get(table['calculation'])
     if calculate is None:
         raise ValueError('Unsupported cash value calculation')
     value = calculate(table['parameters'], age, year)
     if value is None or not isfinite(value):
         return dict(result, status='prediction_unavailable')
-    return dict(result, value=value, status='value', quality='external_fit')
+    return dict(result, value=value, status='value', quality='external_fit', derivation='calculation_fit', estimated=True)

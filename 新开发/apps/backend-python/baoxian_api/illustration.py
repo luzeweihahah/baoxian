@@ -423,6 +423,9 @@ def _cash(product_id, rules, conditions, lookup, years, *, rate_source):
         row.update(quality=prediction['quality'], source_value=str(prediction['value']),
                    source_absolute_tolerance=str(prediction['absolute_tolerance']),
                    relative_tolerance=str(prediction['relative_tolerance']))
+        for name in ('derivation', 'estimated', 'boundary_age_method'):
+            if name in prediction:
+                row[name] = prediction[name]
         if scale is not None:
             row.update(cash_value=money(Decimal(str(prediction['value'])) * scale),
                        absolute_tolerance=money(Decimal(str(prediction['absolute_tolerance'])) * scale))

@@ -143307,6 +143307,18 @@
                     "36418"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                },
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -145764,6 +145776,18 @@
                   "values": [
                     "36418"
                   ]
+                }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                },
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
                 }
               }
             },
@@ -165407,6 +165431,18 @@
                     "11076"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1
+                },
+                "year": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -173245,6 +173281,16 @@
                     "13921"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "extrapolate_below": 1
+                },
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -175120,6 +175166,17 @@
                     "9928",
                     "9928"
                   ]
+                }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                },
+                "year": {
+                  "extrapolate_above": 1
                 }
               }
             },
@@ -177802,6 +177859,16 @@
                     "13640",
                     "14019"
                   ]
+                }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1
+                },
+                "year": {
+                  "extrapolate_above": 1
                 }
               }
             },
@@ -180569,6 +180636,17 @@
                     "13348"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1
+                },
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -183175,6 +183253,18 @@
                     "13165"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                },
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -185737,6 +185827,17 @@
                     "13872"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1
+                },
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -188237,6 +188338,18 @@
                     "14317"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1
+                },
+                "year": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -190583,6 +190696,17 @@
                     "15439"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "extrapolate_below": 1
+                },
+                "year": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -192828,6 +192952,17 @@
                     "16276",
                     "16778"
                   ]
+                }
+              },
+              "projection": {
+                "version": 1,
+                "age": {
+                  "extrapolate_below": 1
+                },
+                "year": {
+                  "interpolation_max_gap": 2,
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
                 }
               }
             },

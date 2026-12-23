@@ -3082,6 +3082,13 @@
                     "10000"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -4760,6 +4767,13 @@
                     "10000"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -6437,6 +6451,12 @@
                   "values": [
                     "10000"
                   ]
+                }
+              },
+              "projection": {
+                "version": 1,
+                "year": {
+                  "extrapolate_above": 1
                 }
               }
             },
@@ -8292,6 +8312,13 @@
                     "10000"
                   ]
                 }
+              },
+              "projection": {
+                "version": 1,
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
+                }
               }
             },
             "table_type": "现金价值",
@@ -9887,6 +9914,12 @@
                   "values": [
                     "10000"
                   ]
+                }
+              },
+              "projection": {
+                "version": 1,
+                "year": {
+                  "extrapolate_above": 1
                 }
               }
             },
@@ -12313,6 +12346,13 @@
                   "values": [
                     "10000"
                   ]
+                }
+              },
+              "projection": {
+                "version": 1,
+                "year": {
+                  "extrapolate_below": 1,
+                  "extrapolate_above": 1
                 }
               }
             },

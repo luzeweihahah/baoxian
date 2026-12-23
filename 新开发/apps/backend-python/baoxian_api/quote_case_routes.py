@@ -34,7 +34,8 @@ Tenant = Annotated[TenantPrincipal, Depends(_tenant)]
 def _engine_version():
     digest = sha256()
     for name in ('illustration.py', 'illustration_tools.py', 'illustration_rules.py',
-                 'illustration_rules.json', 'external_cash_value.py'):
+                 'illustration_rules.json', 'external_cash_value.py', 'cash_value_model.py',
+                 'cash_value_projection.py', 'cash_value_calculations.py'):
         digest.update(sha256(Path(__file__).with_name(name).read_bytes()).digest())
     return digest.hexdigest()
 

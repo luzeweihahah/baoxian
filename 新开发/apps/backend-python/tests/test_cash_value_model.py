@@ -46,7 +46,8 @@ class CashValueModelTest(unittest.TestCase):
         table.update(calculation='piecewise_linear_age', parameters={'years': {
             '1': {'ages': [20, 22], 'values': ['12.10', '12.30']},
             '2': {'ages': [20, 22], 'values': ['14.00', '14.06']},
-        }}, domain={'21': [[1, 2]]}, original_cells={})
+        }, 'projection': {'version': 1, 'age': {'interpolation_max_gap': 2}}},
+        domain={'21': [[1, 2]]}, original_cells={})
         snapshot['cash_values'] = [{'artifact_id': 30}]
         regular = lookup(model, table_key=key, age=21, year=1)
         self.assertEqual(regular['value'], Decimal('12.20'))
@@ -56,6 +57,9 @@ class CashValueModelTest(unittest.TestCase):
         raw, output = query_years(8, snapshot, data, read_external)
         self.assertEqual(raw['source']['formula_id'], 9)
         self.assertEqual([row['cash_value'] for row in output['rows']], ['24.4', '28.1'])
+        self.assertEqual([row['cash_value'] for row in raw['rows']], ['24.40', '28.06'])
+        self.assertEqual([row['derivation'] for row in raw['rows']], ['age_interpolation'] * 2)
+        self.assertTrue(all(row['estimated'] for row in raw['rows']))
 
     def test_configuration_drives_interpolation_and_classification(self):
         key, model, _ = sample()

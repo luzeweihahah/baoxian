@@ -231,18 +231,11 @@ def tier_exposure(parameters, age, year):
 
 
 def piecewise_linear_age(parameters, age, year):
-    """Interpolate within a validated age curve for a single policy year."""
-    curve = parameters['years'].get(str(year))
-    if curve is None:
-        return None
-    knots, values = curve['ages'], curve['values']
-    index = bisect_left(knots, age)
-    if index < len(knots) and knots[index] == age:
-        return Decimal(values[index])
-    if index == 0 or index == len(knots):
-        return None
-    left, right = Decimal(values[index - 1]), Decimal(values[index])
-    return left + (right - left) * (age - knots[index - 1]) / (knots[index] - knots[index - 1])
+    """Compatibility wrapper for the bounded age/year projection evaluator."""
+    from .cash_value_projection import project_piecewise_linear_age
+
+    projected = project_piecewise_linear_age(parameters, age, year)
+    return None if projected is None else projected.value
 
 
 CALCULATIONS = {
